@@ -156,7 +156,7 @@ def find_by_name(
         if known.schema.name == name:
             # The nearest one, because a file: address works only on its own computer
             address = normalize_schema_url(followed_url(known.schema))
-            named.setdefault(address, known.schema)
+            named.setdefault(address, survey.located(known.schema))
     missed = not_searched(file, survey)
     if not named:
         raise InputError(
@@ -221,7 +221,8 @@ def handle_schema_find(
     named = Path(file_path).expanduser() if file and file_path else place
     survey = take_survey(schema_manager, named, everywhere=bool(words))
     found = survey.listed(words)
-    listed, others = first_of_each_kind(found)
+    shown, others = first_of_each_kind(found)
+    listed = [replace(one, schema=survey.located(one.schema)) for one in shown]
 
     result: dict[str, Any] = {
         "success": True,

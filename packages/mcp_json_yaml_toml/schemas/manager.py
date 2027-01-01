@@ -59,14 +59,14 @@ from mcp_json_yaml_toml.schemas.loading import (
     turns_schema_off,
 )
 from mcp_json_yaml_toml.schemas.lookup import (
+    Catalogs,
     KnownSchema,
     Step,
     best_fit,
+    catalog_step,
     decide,
     each_once,
     named_step,
-    project_steps,
-    with_own_files,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -547,11 +547,10 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        step = decide(self.steps(file_path, schema_url, git_lookup))
+        catalogs = Catalogs(file_path, git_lookup)
+        step = decide(self.steps(file_path, schema_url, catalogs))
         found = git_lookup.at_commits(step.chosen())
-        schemas = with_own_files(
-            each_once(found), file_path.resolve().parent, git_lookup
-        )
+        schemas = [catalogs.locate(schema) for schema in each_once(found)]
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)
@@ -564,7 +563,7 @@ class SchemaManager:
         )
 
     def steps(
-        self, file_path: Path, schema_url: str | None, git_lookup: GitLookup
+        self, file_path: Path, schema_url: str | None, catalogs: Catalogs
     ) -> Iterator[Step]:
         """Search for the schemas of a file, starting with what counts first.
 
@@ -602,7 +601,7 @@ class SchemaManager:
                 )
             )
 
-        yield from project_steps(file_path, git_lookup)
+        yield from map(catalog_step, catalogs.levels())
         yield self.added_step(file_path)
         yield self.public_step(file_path)
 

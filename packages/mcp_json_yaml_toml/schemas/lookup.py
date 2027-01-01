@@ -10,22 +10,27 @@ import os
 import re
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
+from functools import cached_property, partial
+from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from mcp_json_yaml_toml.schemas.catalog_files import (
     CATALOG_PATH,
-    catalogs_by_distance,
+    extended_by,
     holds_catalog,
     local_catalogs,
+    read_catalog,
     read_project_catalog,
+    read_side_file,
     written_in,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
     ON_THIS_COMPUTER,
     PREFIX,
     parse_git_address,
+    together,
 )
 from mcp_json_yaml_toml.schemas.loading import (
     local_path,
@@ -41,8 +46,10 @@ from mcp_json_yaml_toml.schemas.shared_folders import distrust, is_repository
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
 
+    from mcp_json_yaml_toml.schemas.catalog_files import Catalog
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
     from mcp_json_yaml_toml.schemas.models import SchemaEntry
+    from mcp_json_yaml_toml.schemas.own_files import OwnFiles
 
 
 class Fit(IntEnum):
@@ -186,42 +193,135 @@ def is_address(url: str) -> bool:
     return bool(has_scheme) and not url.startswith(("file:", PREFIX))
 
 
-def with_own_files(
-    schemas: list[SchemaInfo], folder: Path, git_lookup: GitLookup
-) -> list[SchemaInfo]:
-    """Name the project's file for each schema whose address is the $id of one.
+@dataclass(frozen=True)
+class Level:
+    """The catalogs at one distance from a file, whose schemas count alike.
 
-    So an address leads to the same schema, whether a catalog, a file, or a call names it.
-
-    Args:
-        schemas: The schemas.
-        folder: The folder whose project counts.
-        git_lookup: Reads the side files.
-
-    Returns:
-        The schemas. One has a problem if the file named like it cannot be read, so that
-        no other schema takes its place.
+    Attributes:
+        name: Path of the file from the folder that the patterns start in. None if the
+            search is not about one file.
+        catalogs: The catalogs, each once.
     """
-    if not any(is_address(schema.url) for schema in schemas):
-        return schemas
-    projects = [
-        read_own_files(catalog)
-        for own_catalog in project_catalogs(folder, git_lookup)
-        for catalog in local_catalogs(own_catalog, git_lookup)
-    ]
 
-    def with_own_file(schema: SchemaInfo) -> SchemaInfo:
+    name: Path | None
+    catalogs: list[Catalog]
+
+
+class Catalogs:
+    """The catalogs of a project that count for a file, each read only once.
+
+    The next ones are only read once a reader asks for them, so a search that ends early
+    asks no repository for the rest.
+
+    Attributes:
+        place: The file, which need not exist, or a folder. For a folder, all catalogs
+            that others extend count, whatever files they are for.
+        folder: The folder whose project counts.
+    """
+
+    def __init__(self, place: Path, git_lookup: GitLookup) -> None:
+        """Start a search. Nothing is read yet.
+
+        Args:
+            place: The file or folder.
+            git_lookup: Reads the catalogs in other repositories.
+        """
+        self.place = place.resolve()
+        self.is_folder = self.place.is_dir()
+        self.folder = self.place if self.is_folder else self.place.parent
+        self.git_lookup = git_lookup
+        self.known: list[Level] = []
+        self.walk = self.find_levels()
+
+    def levels(self) -> Iterator[Level]:
+        """Get the catalogs at each distance, the nearest first.
+
+        Yields:
+            What another reader has already asked for, and then the rest.
+        """
+        for at in count():
+            if at == len(self.known):
+                level = next(self.walk, None)
+                if level is None:
+                    return
+                self.known.append(level)
+            yield self.known[at]
+
+    def find_levels(self) -> Iterator[Level]:
+        """Read the catalogs of each folder above the file, and those that they extend.
+
+        Yields:
+            The levels of the closest folder first.
+        """
+        for catalog in project_catalogs(self.folder, self.git_lookup):
+            top = catalog.parents[1]
+            name = None if self.is_folder else self.place.relative_to(top)
+            yield from self.levels_of(catalog, name)
+
+    def levels_of(self, project_catalog: Path, name: Path | None) -> Iterator[Level]:
+        """Read a project's catalog, and then those that it extends, the nearest first.
+
+        Yields:
+            One level for each distance. A catalog counts only at its first one.
+        """
+        url = project_catalog.as_uri()
+        places = [
+            SchemaInfo("The project schema associations", url, "project", implied=False)
+        ]
+        known: set[tuple[str, str]] = set()
+        while places:
+            # Two refs at the same commit are two catalogs, because one can move on alone
+            read = {
+                (catalog.place.url, catalog.place.follows): catalog
+                for catalog in together(
+                    partial(read_catalog, git_lookup=self.git_lookup), places
+                )
+            }
+            level = Level(name, [read[key] for key in read if key not in known])
+            known |= read.keys()
+            yield level
+            places = self.next_places(level)
+
+    def next_places(self, level: Level) -> list[SchemaInfo]:
+        """Get the catalogs that those of a level extend for the file, each once."""
+        readable = [
+            catalog.place for catalog in level.catalogs if not catalog.place.problem
+        ]
+        sides = together(partial(read_side_file, git_lookup=self.git_lookup), readable)
+        found: dict[tuple[str, str], SchemaInfo] = {}
+        for catalog, side in zip(readable, sides, strict=True):
+            for place in extended_by(catalog, side, level.name):
+                found.setdefault((place.url, place.follows), place)
+        return list(found.values())
+
+    @cached_property
+    def own_files(self) -> list[OwnFiles]:
+        """The schema files beside each catalog on this computer, the nearest first."""
+        return [
+            read_own_files(catalog)
+            for own_catalog in project_catalogs(self.folder, self.git_lookup)
+            for catalog in local_catalogs(own_catalog, self.git_lookup)
+        ]
+
+    def locate(self, schema: SchemaInfo) -> SchemaInfo:
+        """Name the project's file for a schema whose address is the $id of one.
+
+        So an address leads to the same schema, whether a catalog, a file, or a call names
+        it.
+
+        Returns:
+            The schema. It has a problem if the file named like it cannot be read, so that
+            no other schema takes its place.
+        """
         if not is_address(schema.url):
             return schema
-        for own in projects:
+        for own in self.own_files:
             file = own.find(schema.url)
             if problem := own.unlisted or own.unread.get(file):
                 return replace(schema, problem=f"{problem}, and could be this schema")
             if file:
                 return replace(schema, file=str(file))
         return schema
-
-    return [with_own_file(schema) for schema in schemas]
 
 
 def catalog_to_edit(folder: Path) -> Path | None:
@@ -261,43 +361,18 @@ def equal_entries(file: Path, catalog: Path) -> list[str]:
     return found
 
 
-def project_steps(file_path: Path, git_lookup: GitLookup) -> Iterator[Step]:
-    """Search the project schema associations of a file.
-
-    Yields:
-        The steps of each catalog.
-    """
-    path = file_path.resolve()
-    for catalog in project_catalogs(path.parent, git_lookup):
-        name = path.relative_to(catalog.parents[1])
-        yield from catalog_steps(name, catalog, git_lookup)
-
-
-def catalog_steps(
-    name: Path | None, project_catalog: Path, git_lookup: GitLookup
-) -> Iterator[Step]:
-    """Search a project's catalog, and then those that it extends for a file.
-
-    Args:
-        name: Path of the file from the folder that the patterns start in. Without it,
-            all schemas and all other catalogs count, whatever files they are for.
-        project_catalog: The project's own catalog.
-        git_lookup: Reads the catalogs in other repositories.
-
-    Yields:
-        One step for all catalogs at the same distance, whose schemas count alike.
-    """
-    for catalogs in catalogs_by_distance(project_catalog, name, git_lookup):
-        step = Step()
-        for catalog, entries in catalogs:
-            if catalog.problem:
-                step.unread.append(catalog)
-            for entry in entries:
-                fit, pattern = best_fit(name, entry.fileMatch, match_from_top)
-                if fit or not name:
-                    schema = replace(named_in(catalog, entry), pattern=pattern)
-                    step.known.append(KnownSchema(schema, fit, entry.fileMatch))
-        yield step
+def catalog_step(level: Level) -> Step:
+    """Find the schemas that the catalogs of a level have for its file, or all of them."""
+    step = Step()
+    for catalog in level.catalogs:
+        if catalog.place.problem:
+            step.unread.append(catalog.place)
+        for entry in catalog.entries:
+            fit, pattern = best_fit(level.name, entry.fileMatch, match_from_top)
+            if fit or not level.name:
+                schema = replace(named_in(catalog.place, entry), pattern=pattern)
+                step.known.append(KnownSchema(schema, fit, entry.fileMatch))
+    return step
 
 
 def address_in(catalog: Path, reference: str) -> tuple[str, str]:
