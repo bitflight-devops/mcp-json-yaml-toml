@@ -21,6 +21,7 @@ The maintainer asked to "get this design completed and in place": move the check
 
 - The feature branch is at `cd47231`. It holds `main` up to #334, every check is green, and no review thread is open.
 - No pull request is open except #279. Nothing is half built.
+- A test of the Git refresh fails now and then in CI, and it is not from this work. #349 has the cause.
 - **#338 is designed and not built.** [The design](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/338) is the last comment on the issue. Its first step is open: nobody has compiled the chosen interface yet, and the comment says what to do if that fails.
 
 ## Next steps
