@@ -947,7 +947,9 @@ def test_data_when_the_schema_is_broken_then_names_the_line(tmp_path: Path) -> N
     checked = data_schema("validate", str(config))["schema_message"]
 
     for message in (read["message"], checked):
-        assert "Line 3 cannot be read: expected a key in quotes." in message
+        assert (
+            "Line 3 cannot be read: expected a key in quotes, at column 1." in message
+        )
         assert 'action="find"' in message
     assert not read["success"]
 

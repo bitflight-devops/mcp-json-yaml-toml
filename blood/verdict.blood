@@ -21,7 +21,7 @@ pub struct Ask {
 pub struct Answer {
     /// See `jyt.source.Source`
     pub schema_named: Option<str> = .None
-    /// The file has no value at all
+    /// The file has nothing but white space
     pub empty: bool = false
     /// Why the file cannot be read, or which lines cannot
     pub broken: Vec<str> = []
@@ -69,6 +69,9 @@ priv struct Seen {
     broken_parts: u64
     open_parts: u64
     holds: bool
+    empty: bool
+    /// Why a file without a value is broken, or nothing if it is not
+    nothing: str
     large: bool
     comment: u64
     comma: u64
@@ -92,7 +95,7 @@ priv struct Seen {
 priv struct Open { said: jyt.words.Said, values: bool, links: bool }
 
 priv fn Seen.new() -> Seen {
-    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, odd: jyt.remark.Odd.new(), twice_sum: 0, twice_known: 0, too_many: "", others: 0, faults: [], open: [] }
+    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, empty: false, nothing: "", large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, odd: jyt.remark.Odd.new(), twice_sum: 0, twice_known: 0, too_many: "", others: 0, faults: [], open: [] }
 }
 
 /// A schema that is ready, and what it found. Without one that can be used, `given` is false, and nothing is checked
@@ -143,13 +146,20 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
     seen = Seen.new()
     seen.lines = s.format is .Lines
     seen.yaml = s.format is .Yaml
-    seen.large = s.format is .Document && s.size > jyt.source.MOST_WHOLE
+    seen.large = !seen.lines && s.size > jyt.source.MOST_WHOLE
+    if seen.large && !(s.format is .Document) {
+        seen.parts = 1
+        if seen.tells(mut remarks, .Unread, 1, 0) { seen.odd.add(.Unread, "", 0) }
+        return
+    }
     let number: u64 = 0
-    while s.next(if s.format is .Document && !seen.large { s.size + 1 } else { jyt.source.PIECE })? {
-        let part: jyt.words.Part = if seen.lines { .Line } else if s.documents() > 1 { .Document(number) } else { .File }
+    loop {
+        let more = s.next(if s.format is .Document && !seen.large { s.size + 1 } else { jyt.source.PIECE }) catch { jyt.source.Fault { text, id } => { seen.schema_named = s.schema_named.clone(); fail jyt.source.Fault { text, id } } }
+        if !more { break }
+        let part: jyt.words.Part = if seen.lines { .Line } else if s.documents() > 1 { .Document(number) } else if document is .Some(n) { .Only(n) } else { .File }
         number += 1
         if !s.holds() { continue }
-        seen.holds = seen.holds || s.tape.rows.len() > if s.format is .Toml { 1 } else { 0 }
+        seen.holds = seen.holds || !s.tape.rows.is_empty()
         if seen.large { seen.parts = 1; continue }
         if seen.lines || s.format is .Document { seen.look(s.tape, seen.parts, mut remarks) }
         let at: u64 = 0
@@ -159,13 +169,13 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
             at = s.tape.after(at)
         }
     }
-    if seen.yaml && !seen.holds && document is .None {
-        // To a program that reads YAML, a file without a value is null
-        let nothing = jyt.tape.Tape.new()
-        nothing.simple(.Null, "", "null", 0)
+    seen.empty = !seen.holds && s.is_blank()
+    if seen.empty && !seen.lines && !(s.format is .Document) {
+        // To a program that reads YAML, an empty file is null, and to one that reads TOML, it is a table
         seen.parts = 1
-        if c.given { one(mut c, mut seen, nothing, 0, .File, tells) }
+        if c.given { one(mut c, mut seen, jyt.json.read(if seen.yaml { "null" } else { "{}" }) ?? jyt.tape.Tape.new(), 0, .File, tells) }
     }
+    if !seen.holds && s.format is .Document { s.found_nothing() catch { jyt.source.Fault { text } => { seen.nothing = move text } } }
     seen.schema_named = s.schema_named.clone()
     seen.comment = s.comment
     seen.comma = s.trailing_comma
@@ -350,7 +360,9 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     let seen = Seen.new()
     try { open(ask.file, ask.document, mut c, mut old, mut seen, stages[0..])? } catch { jyt.source.Fault { text, id } => {
         if id == 0 { fail Refused { text } }
+        let named = std.mem.take(mut seen.schema_named)
         seen = Seen.new()
+        seen.schema_named = move named
         seen.fault = .Some(jyt.source.Fault { text, id })
     } }
     answer(ask, c, seen, old, allowed, move undecided)
@@ -364,7 +376,6 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move 
     let print = seen.unread_sum + found.sum
     if seen.fault is .Some(f) { broken.push(f.text.clone()); print += f.id }
     let unread = seen.unread_count + old.lines.known
-    let empty = !seen.holds && unread == 0 && seen.fault is .None
     let json = std.text.ascii_lower_str(ask.file).ends_with(".json")
     // Many programs refuse a YAML file for it, and other programs take one of the values
     let notes = seen.odd.twice()
@@ -377,7 +388,7 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move 
     notes.append_move(seen.odd.notes())
     let too_many = !seen.too_many.is_empty()
     if too_many { if old.too_many { notes.push(seen.too_many.clone()) } else { broken.push(seen.too_many.clone()) } }
-    if empty && !seen.lines && !seen.yaml && seen.parts == 0 { broken.push("The file is empty.") }
+    if !seen.nothing.is_empty() { broken.push(seen.nothing.clone()) }
     if seen.large && ask.schema is .Some(_) { undecided.push("The file was not checked: it has more than ${jyt.source.MOST_WHOLE} bytes.") }
     if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
     for text in undecided { print += std.hash.xxh64(std.bytes.of_str(text), 3) }
@@ -386,7 +397,7 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, allowed: Allowed, move 
     let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || too_many || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
     let comment: Option<u64> = if !json || seen.comment == 0 || old.comment || allowed.comment { .None } else { .Some(seen.comment) }
     let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allowed.comma { .None } else { .Some(seen.comma) }
-    let whole = "${verdict ?? ""} $empty $twice $too_many ${comment is .Some(_)} ${comma is .Some(_)}"
+    let whole = "${verdict ?? ""} ${seen.empty} $twice $too_many ${comment is .Some(_)} ${comma is .Some(_)}"
     print += std.hash.xxh64(std.bytes.of_str(whole), 4)
-    Answer { schema_named: seen.schema_named.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, comment, comma, notes: move notes, print: "$print" }
+    Answer { schema_named: seen.schema_named.clone(), empty: seen.empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, comment, comma, notes: move notes, print: "$print" }
 }

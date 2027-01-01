@@ -11,8 +11,9 @@ pub enum About {
     Merge,
     /// A key is an object or a list
     Key,
-    /// The file is too large to look for keys that are there twice
+    /// The file is too large to look for keys that are there twice, or to read it at all
     Large,
+    Unread,
 }
 
 /// What a reader notes at one place. `id` is the same for the same at the same path, apart from positions in
@@ -68,6 +69,7 @@ priv fn Odd.text(o: Odd, k: Kind) -> Vec<str> {
         .Indent => "Not indented enough for YAML 1.2, so some programs refuse the file: $lines. It is read here as yq reads it.",
         .Merge => "The value of a << is neither an object nor a list of objects, so nothing is merged there: $lines. It is read here as the value of a key with the name <<.",
         .Key => "A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.",
+        .Unread => "The file was not read: it has more than ${jyt.source.MOST_WHOLE} bytes.",
         _ => "The file is too large to look for names that are twice in one object.",
     }]
 }

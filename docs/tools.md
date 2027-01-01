@@ -251,7 +251,7 @@ These parameters change what is checked:
 
 Without a schema in the call, the server [finds the schema of the file](schema-choice.md).
 
-A JSON Lines file is checked line by line and can have any size. Other files are checked as a whole, up to 256 MB. Above that, a JSON file is `not checked`, and a YAML or TOML file cannot be read.
+A JSON Lines file is checked line by line and can have any size. Other files are checked as a whole, up to 256 MB. Above that, a file is `not checked`, and a YAML or TOML file is not read either, so a fault in it is not found.
 
 The reply keeps two results apart:
 

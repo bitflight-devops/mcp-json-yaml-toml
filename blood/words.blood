@@ -6,6 +6,8 @@ namespace jyt.words
 pub enum Part {
     /// All of it
     File,
+    /// All of the one document that was asked for
+    Only(u64),
     Line,
     /// A document in YAML. They count from 0
     Document(u64),
@@ -44,7 +46,7 @@ priv fn subject(t: jyt.tape.Tape, root: u64, at: u64, part: Part) -> str {
     let path = jyt.path.short(path_of(t, root, at))
     let line = t.line_of(at)
     match part {
-        .File => if path.is_empty() { "The file" } else if line > 0 { "Line $line: $path" } else { move path },
+        .File | .Only(_) => if path.is_empty() { if part is .Only(n) { "Document $n" } else { "The file" } } else if line > 0 { "Line $line: $path" } else { move path },
         .Line => if path.is_empty() { "Line $line" } else { "Line $line: $path" },
         .Document(n) => "Document $n${if line > 0 { ", line $line" } else { "" }}${if path.is_empty() { "" } else { ": $path" }}",
         .Schema => if path.is_empty() { "The schema" } else { "${if line > 0 { "Line $line of the schema: " } else { "In the schema, " }}$path" },
