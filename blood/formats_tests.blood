@@ -134,9 +134,13 @@ test "a text in JSON has faults of its own" {
         std.sys.Fs.write("/latin.json", long)?
         assert (try { outline(Ask { file: "/latin.json" })?.text } catch { Refused { text, .. } => text }) == "Line 1 cannot be read: expected UTF-8 text."
     }
-    for (text, want) in [("{\"a\": \"x\\qy\"}", "one of \" \\ / b f n r t u after \\"), ("{\"a\": \"x\n\"}", "a second \" in the same line"), ("{\"a\": \"x", "a second \""), ("{\"a\": \"x\ty\"}", "an escape such as \\t instead of a control character"), ("{a: 1}", "a key in quotes"), ("{\"a\": NaN}", "a value")] {
+    for (text, want) in [("{\"a\": \"x\\qy\"}", "one of \" \\ / b f n r t u after \\"), ("{\"a\": \"x\n\"}", "a second \" in the same line"), ("{\"a\": \"x\r\n\"}", "a second \" in the same line"), ("{\"a\": \"x", "a second \""), ("{\"a\": \"x\ty\"}", "an escape such as \\t instead of a control character"), ("{a: 1}", "a key in quotes"), ("{\"a\": NaN}", "a value")] {
         assert refused("/a.json", text, Ask { file: "" })? == "refused: Line 1 cannot be read: expected $want."
     }
+}
+
+test "a line of a log that ends inside a text says so, also with the line ends of Windows" {
+    assert told("/a.jsonl", "{\"a\": 1}\r\n{\"a\": \"us\r\n", Ask { file: "" })?.notes == ["Line 2 is left out, because it cannot be read: expected a second \" in the same line, at column 10."]
 }
 
 test "a part that is not found says which lines could not be read" {

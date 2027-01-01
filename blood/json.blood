@@ -107,7 +107,11 @@ priv fn fault(bytes: [u8], start: u64, wanted: str) -> Expected {
     if start >= bytes.len || bytes[start] != '"' { return Expected { what: wanted.clone(), at: start } }
     let at = start + 1
     while at < bytes.len && bytes[at] != '"' {
-        if bytes[at] < ' ' { return Expected { what: if bytes[at] == '\n' { "a second \" in the same line" } else { "an escape such as \\t instead of a control character" }, at } }
+        if bytes[at] < ' ' {
+            // On Windows, a line ends with two characters
+            let line_ends = bytes[at] == '\n' || (bytes[at] == '\r' && (at + 1 == bytes.len || bytes[at + 1] == '\n'))
+            return Expected { what: if line_ends { "a second \" in the same line" } else { "an escape such as \\t instead of a control character" }, at }
+        }
         if bytes[at] == '\\' {
             if at + 1 < bytes.len && std.bytes.find_byte("\"\\/bfnrtu", 0, 9, bytes[at + 1]) == 9 { return Expected { what: "one of \" \\ / b f n r t u after \\", at: at + 1 } }
             at += 1
