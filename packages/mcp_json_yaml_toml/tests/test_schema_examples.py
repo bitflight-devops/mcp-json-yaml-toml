@@ -118,11 +118,12 @@ def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_a
     serve({}, tmp_path, mocker)
     entries = [
         {"name": url, "url": url, "fileMatch": ["app.json"]}
-        for url in (ADDRESS, "settings")
+        for url in (ADDRESS, "../contracts/settings.json")
     ]
     files = {
         ".schemas/catalog.json": {"schemas": entries},
         ".schemas/settings.json": "{",
+        "contracts/settings.json": {},
         "app.json": {},
     }
     repository = write_repository(tmp_path, files)
@@ -130,7 +131,7 @@ def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_a
     found = data_schema("find", str(repository / "app.json"))["schemas"]
 
     blamed = {row["name"]: "cannot be read" in row.get("problem", "") for row in found}
-    assert blamed == {ADDRESS: True, "settings": False}
+    assert blamed == {ADDRESS: True, "../contracts/settings.json": False}
 
 
 def test_check_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(

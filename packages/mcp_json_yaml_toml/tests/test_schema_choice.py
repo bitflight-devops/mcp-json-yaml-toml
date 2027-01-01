@@ -392,7 +392,7 @@ def test_file_when_two_projects_hold_it_then_the_closest_catalog_wins(
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
     def schemas(path: Path) -> list[str]:
-        return [schema.url for schema in manager.find_schemas(path).schemas]
+        return [Path(schema.url).name for schema in manager.find_schemas(path).schemas]
 
     assert schemas(inner / "app.yaml") == ["inner.json"]
     assert schemas(inner / "other.yaml") == ["outer.json"]
@@ -443,7 +443,8 @@ def test_file_when_it_or_the_user_names_other_schemas_then_the_project_is_betwee
         tmp_path / "named.yaml", "# yaml-language-server: $schema=named.json\nv: 1\n"
     )
 
-    assert manager.find_schemas(Path(plain)).schemas[0].url == "in-project.json"
+    in_project = (tmp_path / ".schemas/in-project.json").as_uri()
+    assert manager.find_schemas(Path(plain)).schemas[0].url == in_project
     assert manager.find_schemas(Path(named)).schemas[0].url == "named.json"
 
 
@@ -457,7 +458,7 @@ def test_file_when_the_project_catalog_has_comments_then_its_schema_is_found(
 
     [schema] = manager.find_schemas(tmp_path / "one.json").schemas
 
-    assert schema.url == "mine.json"
+    assert schema.name == "mine"
 
 
 def test_validate_when_the_project_catalog_is_broken_then_no_other_schema_is_used(

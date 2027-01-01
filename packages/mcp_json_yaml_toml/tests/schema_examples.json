@@ -809,25 +809,63 @@
       }
     },
     {
-      "name": "a broken file is not blamed for a path that leads nowhere",
+      "name": "a broken file is not blamed for a path in a file that leads nowhere",
       "files": {
         ".schemas/catalog.json": {
-          "schemas": [
-            {
-              "name": "Settings",
-              "url": "gone",
-              "fileMatch": ["app.json"]
-            }
-          ]
+          "schemas": []
         },
         ".schemas/gone.json": "{",
-        "app.json": {}
+        "app.json": {
+          "$schema": "gone"
+        }
       },
       "file": "app.json",
       "expected": {
         "check": "not checked",
         "schema": "gone",
         "says": "there is no such file"
+      }
+    },
+    {
+      "name": "a broken file is not blamed for a path that starts with a drive",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": []
+        },
+        ".schemas/settings.json": "{",
+        "app.json": {
+          "$schema": "C:/gone/settings.json"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "not checked",
+        "schema": "C:/gone/settings.json",
+        "says": "there is no such file"
+      }
+    },
+    {
+      "name": "a broken file is not blamed for a path to another file with its name",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": [
+            {
+              "name": "Settings",
+              "url": "../contracts/settings.json",
+              "fileMatch": ["app.json"]
+            }
+          ]
+        },
+        ".schemas/settings.json": "{",
+        "contracts/settings.json": {
+          "type": "array"
+        },
+        "app.json": {}
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": "contracts/settings.json"
       }
     },
     {

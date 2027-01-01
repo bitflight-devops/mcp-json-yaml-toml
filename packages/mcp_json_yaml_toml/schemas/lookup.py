@@ -6,10 +6,13 @@ reader that stops early reads no file and asks no repository for the rest.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.git_files import (
@@ -33,7 +36,6 @@ from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
-    from pathlib import Path
 
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
     from mcp_json_yaml_toml.schemas.models import SchemaEntry
@@ -134,10 +136,10 @@ def project_catalogs(folder: Path) -> Iterator[Path]:
 
 
 def is_address(url: str) -> bool:
-    """Tell whether a schema can have a text as its $id, unlike a path or a Git address."""
+    """Tell whether a schema can have a text as its $id, unlike a path."""
     # One letter and a colon begin a path on Windows
     has_scheme = re.match(r"[a-z][a-z0-9+.-]+:", url, re.IGNORECASE)
-    return bool(has_scheme) and not url.startswith(("file:", PREFIX))
+    return bool(has_scheme) and not url.startswith("file:")
 
 
 def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
@@ -158,7 +160,7 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
     projects = [read_own_files(catalog) for catalog in project_catalogs(folder)]
 
     def with_own_file(schema: SchemaInfo) -> SchemaInfo:
-        if schema.problem or not is_address(schema.url):
+        if not is_address(schema.url):
             return schema
         for own in projects:
             file = own.find(schema.url)
@@ -285,17 +287,33 @@ def read_project_catalog(file: Path) -> list[SchemaEntry]:
     return catalog.schemas
 
 
+def address_in(project_catalog: Path, reference: str) -> tuple[str, str]:
+    """Get the address that an entry of a project's catalog means, and its problem.
+
+    A path starts in the folder of the catalog, also if there is no such file. As a path,
+    it would mean a file beside the data file once a reply passes it on.
+    """
+    url = resolve_reference(reference, project_catalog)
+    # A colon in the first part ends a scheme, as in urn:acme:config, or a Windows drive
+    if url.startswith(PREFIX) or ":" in url.partition("/")[0]:
+        return url, ""
+    path = project_catalog.resolve().parent / unquote(url.partition("#")[0])
+    return Path(os.path.normpath(path)).as_uri(), "there is no such file"
+
+
 def named_in(
     catalog: SchemaInfo, entry: SchemaEntry, project_catalog: Path
 ) -> SchemaInfo:
     """Get what an entry of a project's or a shared catalog names."""
     address = parse_git_address(catalog.url)
     if not address:
+        url, problem = address_in(project_catalog, entry.url)
         return SchemaInfo(
             entry.name,
-            resolve_reference(entry.url, project_catalog),
+            url,
             "project",
             implied=False,
+            problem=problem,
             named_by=str(project_catalog),
             description=entry.description,
         )

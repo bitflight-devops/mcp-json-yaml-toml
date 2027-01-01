@@ -34,7 +34,6 @@ from mcp_json_yaml_toml.schemas.git_files import (
     GitLookup,
     digest,
     parse_git_address,
-    without_login,
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
@@ -134,12 +133,49 @@ def is_web_address(uri: str) -> bool:
     return uri.startswith(("http://", "https://"))
 
 
+# Stands for a part of an address that can be a secret
+HIDDEN = "..."
+
+
 def shown_address(uri: str) -> str:
-    """Get the address of a catalog without what can be a secret: a login or a query."""
-    if not is_web_address(uri):
+    """Get the address of a catalog without what can be a secret.
+
+    That is a login, a query, and what comes after an unescaped "#" in a query.
+    """
+    scheme, mark = uri.partition("://")[:2]
+    if not mark or scheme.lower() == "file":
         return uri
-    address, mark, _ = without_login(uri).partition("?")
-    return f"{address}{mark}..." if mark else address
+    unclear = f"{scheme}{mark}{HIDDEN}"
+    try:
+        parts = urlsplit(uri)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
+        return unclear
+    login, at, place = parts.netloc.rpartition("@")
+    # An unescaped "/" in a login makes its start look like a host, or a host and a port.
+    # With an "@" before it, the start even looks like a login and a host
+    after_host = f"{parts.path}{parts.query}{parts.fragment}"
+    if "@" in after_host and (login or port is not None or "." not in host):
+        return unclear
+    return parts._replace(
+        netloc=f"{at and f'{HIDDEN}@'}{place}",
+        query=parts.query and HIDDEN,
+        fragment=parts.fragment and HIDDEN,
+    ).geturl()
+
+
+def hides_a_part(address: str) -> bool:
+    """Tell whether an address is what ``shown_address`` made of another one."""
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        return False
+    return HIDDEN in {parts.netloc, parts.username, parts.query, parts.fragment}
+
+
+def name_problems(catalog_problems: dict[str, str]) -> list[str]:
+    """Say which catalogs were unavailable, and why, in a form that replies can show."""
+    return [f"{shown_address(uri)}: {why}" for uri, why in catalog_problems.items()]
 
 
 def declared_id(schema: Schema) -> str:
@@ -160,6 +196,11 @@ def local_path(uri: str) -> Path:
         path = Path(unquote(text))
     # A person can write a file URL without escapes
     return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
+
+
+def named_place(uri: str) -> str:
+    """Get what ``named_by`` says for an added catalog: its path, or its shown address."""
+    return shown_address(uri) if is_web_address(uri) else str(local_path(uri))
 
 
 def names_part(url: str) -> bool:
@@ -220,6 +261,8 @@ def download_problem(error: Exception) -> str:
             return f"the server answered HTTP {error.response.status_code}"
         case httpx.TimeoutException() | TimeoutError():
             return "the server took too long"
+        case httpx.InvalidURL():  # Its text can quote a part of a password
+            return "the web address is not valid"
         case NotACatalogError():
             return str(error)
         case ValueError():
@@ -374,18 +417,18 @@ class SchemaManager:
         catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
         if catalog is None:
             _, error = self.failed_catalog_requests.get(uri, (0.0, None))
-            self.catalog_problems[shown_address(uri)] = (
+            self.catalog_problems[uri] = (
                 download_problem(error) if error else NOT_A_CATALOG
             )
         else:
-            self.catalog_problems.pop(shown_address(uri), None)
+            self.catalog_problems.pop(uri, None)
         return catalog
 
     def load_custom_catalogs(self) -> dict[str, SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones.
 
         Returns:
-            Each catalog by its URL as replies show it, or by its path if it is a file.
+            Each catalog by its whole URI, which can hold a secret.
         """
         config_uri = self.config_path.as_uri()
         try:
@@ -395,20 +438,13 @@ class SchemaManager:
             return {}
         uris = dict.fromkeys(config.custom_catalogs.values())
         # Another server can have removed a catalog that was missing
-        in_use = {SCHEMA_STORE_CATALOG_URL, *map(shown_address, uris)}
-        for address in self.catalog_problems.keys() - in_use:
-            self.catalog_problems.pop(address, None)
+        for uri in self.catalog_problems.keys() - {SCHEMA_STORE_CATALOG_URL, *uris}:
+            self.catalog_problems.pop(uri, None)
         if not uris:
             return {}
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
             catalogs = zip(uris, executor.map(self.load_catalog, uris), strict=True)
-            return {
-                shown_address(uri)
-                if is_web_address(uri)
-                else str(local_path(uri)): catalog
-                for uri, catalog in catalogs
-                if catalog
-            }
+            return {uri: catalog for uri, catalog in catalogs if catalog}
 
     def get_schema_path(self, schema: SchemaInfo) -> Path:
         """Get the path of a schema file, after downloading the schema if needed.
@@ -549,8 +585,8 @@ class SchemaManager:
         """
         yield Step([
             known
-            for place, catalog in self.load_custom_catalogs().items()
-            for known in catalog_schemas(file_path, catalog, "added", place)
+            for uri, catalog in self.load_custom_catalogs().items()
+            for known in catalog_schemas(file_path, catalog, "added", named_place(uri))
         ])
         schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
         extensions = []
@@ -794,14 +830,29 @@ class SchemaManager:
 
         Args:
             name: Friendly name for the catalog. The same name replaces its URI.
-            uri: URL or file path to catalog.json.
+            uri: URL or file path to catalog.json. The shown address of the catalog that
+                already has the name stands for the whole one.
 
         Returns:
             The URI that was saved, with the full path of a file.
+
+        Raises:
+            ValueError: If the URI can be no address of a catalog.
         """
         if "://" not in uri:
+            if uri.lower().startswith(("http:", "https:")):
+                raise ValueError("A web address starts with https:// or http://")
             uri = str(Path(uri).expanduser().resolve())
         with change_config(self.config_path) as config:
+            saved = config.custom_catalogs.get(name, "")
+            # The caller may know only the form without the login
+            if hides_a_part(uri):
+                if uri != shown_address(saved):
+                    raise ValueError(
+                        f"{shown_address(uri)} stands for an address that is not saved as "
+                        f"{name}. Pass the whole address"
+                    )
+                uri = saved
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
