@@ -96,6 +96,9 @@ include = ["packages/mcp_json_yaml_toml"]
 [tool.hatch.version]
 source = "vcs"
 
+[tool.uv]
+required-version = ">=0.13.0" # The first release that installs the final Python 3.15, not a pre-release
+
 [tool.pytest.ini_options]
 addopts = [
     "--cov-report=term-missing",
