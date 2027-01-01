@@ -187,11 +187,7 @@ priv fn closer(a: Look, b: Look) -> std.Ordering {
 priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, from: u32, until: u32, at: u64) -> Answer {
     let (looks, others) = look_at(mut r, s, t, from, until, at)
     let room = if r.listed == 0 { MOST_FORMS } else if r.listed == 1 { MOST_INNER_FORMS } else { 0 }
-    if looks.len() > 1 && no_value(s, t, place, looks, at) is .Some(f) {
-        if others.is_empty() || f.at != at { return fault(mut r, s, t, f.at, place, f.broken.clone()) }
-        let (rest, more) = forms_of(mut r, s, t, from, others, room, at)
-        return fault(mut r, s, t, at, place, .NoForm { more, only: true, forms: [Form { index: looks[0].index, faults: [f.clone()], more: 0 }], others: move rest })
-    }
+    if looks.len() > 1 && tell_value(mut r, s, t, place, looks, from, others, room, at) { return .Breaks }
     // Whether every form that can be meant asks for the same, or is in the list
     let n: u64 = 1
     while n < looks.len() && closer(looks[0], looks[n]) is .Equal { n += 1 }
@@ -235,6 +231,17 @@ priv fn forms_of(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, from: u32, w
         forms.push(Form { index: which[i], more: found.more_faults, faults: move found.faults })
     }
     (forms, hidden)
+}
+
+/// Say that the value is none of those that the forms fix, and what the forms for another type take. The answer is
+/// whether that is so.
+@inline(never)
+priv fn tell_value(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.Place, looks: Vec<Look>, from: u32, others: Vec<u32>, room: u64, at: u64) -> bool {
+    let .Some(f) = no_value(s, t, place, looks, at) else { return false }
+    if others.is_empty() || f.at != at { let _ = fault(mut r, s, t, f.at, place, f.broken.clone()); return true }
+    let (rest, more) = forms_of(mut r, s, t, from, others, room, at)
+    let _ = fault(mut r, s, t, at, place, .NoForm { more, only: true, forms: [Form { index: looks[0].index, faults: [f.clone()], more: 0 }], others: move rest })
+    true
 }
 
 /// Of forms that look the same, keep those with the fewest faults. The answer says whether any had more.

@@ -23,6 +23,8 @@ priv enum Mode {
 pub struct Run {
     /// What was found in all values so far
     pub found: Found
+    /// The same for the walks around one for a form or a name
+    priv aside: Vec<Found>
     priv mode: Mode
     priv depth: u64
     /// Steps that may still be taken for a value, and for all of this walk through the file
@@ -57,9 +59,10 @@ pub struct Run {
     priv values: Map<u64, u32>
 }
 
-/// Nodes that can be inside each other, for the parts of a value or for the value itself. On Windows, a
-/// program has 1 MB for its calls, and the worst schema found needs 450 KB. Files of SchemaStore need 25 nodes
-priv const MOST_DEPTH: u64 = 300
+/// Nodes that can be inside each other, for the parts of a value or for the value itself. On Windows, a program has
+/// 1 MB for its calls. On Linux, the worst schema found, `anyOf` in `anyOf`, needs 460 KB, and the same functions
+/// compiled for Windows take a fifth more. Files of SchemaStore need 25 nodes
+priv const MOST_DEPTH: u64 = 200
 /// Steps for one value. A step is a node that is put to a value, or other work that takes about as long. Forms inside
 /// forms can need any number, and no file of SchemaStore needs more than 105,000. It is a count and no time, so that
 /// every computer gives the same answer
@@ -86,7 +89,7 @@ priv const PERHAPS: u32 = 0x8000_0000
 priv const NONE: u32 = jyt.rules.NONE
 
 pub fn Run.new(s: jyt.rules.Schema) -> Run {
-    let r = Run { found: nothing(MOST_KEPT, 0), mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
+    let r = Run { found: nothing(MOST_KEPT, 0), aside: [], mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
     for _ in s.patterns { r.engines.push(.None) }
     r
 }
@@ -268,7 +271,7 @@ priv fn steps(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules
     for i in node.from..node.until {
         let step = s.steps[i.to_u64()]
         let place = jyt.rules.Place { file: node.place.file, row: step.row }
-        worse(mut worst, if odd { odd_step(mut r, s, t, node, step.rule, place, at, mark) } else { one_step(mut r, s, t, step.rule, place, at, mark) })
+        worse(mut worst, if odd && !holds_for_any(step.rule) { odd_step(mut r, s, t, node, step.rule, place, at, mark) } else { one_step(mut r, s, t, step.rule, place, at, mark) })
         if worst is .Breaks && r.mode is .Ask { break }
     }
     if node.tracks { r.track -= 1 }
@@ -278,11 +281,12 @@ priv fn steps(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules
     worst
 }
 
+/// Whether a rule holds for values of any type, or only puts other schemas to the value
+priv fn holds_for_any(rule: jyt.rules.Rule) -> bool { rule is .Never | .Undecided(_) | .Link(_) | .Dynamic { .. } | .All { .. } | .Any { .. } | .One { .. } | .Not(_) | .If { .. } }
+
 /// A rule for a value whose type is open
 @inline(never)
 priv fn odd_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules.Node, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64, mark: u64) -> Answer {
-    // These hold for any type, or only put other schemas to the value
-    if rule is .Never | .Undecided(_) | .Link(_) | .Dynamic { .. } | .All { .. } | .Any { .. } | .One { .. } | .Not(_) | .If { .. } { return one_step(mut r, s, t, rule, place, at, mark) }
     let why: jyt.rules.Why = if t.odd.get_view(at) is .Some(.Tag(name)) { .Tag(name.clone()) } else { .Date }
     if why is .Tag(_) { return doubt(mut r, t, at, place, move why) }
     work(mut r, (s.tape_of(node.place).after(node.place.row.to_u64()) - node.place.row.to_u64()) / 16)
@@ -514,8 +518,8 @@ priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rule
 
 /// What a walk finds, apart from what was found before
 @inline(never)
-priv fn apart(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, mode: Mode, n: u32, at: u64) -> Found {
-    let found = std.mem.replace(mut r.found, nothing(MOST_IN_FORM, at))
+priv fn apart(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, mode: Mode, n: u32, at: u64) -> Part {
+    set_aside(mut r, at)
     let chosen = std.mem.replace(mut r.chosen, .None)
     let (track, here) = (std.mem.replace(mut r.track, 0), std.mem.replace(mut r.here, r.open.len()))
     r.listed += 1
@@ -524,7 +528,18 @@ priv fn apart(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, mode: Mode, n: 
     r.track = track
     r.here = here
     r.chosen = chosen
-    std.mem.replace(mut r.found, move found)
+    take_part(mut r)
+}
+
+/// Keep what was found so far elsewhere. It is large, and stays out of the frames of calls inside each other.
+@inline(never)
+priv fn set_aside(mut r: Run, at: u64) { r.aside.push(std.mem.replace(mut r.found, nothing(MOST_IN_FORM, at))) }
+
+@inline(never)
+priv fn take_part(mut r: Run) -> Part {
+    std.mem.swap(mut r.found, mut r.aside[r.aside.len() - 1])
+    let Found { faults, doubts, more_faults, .. } = r.aside.pop() ?? nothing(0, 0)
+    Part { faults, doubts, more_faults }
 }
 
 @inline(never)

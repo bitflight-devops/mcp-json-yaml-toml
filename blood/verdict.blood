@@ -238,12 +238,18 @@ priv fn summary_of(seen: Seen, found: jyt.check.Found, old: Old) -> str {
 priv struct Allowed { comment: bool, comma: bool }
 
 /// What the schema says about comments or commas, at its top or else in `allOf`. VS Code reads these names.
-priv fn allows(t: jyt.tape.Tape, at: u64, names: Vec<str>) -> Option<bool> {
-    for name in names { if t.find(at, [name.clone()]) is .Some(i) && t.rows[i].type is .Boolean { return .Some(t.value(i)[0] == 't') } }
-    let .Some(list) = t.find(at, ["allOf"]) else { return .None }
-    if !(t.rows[list].type is .List) { return .None }
-    let i = list + 1
-    while i < t.after(list) { if allows(t, i, names) is .Some(answer) { return .Some(answer) }; i = t.after(i) }
+priv fn allows(t: jyt.tape.Tape, names: Vec<str>) -> Option<bool> {
+    // Thousands of these lists can be inside each other, which is too much for calls
+    let schemas: Vec<u64> = [0]
+    let n: u64 = 0
+    while n < schemas.len() {
+        for name in names { if t.find(schemas[n], [name.clone()]) is .Some(i) && t.rows[i].type is .Boolean { return .Some(t.value(i)[0] == 't') } }
+        if t.find(schemas[n], ["allOf"]) is .Some(list) && t.rows[list].type is .List {
+            let i = list + 1
+            while i < t.after(list) { schemas.push(i); i = t.after(i) }
+        }
+        n += 1
+    }
     .None
 }
 
@@ -325,7 +331,7 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
         } catch { jyt.schema.Unusable { text } => { undecided.push("The schema cannot be used. $text") } }
     }
     let given = ask.schema is .Some(_) && undecided.is_empty()
-    let allowed = Allowed { comment: allows(own, 0, ["allowComments"]) == .Some(true), comma: allows(own, 0, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) }
+    let allowed = Allowed { comment: allows(own, ["allowComments"]) == .Some(true), comma: allows(own, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) }
     let documents: Vec<jyt.rules.Document> = []
     documents.push(jyt.rules.Document { address: ask.address.clone(), given: .Tape(if given { move own } else { move any }) })
     for (address, path) in ask.linked {

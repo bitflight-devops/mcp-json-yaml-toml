@@ -250,9 +250,9 @@ test "a long value, pattern, path, or list of names is cut" {
     let long = "é".repeat(60)
     assert of("{\"type\": \"number\"}", "\"$long\"")? == ".a is \"${"é".repeat(40)}...\" (60 characters), and the schema takes a number."
     assert of("{\"pattern\": \"${"b".repeat(500)}\"}", "\"x\"")? == ".a is \"x\", and the schema takes a string that matches ${"b".repeat(160)}... (500 characters)."
-    let deep = "{\"n\":".repeat(250)
-    let all = said("{\"additionalProperties\": {\"$$ref\": \"#\"}, \"items\": false}", "$deep[1]${"}".repeat(250)}")?
-    assert all == ["Line 1: ${".n".repeat(100)} ... n${".n".repeat(98)}[0] is not allowed by the schema."]
+    let deep = "{\"nn\":".repeat(150)
+    let all = said("{\"additionalProperties\": {\"$$ref\": \"#\"}, \"items\": false}", "$deep[1]${"}".repeat(150)}")?
+    assert all == ["Line 1: ${".nn".repeat(66)}.n ... nn${".nn".repeat(65)}[0] is not allowed by the schema."]
     let names = std.text.join(["\"n$i\"" for i in 10..40], ", ")
     assert of("{\"required\": [$names]}", "{}")?.ends_with("\"n19\", and 20 more, which the schema requires.")
 }

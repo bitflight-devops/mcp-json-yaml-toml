@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.backends.core import CORE_PATH
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 
 if TYPE_CHECKING:
@@ -500,3 +501,22 @@ def test_save_when_the_settings_are_a_link_then_the_file_behind_it_gets_them(
     assert saved.is_symlink()
     assert json.loads(shared.read_text("utf-8")) != {}
     assert shared.stat().st_mode == permissions
+
+
+@pytest.mark.parametrize("rule", ["allOf", "anyOf", "oneOf"])
+def test_check_when_a_schema_is_nested_deeply_then_its_calls_fit_into_1_mb(
+    tmp_path: Path, rule: str
+) -> None:
+    """Windows gives a program 1 MB for its calls. Here, the other systems give less."""
+    file, schema = tmp_path / "a.json", tmp_path / "s.json"
+    file.write_text('"x"', "utf-8")
+    command = [str(CORE_PATH), "check", str(file), "--schema", str(schema)]
+    if os.name != "nt":
+        command = ["sh", "-c", 'ulimit -s 768 && exec "$@"', "sh", *command]
+
+    # A schema that is too deep to be looked at needs less, so each depth counts
+    for depth in (*range(100, 1000, 30), 4_900):
+        ends = f'{{"{rule}":[' * depth, ',{"type":"null"}]}' * depth
+        schema.write_text('{"type":"integer"}'.join(ends), "utf-8")
+        answer = subprocess.run(command, capture_output=True, check=False)
+        assert answer.returncode == 0, depth

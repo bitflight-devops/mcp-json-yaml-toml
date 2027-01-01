@@ -101,6 +101,9 @@ pub struct Found {
     priv unsure: u64
 }
 
+/// What was found in one of several forms, or in a name
+priv struct Part { faults: Vec<Fault>, doubts: Vec<Doubt>, more_faults: u64 }
+
 /// For what is found in the value at `root`
 priv fn nothing(most: u64, root: u64) -> Found { Found { faults: [], doubts: [], more_faults: 0, more_doubts: 0, since: jyt.since.Since.new(), sum: 0, way: jyt.way.Way.new(root), number: 0, most, kinds: Map.new(), told: Map.new(), said: 0, unsure: 0 } }
 
