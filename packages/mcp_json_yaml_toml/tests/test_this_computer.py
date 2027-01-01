@@ -144,10 +144,11 @@ def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_name
     assert exit_code == 0
 
 
+@pytest.mark.parametrize("scheme", ["https", "HTTPS", "htps"])
 def test_check_when_an_address_of_this_computer_has_a_secret_then_does_not_show_it(
-    shop: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+    shop: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], scheme: str
 ) -> None:
-    schema = "https://user:hunter2@c.example/s.json?token=hunter2"
+    schema = f"{scheme}://user:hunter2@c.example/s.json?token=hunter2"
     content = catalog(entry("Mine", schema, "a.json"))
     mocker.patch(
         "httpx.HTTPTransport.handle_request",
@@ -158,10 +159,9 @@ def test_check_when_an_address_of_this_computer_has_a_secret_then_does_not_show_
 
     _, told = run_check(capsys, shop)
 
-    place = (
-        "https://...@c.example/s.json?..., named by https://...@c.example/c.json?..."
-    )
-    assert f"{shop / NAME}: {place}\n" in told
+    shown = f"{scheme.lower()}://...@c.example/s.json?..."
+    added = "https://...@c.example/c.json?..."
+    assert f"{shop / NAME}: {shown}, named by {added}\n" in told
     assert "hunter2" not in told
 
 

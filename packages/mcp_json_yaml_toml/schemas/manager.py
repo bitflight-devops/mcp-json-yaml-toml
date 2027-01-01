@@ -206,7 +206,8 @@ def named_place(uri: str) -> str:
 
 def shown_place(schema: SchemaInfo) -> str:
     """Say which schema is meant, without a secret: a log can keep what ``check`` prints."""
-    url = shown_address(schema.url) if is_web_address(schema.url) else schema.url
+    # The one of a Git repository can hold no login here, and its "#" begins no secret
+    url = schema.url if schema.url.startswith(PREFIX) else shown_address(schema.url)
     return f"{url}, named by {schema.named_by}" if schema.named_by else url
 
 
