@@ -23,6 +23,7 @@ from mcp_json_yaml_toml.schemas.manager import (
     shown_address,
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+from mcp_json_yaml_toml.schemas.refresh import refresh_saved
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.lookup import KnownSchema
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
+    from mcp_json_yaml_toml.schemas.refresh import Answer
     from mcp_json_yaml_toml.schemas.survey import Survey
 
 # A client that waits 60 seconds gets an error, and learns nothing about the file
@@ -332,6 +334,27 @@ def why_none_is_used(survey: Survey, found: list[KnownSchema]) -> str:
     return survey.stop.why if survey.stop else ""
 
 
+def handle_schema_refresh(schema_manager: SchemaManager) -> dict[str, Any]:
+    """Handle refresh action: fetch new versions of everything that is saved."""
+    answers = refresh_saved(schema_manager)
+    not_fetched = by_address(answers, "not fetched")
+    return {
+        "success": not not_fetched,
+        "action": "refresh",
+        "new": by_address(answers, "new"),
+        "unchanged": sum(answer.result == "unchanged" for answer in answers),
+    } | ({"not_fetched": not_fetched} if not_fetched else {})
+
+
+def by_address(answers: list[Answer], result: str) -> dict[str, str]:
+    """Get what the answers with a result say. Two addresses can look the same."""
+    about: dict[str, list[str]] = {}
+    for answer in answers:
+        if answer.result == result:
+            about.setdefault(answer.address, []).append(answer.about)
+    return {address: "; ".join(texts) for address, texts in about.items()}
+
+
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
     config = load_config(schema_manager.config_path)
@@ -360,9 +383,10 @@ def data_schema(
             "disassociate",
             "list",
             "find",
+            "refresh",
         ],
         Field(
-            description="Action: validate, scan, add_dir, add_catalog, associate, disassociate, list, or find"
+            description="Action: validate, scan, add_dir, add_catalog, associate, disassociate, list, find, or refresh"
         ),
     ],
     file_path: Annotated[
@@ -428,6 +452,8 @@ def data_schema(
     - list: Show the saved settings. For schemas, use find
     - find: List the schemas that fit a file, or search the known schemas. The reply
       says where each link to the file is written, and how to view and assign a schema
+    - refresh: Fetch new versions of all schemas, lists, and shared repositories that are
+      saved on this computer. The reply says what is new and what could not be fetched
 
     Example calls:
       - action="validate", file_path="config.json"
@@ -456,6 +482,7 @@ def data_schema(
         "disassociate": lambda: handle_schema_disassociate(file_path, schema_manager),
         "list": lambda: handle_schema_list(schema_manager),
         "find": lambda: handle_schema_find(file_path, schema_name, schema_manager),
+        "refresh": lambda: handle_schema_refresh(schema_manager),
     }
     return handlers[action]()
 
