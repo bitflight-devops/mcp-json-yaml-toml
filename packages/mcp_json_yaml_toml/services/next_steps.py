@@ -26,7 +26,7 @@ NEW_CATALOG = (
 NO_PROJECT = (
     "An entry in .schemas/catalog.json counts for the folder that holds .schemas, and for "
     "all folders in it. Which folder that is for this project is not known: no folder "
-    "above this file has a .git or such a catalog"
+    "above this file has a .git or such a catalog that can be used"
 )
 EDIT_SHARED = (
     "named_by of a schema with the source shared is a catalog in another repository. An "

@@ -526,7 +526,11 @@ class GitLookup:
         self.files = files
         self.deadline = deadline
         self.refresh_seconds = QUICK_FETCH_SECONDS
-        self.told: SearchNotes = {"old_copies_used": {}, "unknown_keys": {}}
+        self.told: SearchNotes = {
+            "old_copies_used": {},
+            "unknown_keys": {},
+            "catalogs_not_trusted": {},
+        }
 
     @property
     def notes(self) -> SearchNotes:
