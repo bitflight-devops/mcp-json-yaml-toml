@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from mcp_json_yaml_toml.schemas.catalog_files import SIDE_FILE_PATH
 from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.loading import exact_glob
 from mcp_json_yaml_toml.schemas.lookup import catalog_to_edit, equal_entries
@@ -88,6 +89,13 @@ def next_steps(
             "lists the schemas that the project has for any file, also shared ones"
         )
         steps["assign_for_everyone"] = catalog_entry(file, catalog, survey, schemas)
+        if any(schema.source == "computer" for schema in survey.chosen):
+            folder = catalog.parents[1]
+            steps["leave_out_other_folders"] = (
+                f'"root": true in {folder / SIDE_FILE_PATH} ends the search there for all '
+                f"files in {folder}. No .schemas folder further up counts then, and not "
+                "the one in the home folder"
+            )
     else:
         steps["assign_for_everyone"] = NO_PROJECT
     if any(schema.source == "shared" for schema in schemas):

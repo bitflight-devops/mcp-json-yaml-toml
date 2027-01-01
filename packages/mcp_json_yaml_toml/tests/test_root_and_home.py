@@ -847,6 +847,32 @@ def test_view_when_a_search_has_no_file_then_says_to_pass_the_file_of_a_schema_t
     assert FILE_AS_URL in found["next"]["view"]
 
 
+def test_find_when_a_folder_outside_gives_the_schema_then_says_how_to_leave_it_out(
+    shop: Path, outside: Path
+) -> None:
+    associate(outside, entry("Order", "order.json", "**/a.json"))
+
+    option = data_schema("find", str(shop / NAME))["next"]["leave_out_other_folders"]
+
+    key, place = option.split(" in ")[0], option.split(" in ")[1].split(" ends ")[0]
+    write(Path(place), f"{{{key}}}")
+    found = data_schema("find", str(shop / NAME))
+    assert found["schemas"] == []
+    assert "leave_out_other_folders" not in found["next"]
+
+
+def test_find_when_this_user_saved_the_schema_then_no_root_would_leave_it_out(
+    shop: Path, outside: Path
+) -> None:
+    associate(outside, entry("Order", "order.json", "**/a.json"))
+    data_schema("associate", str(shop / NAME), schema_url=ADDRESS)
+
+    found = data_schema("find", str(shop / NAME))
+
+    assert found["schemas"][0]["source"] == "user"
+    assert "leave_out_other_folders" not in found["next"]
+
+
 def test_address_when_no_folder_has_it_then_the_reply_names_those_outside_too(
     shop: Path, outside: Path, mocker: MockerFixture
 ) -> None:

@@ -44,7 +44,7 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, Stop, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.own_files import read_own_files
-from mcp_json_yaml_toml.schemas.shared_folders import distrust, top_of
+from mcp_json_yaml_toml.schemas.shared_folders import distrust, distrust_above, top_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -220,13 +220,15 @@ def folders_for(folder: Path | None) -> list[Folder]:
         # So one pattern there fits the same file in each repository
         start = top or (above[-1] if above and home not in above else home)
         places.append((home, start, "computer"))
-    return [
-        Folder(
-            path / CATALOG_PATH, start, source, distrust((path / CATALOG_PATH).parent)
-        )
-        for path, start, source in places
-        if holds_catalog(path)
-    ]
+    found = []
+    for path, start, source in places:
+        if holds_catalog(path):
+            # Whoever sets the home folder chooses what is in it
+            is_above = source == "computer" and path != home
+            catalog = path / CATALOG_PATH
+            problem = (distrust_above if is_above else distrust)(catalog.parent)
+            found.append(Folder(catalog, start, source, problem))
+    return found
 
 
 def is_address(url: str) -> bool:
