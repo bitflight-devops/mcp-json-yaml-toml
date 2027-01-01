@@ -210,10 +210,11 @@ priv fn top(d: jyt.describe.Describe, kinds: Vec<u32>, lines: u64, mut told: Map
     let at: Map<str, u64> = Map.new()
     let cut: Set<str> = Set.new()
     let room = COMMON
+    let all_types = d.types()
     for i in d.shared() {
         let a = d.across[i.to_u64()]
         if a.count * 50 < root.field.seen() || by.contains(a.path) { continue }
-        let types = d.types(i)
+        let types = all_types[i.to_u64()]
         let text = a.show(types, lines, kinds.len() <= 1)
         if text.is_empty() { continue }
         let size = a.path.len() + text.len()

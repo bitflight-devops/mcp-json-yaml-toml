@@ -581,10 +581,10 @@ priv fn Describe.holders(d: Describe, at: u32, kinds: u64, all: u64, mut has: Ve
     for k in n.kinds.values_view() { d.holders(k, if n.level == 0 { d.kinds_in(k) } else { kinds }, all, mut has) }
 }
 
-/// The types of a field in all kinds that have it, by its place in `across`
-pub fn Describe.types(d: Describe, across: u32) -> jyt.types.Types {
-    let out = jyt.types.Types.new()
-    for n in d.nodes { if n.across == across { out.join(n.field.types, 0) } }
+/// The types of each field in all kinds that have it, by its place in `across`
+pub fn Describe.types(d: Describe) -> Vec<jyt.types.Types> {
+    let out = [jyt.types.Types.new() for _ in d.across]
+    for n in d.nodes { if n.across != NONE { out[n.across.to_u64()].join(n.field.types, 0) } }
     out
 }
 

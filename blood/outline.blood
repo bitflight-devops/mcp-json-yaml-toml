@@ -45,7 +45,7 @@ pub fn of(mut s: jyt.source.Source, ask: Ask) -> Answer needs { std.sys.Fs, std.
     if !ask.by.is_empty() {
         by = try { jyt.path.field(ask.by)? } catch { jyt.path.Unclear { what, .. } => { fail Refused { text: "The field ${ask.by} cannot be read: expected $what." } } }
     }
-    let steps = jyt.path.read(ask.key_path) catch { jyt.path.Unclear { at, what } => { fail Refused { text: "The key path ${ask.key_path} cannot be read: expected $what at character ${at + 1}." } } }
+    let steps = jyt.path.read(ask.key_path, s.format) catch { jyt.path.Unclear { at, what } => { fail Refused { text: "The key path ${ask.key_path} cannot be read: expected $what at character ${at + 1}." } } }
     answer(jyt.describe.read(mut s, steps, by, ask.page)?, s, ask)?
 }
 
@@ -69,7 +69,7 @@ priv fn notes(d: jyt.describe.Describe) -> Vec<str> {
 }
 
 priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answer fails { jyt.source.Fault, Refused } {
-    let whole = jyt.path.write(jyt.path.read(ask.key_path) ?? []).is_empty()
+    let whole = jyt.path.write(jyt.path.read(ask.key_path, s.format) ?? []).is_empty()
     if d.nodes[0].field.seen() == 0 {
         let late = if d.unclear > 0 { " $LATE: ${d.unclear}." } else { "" }
         let unread = if s.unread() is .Some(text) { " $text" } else { "" }
