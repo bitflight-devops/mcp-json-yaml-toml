@@ -29,8 +29,10 @@ jobs:
       - timeout-minutes: 15
         shell: bash
         run: |
+          sed -i "s/for _ in range(6)\]/for _ in range(24)]/" packages/mcp_json_yaml_toml/tests/test_git_files.py
+          grep -c "range(24)" packages/mcp_json_yaml_toml/tests/test_git_files.py
           failed=0
-          for n in $(seq 20); do
-            uv run pytest --no-cov -q -p no:cacheprovider -n 2 packages/mcp_json_yaml_toml/tests/test_git_files.py -k "many_start_without_a_copy" > out.txt 2>&1 || { failed=$((failed+1)); grep -aE "^E  " out.txt | head -12; }
+          for n in $(seq 8); do
+            uv run pytest --no-cov -q -p no:cacheprovider -n 2 packages/mcp_json_yaml_toml/tests/test_git_files.py -k "many_start_without_a_copy and False" > out.txt 2>&1 || { failed=$((failed+1)); grep -aE "^E  " out.txt | head -12; }
           done
-          echo "RESULT fixed=${{ matrix.fixed }}: $failed of 20 runs failed"
+          echo "RESULT fixed=${{ matrix.fixed }}: $failed of 8 runs failed"
