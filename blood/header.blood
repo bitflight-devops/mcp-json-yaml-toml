@@ -1,0 +1,76 @@
+/// The schema that a comment at the top of a YAML or TOML file names, in the way of the editors for
+/// these formats. A comment further down can be part of a text, such as another file in a ConfigMap of
+/// Kubernetes, so it names none.
+namespace jyt.header
+
+/// The key that names a schema at the top level of a file
+pub const KEY: str = "$$schema"
+
+/// A longer text is no address of a schema
+pub const MOST_NAME: u64 = 65_536
+
+pub fn schema_in(file: [u8], toml: bool) -> Option<str> {
+    let at: u64 = if file.len >= 3 && std.bytes.eq(file[0..3], jyt.json.BOM) { 3 } else { 0 }
+    while at < file.len {
+        let end = std.bytes.find_byte2(file, at, file.len, '\n', '\r')
+        // A comment can stand behind the mark that starts a document
+        if at + 3 <= end && std.bytes.eq(file[at..at + 3], "---") && (at + 3 == end || space(file[at + 3])) { at += 3 }
+        while at < end && space(file[at]) { at += 1 }
+        if at < end && file[at] == '#' {
+            let comment = std.text.from_utf8_lossy(file[at..end])
+            if (if toml { toml_name(comment) } else { yaml_name(comment) }) is .Some(name) { return if name.len() > MOST_NAME { .None } else { .Some(name) } }
+        } else if at < end && file[at] != '%' { return .None }
+        at = end + 1
+    }
+    .None
+}
+
+priv fn space(c: u8) -> bool { c == ' ' || c == '\t' }
+
+/// The next place at which a space starts or ends. A comment that was copied from a web page can have
+/// other spaces than that of the keyboard.
+priv fn past(text: str, from: u64, spaces: bool) -> u64 {
+    let at = from
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if std.text.is_whitespace(next.c) != spaces { break }
+        at += next.len
+    }
+    at
+}
+
+priv fn past_spaces(text: str, from: u64) -> u64 { past(text, from, true) }
+
+/// The word at a place, or nothing if none starts there
+priv fn word(text: str, from: u64) -> Option<str> {
+    let end = past(text, from, false)
+    if end == from { .None } else { .Some(text[from..end].clone()) }
+}
+
+/// `#:schema NAME`
+priv fn toml_name(comment: str) -> Option<str> {
+    if !comment.starts_with("#:schema") { return .None }
+    let at = past_spaces(comment, 8)
+    if at == 8 { .None } else { word(comment, at) }
+}
+
+/// `# yaml-language-server: $schema=NAME`, or `# $schema: NAME`. Both take `=` and `:`, and capital letters
+/// do not count.
+priv fn yaml_name(comment: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(comment)
+    let marks: u64 = 0
+    while marks < low.len() && low.byte(marks) == '#' { marks += 1 }
+    let at = past_spaces(low, marks)
+    let rest = low[at..low.len()]
+    if rest.starts_with("yaml-language-server") {
+        let colon = past_spaces(low, at + 20)
+        if colon == low.len() || low.byte(colon) != ':' { return .None }
+    } else if at == marks || !rest.starts_with("$KEY:") { return .None }
+    loop {
+        at = low.find_from(KEY, at) catch { NotFound { .. } => { return .None } }
+        at += KEY.len()
+        if at == low.len() { return .None }
+        let start = if low.byte(at) == '=' { at + 1 } else if low.byte(at) == ':' { past_spaces(low, at + 1) } else { continue }
+        if word(comment, start) is .Some(name) { return .Some(name) }
+    }
+}

@@ -24,6 +24,8 @@ pub struct Tape {
     /// spell in several ways, in the way of `std.json`.
     pub side: std.bytes.Bytes
     pub rows: Vec<Row>
+    /// The rows of dates and times without quotes in TOML. Their type is a text, as JSON has none for them
+    pub dates: Set<u64>
     /// Where `text` starts in the file
     pub base: u64
     /// The number of the line that `text` starts in
@@ -31,14 +33,17 @@ pub struct Tape {
 }
 
 pub fn Tape.new() -> Tape {
-    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], base: 0, line: 1 }
+    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), base: 0, line: 1 }
 }
 
 @inline
-pub fn Tape.slice(t: Tape, span: Span) -> [u8] from { t } {
-    if span.start >= SIDE { return t.side.view_of()[(span.start - SIDE).to_u64()..(span.end - SIDE).to_u64()] }
-    t.text.view_of()[span.start.to_u64()..span.end.to_u64()]
+pub fn slice(text: [u8], side: [u8], span: Span) -> [u8] from { text, side } {
+    if span.start >= SIDE { return side[(span.start - SIDE).to_u64()..(span.end - SIDE).to_u64()] }
+    text[span.start.to_u64()..span.end.to_u64()]
 }
+
+@inline
+pub fn Tape.slice(t: Tape, span: Span) -> [u8] from { t } { slice(t.text, t.side, span) }
 
 @inline
 pub fn Tape.key(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].key) }

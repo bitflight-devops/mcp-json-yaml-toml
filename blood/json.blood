@@ -9,7 +9,7 @@ pub struct Broken { pub line: u64, pub what: str, pub second: bool = false }
 /// The longest value that is read whole
 priv const MOST_VALUE: u64 = 67_108_864
 
-priv const BOM: [u8; 3] = [0xef, 0xbb, 0xbf]
+pub const BOM: [u8; 3] = [0xef, 0xbb, 0xbf]
 priv const NO_ROW: u32 = 0xffff_ffff
 priv const MOST_ROWS: u64 = 4_194_304
 
@@ -32,6 +32,8 @@ pub struct Reader {
     /// The first lines that cannot be read, and how many there are in all
     pub broken: Vec<Broken>
     pub broken_count: u64
+    /// The same as in `jyt.source.Source`
+    pub names: Option<str>
     priv open: Vec<Open>
     priv ended: bool
     priv comma: bool
@@ -42,7 +44,7 @@ pub struct Reader {
 }
 
 pub fn Reader.new(lines: bool) -> Reader {
-    Reader { lines, broken: [], broken_count: 0, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+    Reader { lines, broken: [], broken_count: 0, names: .None, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
 }
 
 /// Go to a part of a file with one value on each line. The line that holds `from` is left out,
@@ -209,6 +211,10 @@ priv fn run(bytes: [u8], mut r: Reader, whole: bool, mut side: std.bytes.Bytes, 
         let start = at
         let token = token_at(bytes, mut at, relaxed)
         if !whole && (token is .Other | .End || at == bytes.len) && cut_off(bytes, start) { r.at = from; return }
+        // The last of several counts, as in most programs
+        if object && depth == 1 && relaxed && std.bytes.eq(jyt.tape.slice(bytes, side, key), jyt.header.KEY) {
+            r.names = if token is .Str && at - start <= jyt.header.MOST_NAME { .Some(std.json.key_str(bytes[start + 1..at - 1]) ?? "") } else { .None }
+        }
         let text = jyt.tape.Span { start: start.to_u32(), end: at.to_u32() }
         let next = rows.len().to_u32() + 1
         match token {

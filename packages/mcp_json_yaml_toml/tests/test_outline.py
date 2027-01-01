@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -93,6 +94,46 @@ def test_outline_when_the_file_is_sound_then_there_is_no_advisory(
     tmp_path: Path, empty_schema_store: None
 ) -> None:
     assert outline(tmp_path / "a.json", [1]).advisory is None
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("a.json", '{"a": 1, "$schema": "./own.json"}'),
+        ("a.jsonc", '// one\n{"$schema": "./own.json", "a": 1,}'),
+        ("a.yaml", "# yaml-language-server: $schema=./own.json\na: 1\n"),
+        ("a.toml", "#:schema ./own.json\na = 1\n"),
+    ],
+)
+@pytest.mark.parametrize("options", [{}, {"key_path": "a"}])
+def test_outline_when_the_file_names_its_schema_then_schema_info_has_it(
+    tmp_path: Path, name: str, content: str, options: dict[str, Any]
+) -> None:
+    info = outline(tmp_path / name, content, **options).schema_info
+
+    assert info is not None
+    assert info.source == "content"
+    assert info.url == "./own.json"
+
+
+@pytest.mark.parametrize("name", ["a.json", "a.toml"])
+def test_outline_when_the_file_is_large_then_this_process_does_not_hold_it(
+    tmp_path: Path, empty_schema_store: None, name: str
+) -> None:
+    text = "x" * 4_000_000
+    content = f'"$schema" = "./own.json"\na = "{text}"\n'
+    if name == "a.json":
+        content = f'{{"$schema": "./own.json", "a": "{text}"}}'
+    path = tmp_path / name
+    path.write_text(content, "utf-8")
+    del content
+
+    tracemalloc.start()
+    data(str(path))
+    _, most = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert most < len(text) / 2
 
 
 @pytest.mark.parametrize(
@@ -306,6 +347,20 @@ def test_outline_when_the_file_is_large_then_memory_stays_small(
     assert outline_in_little_memory(log).startswith(
         f".  object, {records}x; 2 kinds by .type"
     )
+
+
+def test_outline_when_much_space_stands_before_a_value_then_it_is_read(
+    tmp_path: Path,
+) -> None:
+    """The space is longer than the longest value."""
+    found = outline(tmp_path / "a.json", f"[1,{' ' * 70_000_000}\n2]")
+
+    assert found.result == ".  list, 1x\n.[]  number, 2x: 1 1x, 2 1x\n"
+
+
+def test_outline_when_a_value_is_too_long_then_names_its_line(tmp_path: Path) -> None:
+    with pytest.raises(ToolError, match=r"Line 5 cannot be read: a value is longer"):
+        outline(tmp_path / "a.json", f'[\n1,\n\n\n"{"x" * 70_000_000}"\n]')
 
 
 @pytest.mark.e2e

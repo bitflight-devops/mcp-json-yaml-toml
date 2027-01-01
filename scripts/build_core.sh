@@ -29,7 +29,7 @@ example=$(mktemp -d)
 echo 'a = 1' >"${example}/a.toml"
 outline=$("${program}" outline "${example}/a.toml" --key a)
 rm -r "${example}"
-[ "${outline}" = '{"text":".a  number, 1x: 1\n","page":1,"pages":1,"notes":[]}' ] || {
+[ "${outline}" = '{"text":".a  number, 1x: 1\n","page":1,"pages":1,"notes":[],"names":null}' ] || {
     echo "jyt-core gave a wrong outline: ${outline}" >&2
     exit 1
 }

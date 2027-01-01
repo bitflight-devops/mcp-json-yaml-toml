@@ -18,6 +18,9 @@ priv const MERGE: [u8] = "tag:yaml.org,2002:merge"
 pub struct Read {
     /// One for each document
     pub tapes: Vec<jyt.tape.Tape>
+    /// The first document that holds something. Tools that fill in templates can leave one before it
+    /// that holds only a comment.
+    pub first: Option<u64>
     /// The line of the first key that is twice in one object, or 0
     pub twice: u64
     /// The lines that YAML 1.2 wants to start further right
@@ -83,16 +86,25 @@ pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
     for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
     let tapes: Vec<jyt.tape.Tape> = []
     let base: u64 = 0
+    let first: Option<u64> = .None
     for i in 0..w.doc.doc_count() {
         w.tape.base = base
         // The tree does not say in which line a value stands
         w.tape.line = 0
-        if w.doc.doc_root(i) is .Some(root) { w.value(root, "", 0)? } else { w.tape.simple(.Null, "", "null") }
+        if w.doc.doc_root(i) is .Some(root) {
+            if first is .None && !w.nothing(root) { first = .Some(i) }
+            w.value(root, "", 0)?
+        } else { w.tape.simple(.Null, "", "null") }
         base += w.tape.text.len()
         tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
     }
     outside.sort()
-    Read { tapes: move tapes, twice, outside, odd_keys: w.odd_keys }
+    Read { tapes: move tapes, first, twice, outside, odd_keys: w.odd_keys }
+}
+
+/// Whether this is the root of a document without a value, and not a written `null` or `""`
+priv fn Walk.nothing(w: Walk, root: yaml.NodeId) -> bool {
+    w.doc.kind(root) is .Scalar && (w.doc.as_bytes(root) ?? "").len == 0 && w.doc.scalar_style(root) is .Plain && w.doc.tag(root) is .None
 }
 
 priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Broken } {

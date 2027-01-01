@@ -23,6 +23,8 @@ pub struct Answer {
     pub pages: u64
     /// What is wrong in the file, or left out
     pub notes: Vec<str>
+    /// The schema that the whole file names: see `jyt.source.Source`
+    pub names: Option<str>
 }
 
 /// Why there is no outline, as a sentence. It names the line if the file is broken.
@@ -121,7 +123,7 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         let unread = if s.unread() is .Some(text) { " $text" } else { "" }
         if !whole { fail Refused { text: "${s.about()} has nothing at ${ask.key_path}. Without a key path, the outline names what is there.$late$unread" } }
         s.found_nothing()?
-        return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [] }
+        return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [], names: s.names.clone() }
     }
     let all = jyt.lines.of(d, whole)
     let before: u64 = 0
@@ -145,5 +147,5 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         if before > 0 { text.push(" Pages 1 to $before list the names.") }
         text.push("\n")
     }
-    Answer { text, page: ask.page, pages, notes: s.notes(notes(d), d.repeated, d.repeated_count, whole) }
+    Answer { text, page: ask.page, pages, notes: s.notes(notes(d), d.repeated, d.repeated_count, whole), names: s.names.clone() }
 }

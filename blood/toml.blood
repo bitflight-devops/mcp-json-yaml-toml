@@ -90,6 +90,7 @@ priv fn Tree.write(t: Tree, file: [u8], at: u64, key: [u8], mut tape: jyt.tape.T
     let n = t.nodes[at]
     if !n.type.holds() {
         let text = file[n.from..n.until]
+        if n.type is .String && text[0] != '"' && text[0] != '\'' { let _ = tape.dates.insert(tape.rows.len()) }
         if n.type is .String { tape.simple(.String, key, plain(text)) } else { tape.simple(n.type, key, text) }
         return
     }
