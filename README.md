@@ -134,7 +134,7 @@ The tests of the outline need the program `jyt-core`, so build it first.
 
 ### Build jyt-core
 
-The outline comes from `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, the tool `data` has no outline, and everything else works.
+The tool `data` runs `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, `data` cannot show a file or a schema, and `data_schema` works.
 
 You can build it on those systems, except on an Intel Mac, which has no Blood compiler. On Debian and Ubuntu, install `musl-dev` first. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
 

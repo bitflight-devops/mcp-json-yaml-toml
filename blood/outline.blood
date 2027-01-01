@@ -5,6 +5,10 @@ namespace jyt.outline
 pub struct Ask {
     /// The extension says how to read it: see `jyt.source.format_of`
     pub file: str
+    /// How to read the file, if not by its extension
+    pub format: Option<jyt.source.Format> = .None
+    /// What the sentences call the file
+    pub about: str = "The file"
     /// A part of the file, in the words of `jq`, such as `.users[]`. Every path of an outline fits.
     pub key_path: str = ""
     /// From 1
@@ -39,7 +43,7 @@ priv const FIRST_CHECK: u64 = 16_777_216
 priv const MOST_READS: u64 = 4
 
 /// What is wrong with a file, as a sentence. Some faults have no line.
-priv fn broken(b: jyt.json.Broken) -> Refused { Refused { text: if b.line == 0 { "The file cannot be read: ${b.what}." } else { "Line ${b.line} cannot be read: ${b.what}." } } }
+pub fn broken(ask: Ask, b: jyt.json.Broken) -> Refused { Refused { text: if b.line == 0 { "${ask.about} cannot be read: ${b.what}." } else { "Line ${b.line} cannot be read: ${b.what}." } } }
 
 /// The first pass: a plan from parts of the file, at equal distances if it has one value on each line.
 /// Any other file can only be read from its start.
@@ -91,8 +95,10 @@ priv fn describe(fd: std.os.Fd, mut s: jyt.source.Source, lines: bool, ask: Ask,
     }
 }
 
+priv fn format_for(ask: Ask) -> Option<jyt.source.Format> { if ask.format is .Some(_) { ask.format } else { jyt.source.format_of(ask.file) } }
+
 pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
-    let .Some(format) = jyt.source.format_of(ask.file) else { fail Refused { text: "${ask.file} has no extension that this program reads: json, jsonc, jsonl, ndjson, yaml, yml, toml." } }
+    let .Some(format) = format_for(ask) else { fail Refused { text: "${ask.file} has no extension that this program reads: json, jsonc, jsonl, ndjson, yaml, yml, toml." } }
     if ask.page == 0 { fail Refused { text: "Pages count from 1." } }
     if ask.document is .Some(_) && !(format is .Yaml) { fail Refused { text: "Only a YAML file has documents." } }
     let by: Vec<str> = []
@@ -102,10 +108,10 @@ pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     try { read_as(format, ask, by)? } catch {
         Refused { text } => { fail Refused { text } }
         jyt.json.Broken { line, what } => {
-            if what != "expected ${jyt.json.MORE}" || !one_on_each_line(ask.file, line) { fail broken(jyt.json.Broken { line, what }) }
+            if what != "expected ${jyt.json.MORE}" || !one_on_each_line(ask.file, line) { fail broken(ask, jyt.json.Broken { line, what }) }
             let a = try { read_as(.Lines, ask, by)? } catch {
                 Refused { text } => { fail Refused { text } }
-                jyt.json.Broken { line, what } => { fail broken(jyt.json.Broken { line, what }) }
+                jyt.json.Broken { line, what } => { fail broken(ask, jyt.json.Broken { line, what }) }
             }
             a.notes.push("The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not.")
             move a
@@ -181,10 +187,10 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask, move pl
         let bad = s.broken()
         let unread = if bad.is_empty() { "" } else { " ${s.broken_count()} lines cannot be read, the first is line ${bad[0].line}: ${bad[0].what}." }
         let late = if d.unclear > 0 { " $LATE: ${d.unclear}." } else { "" }
-        if !whole { fail Refused { text: "The file has nothing at ${ask.key_path}. Without a key path, the outline names what the file has.$late$unread" } }
-        if bad.is_empty() && jyt.source.format_of(ask.file) is .Some(.Document) { fail Refused { text: "The file is empty." } }
+        if !whole { fail Refused { text: "${ask.about} has nothing at ${ask.key_path}. Without a key path, the outline names what is there.$late$unread" } }
+        if bad.is_empty() && format_for(ask) is .Some(.Document) { fail Refused { text: "${ask.about} is empty." } }
         if bad.is_empty() { return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [], plan: move plan, reads } }
-        fail broken(jyt.json.Broken { line: bad[0].line, what: bad[0].what.clone() })
+        fail broken(ask, jyt.json.Broken { line: bad[0].line, what: bad[0].what.clone() })
     }
     let all = jyt.lines.of(d, whole)
     let before: u64 = 0

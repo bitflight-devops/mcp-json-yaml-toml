@@ -35,10 +35,10 @@ pub fn format_of(file: str) -> Option<Format> {
 }
 
 /// `document` asks for one document of a YAML file.
-pub fn open(fd: std.os.Fd, format: Format, document: Option<u64>) -> Source needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
+pub fn open(fd: std.os.Fd, format: Format, document: Option<u64>, sizes: jyt.json.Sizes = .{}) -> Source needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
     let size = std.sys.Fs.size(fd)?
     let lines = format is .Lines
-    let s = Source { lines, size, tape: jyt.tape.Tape.new(), reader: jyt.json.Reader.new(lines, .{}), whole: [], in_pieces: format is .Lines | .Document, at: 0, twice: 0, outside: [], odd_keys: false }
+    let s = Source { lines, size, tape: jyt.tape.Tape.new(), reader: jyt.json.Reader.new(lines, sizes), whole: [], in_pieces: format is .Lines | .Document, at: 0, twice: 0, outside: [], odd_keys: false }
     if s.in_pieces { return s }
     if size > MOST_WHOLE { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_WHOLE bytes, and a file of this format is read as a whole" } }
     let text = std.bytes.Bytes.new()

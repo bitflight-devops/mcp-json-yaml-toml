@@ -1088,11 +1088,10 @@ def test_data_when_the_file_names_a_missing_schema_then_does_not_blame_the_catal
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("schema", ["gone.json", "broken.json", "whole.json#/part"])
+@pytest.mark.parametrize("schema", ["gone.json", "whole.json#/part"])
 def test_data_when_the_schema_cannot_be_used_then_gives_the_same_reason_as_validate(
     tmp_path: Path, schema: str
 ) -> None:
-    (tmp_path / "broken.json").write_text("{broken", encoding="utf-8")
     (tmp_path / "whole.json").write_text("{}", encoding="utf-8")
     config = tmp_path / "app.yaml"
     config.write_text(f"# yaml-language-server: $schema=./{schema}\na: 1\n", "utf-8")
@@ -1101,6 +1100,22 @@ def test_data_when_the_schema_cannot_be_used_then_gives_the_same_reason_as_valid
 
     assert "could not be used" in message
     assert message == data_schema("validate", str(config))["schema_message"]
+
+
+@pytest.mark.integration
+def test_data_when_the_schema_is_broken_then_names_the_line(tmp_path: Path) -> None:
+    (tmp_path / "broken.json").write_text('{\n"a": 1,\nbroken', encoding="utf-8")
+    config = tmp_path / "app.yaml"
+    config.write_text("# yaml-language-server: $schema=./broken.json\na: 1\n", "utf-8")
+
+    read = data(str(config), data_type="schema")
+    checked = data_schema("validate", str(config))["schema_message"]
+
+    for message in (read["message"], checked):
+        assert "could not be used or looked up: " in message
+        assert "The file is not checked until that is corrected" in message
+    assert not read["success"]
+    assert "Line 3 cannot be read: expected a key in quotes." in read["message"]
 
 
 @pytest.mark.integration

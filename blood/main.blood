@@ -1,20 +1,29 @@
 /// `jyt-core outline FILE` writes the outline of a file as JSON:
 /// `{"text": ..., "page": 1, "pages": 1, "notes": [...]}`. If there is none, it says why on standard
 /// error and ends with 1.
+///
+/// `jyt-core schema FILE` writes a schema, or the part at the key path: `{"value": ...}` if it is short,
+/// or else `{"title": ..., "description": ...}` with the same names as an outline. It ends with 3 if the
+/// file holds no schema.
 namespace jyt
 
-priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N] [--document N] [--by FIELD]"
+priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N] [--document N] [--by FIELD]
+       jyt-core schema FILE [--key KEY_PATH] [--page N]"
 
 @derive(std.Json)
 priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str> }
 
-/// What the arguments ask for, or nothing if they are not clear.
+@derive(std.Json)
+priv struct LongSchema { title: str, description: str, text: str, page: u64, pages: u64, notes: Vec<str> }
+
+/// What the arguments behind the command ask for, or nothing if they are not clear.
 priv fn asked(args: Vec<str>) -> Option<jyt.outline.Ask> {
-    if args.len() < 2 || args.len() % 2 != 0 || args[0] != "outline" { return .None }
+    if args.len() < 2 || args.len() % 2 != 0 || !(args[0] == "outline" || args[0] == "schema") { return .None }
     let ask = jyt.outline.Ask { file: args[1].clone() }
     let i: u64 = 2
     while i < args.len() {
         let value = args[i + 1].clone()
+        if args[0] == "schema" && args[i] != "--key" && args[i] != "--page" { return .None }
         match args[i] {
             "--key" => { ask.key_path = move value },
             "--by" => { ask.by = move value },
@@ -27,15 +36,27 @@ priv fn asked(args: Vec<str>) -> Option<jyt.outline.Ask> {
     .Some(move ask)
 }
 
+priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.outline.Refused } {
+    let a = jyt.outline.outline(ask)?
+    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
+}
+
+priv fn schema(move ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {
+    let s = jyt.schema.show(move ask)?
+    let .Some(a) = s.outline else { return "{\"value\":${s.value}}" }
+    std.json.encode(LongSchema { title: s.title.clone(), description: s.description.clone(), text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let .Some(ask) = asked(std.os.args()) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+        let args = std.os.args()
+        let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
         try {
-            let a = jyt.outline.outline(ask)?
-            std.sys.Stdio.write_out(std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() }))?
+            std.sys.Stdio.write_out(if args[0] == "schema" { schema(move ask)? } else { outline(ask)? })?
             0
         } catch {
             jyt.outline.Refused { text, .. } => { std.sys.Stdio.eprintln(text); 1 }
+            jyt.schema.Unusable { text } => { std.sys.Stdio.eprintln(text); 3 }
             _ => ?
         }
     }

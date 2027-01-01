@@ -8,8 +8,19 @@ import platform
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-__all__ = ["CORE_PATH", "CORE_SECONDS", "CoreError", "Outline", "outline"]
+__all__ = [
+    "CORE_PATH",
+    "CORE_SECONDS",
+    "CoreError",
+    "Outline",
+    "RefusedError",
+    "Schema",
+    "UnusableFileError",
+    "outline",
+    "show_schema",
+]
 
 CORE_NAME = "jyt-core.exe" if os.name == "nt" else "jyt-core"
 
@@ -18,11 +29,20 @@ CORE_PATH = Path(__file__).parent.parent / "binaries" / CORE_NAME
 # Measured: 6 s for a log of 1 GB
 CORE_SECONDS = 290
 
-REFUSED = 1
-
 
 class CoreError(Exception):
     """Why the program gave no answer, as a text for the caller of a tool."""
+
+
+class RefusedError(CoreError):
+    """The caller asked for something that is not there, or the data file is broken."""
+
+
+class UnusableFileError(CoreError):
+    """The file holds no schema."""
+
+
+REFUSALS = {1: RefusedError, 3: UnusableFileError}
 
 
 @dataclass(frozen=True)
@@ -35,10 +55,20 @@ class Outline:
     notes: list[str]
 
 
+@dataclass(frozen=True)
+class Schema:
+    """A schema, or a part of one: as it is if it is short, or else its outline."""
+
+    value: Any = None
+    title: str = ""
+    description: str = ""
+    outline: Outline | None = None
+
+
 def no_program() -> str:
     """Say what the caller can do on a system that the program was not built for."""
     return (
-        f"This package has no outline program for {platform.system()} on "
+        f"This package has no program that reads files for {platform.system()} on "
         f"{platform.machine()}: {CORE_PATH} does not exist. The packages for Linux, "
         "Windows, and macOS 15 or newer have it. In a checkout of the repository, "
         "scripts/build_core.sh builds it. The tool data_schema works without it."
@@ -69,8 +99,8 @@ def run_core(arguments: list[str]) -> bytes:
     except (OSError, ValueError) as e:
         raise CoreError(f"jyt-core could not be run: {e}") from e
     said = result.stderr.decode(errors="replace").strip()
-    if result.returncode == REFUSED and said:
-        raise CoreError(said)
+    if said and (refusal := REFUSALS.get(result.returncode)):
+        raise refusal(said)
     if result.returncode:
         raise CoreError(f"jyt-core failed with exit code {result.returncode}: {said}")
     return result.stdout
@@ -97,3 +127,20 @@ def outline(
     if kinds_by:
         arguments += ["--by", kinds_by]
     return Outline(**json.loads(run_core(arguments)))
+
+
+def show_schema(path: Path, *, key_path: str | None = None, page: int = 1) -> Schema:
+    """Show a schema, or the part of it at a key path.
+
+    Raises:
+        UnusableFileError: If the file holds no schema
+        CoreError: If the program gives no other answer
+    """
+    arguments = ["schema", str(path), "--page", str(page)]
+    if key_path:
+        arguments += ["--key", key_path]
+    shown = json.loads(run_core(arguments))
+    if "value" in shown:
+        return Schema(value=shown["value"])
+    texts = {name: shown.pop(name) for name in ("title", "description")}
+    return Schema(**texts, outline=Outline(**shown))
