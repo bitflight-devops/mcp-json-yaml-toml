@@ -1,0 +1,80 @@
+/// Forms inside forms, where each level asks for the next one more than once.
+namespace jyt.check
+
+/// `inner` inside `levels` objects
+priv fn nested(levels: u64, inner: str, more: str) -> str { "${"{\"a\": ".repeat(levels)}$inner${"$more}".repeat(levels)}" }
+
+test "forms inside forms are decided at any depth, and a fault is always said" {
+    let schema = r##"{"definitions": {"n": {"oneOf": [{"type": "object", "required": ["a"], "properties": {"a": {"$ref": "#/definitions/n"}, "k": {"const": 1}}}, {"type": "object", "required": ["a"], "properties": {"a": {"$ref": "#/definitions/n"}, "k": {"const": 2}}}, {"type": "integer"}]}}, "allOf": [{"$ref": "#/definitions/n"}]}"##
+    for levels in [12u64, 18, 24, 40, 90] {
+        assert says(schema, nested(levels, "\"x\"", ", \"k\": 3")) == "breaks\n/0/k not 1 2 (#/definitions/n/oneOf)"
+        assert says(schema, nested(levels, "5", ", \"k\": 2")) == "fits"
+        assert says(schema, nested(levels, "\"x\"", ", \"k\": 2")) == "breaks\n/0${"/a".repeat(levels)} none of 2 [0: /0${"/a".repeat(levels)} not object (#/definitions/n/oneOf/0/type); 2: /0${"/a".repeat(levels)} not integer (#/definitions/n/oneOf/2/type)] (#/definitions/n/oneOf, the only one of 3)"
+    }
+}
+
+test "what is open in forms inside forms is said at any depth" {
+    let schema = r##"{"$defs": {"n": {"anyOf": [{"type": "object", "properties": {"a": {"$ref": "#/$defs/n"}}, "required": ["b"]}, {"type": "object", "properties": {"a": {"$ref": "#/$defs/n"}}}, {"$ref": "b.json"}]}}, "allOf": [{"$ref": "#/$defs/n"}]}"##
+    for levels in [12u64, 24, 90] { assert says(schema, nested(levels, "1", "")).contains("\n? /0${"/a".repeat(levels)} not given: file:///b.json (") }
+}
+
+/// A list that takes more steps to check than the program takes to look an answer up
+priv const LONG_LIST: str = "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]"
+
+test "a value that breaks rules inside rules is walked through once, to say what is wrong" {
+    let schema = r##"{"$ref": "#/$defs/n", "$defs": {"n": {"type": ["object", "integer"], "allOf": [{"properties": {"a": {"$ref": "#/$defs/n"}}}, {"properties": {"a": {"$ref": "#/$defs/n"}}}]}}}"##
+    for levels in [12u64, 24, 60] { assert says(schema, nested(levels, "\"x\"", "")) == "breaks\n/0${"/a".repeat(levels)} not object integer (#/$$defs/n/type)" }
+    let open = schema.replace("\"type\": [\"object\", \"integer\"]", "\"patternProperties\": {\"b\": {\"$$ref\": \"b.json\"}}")
+    for levels in [12u64, 24, 60] { assert says(open, nested(levels, "{\"b\": 1}", "")) == "unsure\n? /0${"/a".repeat(levels)}/b not given: file:///b.json (#/$$defs/n/patternProperties/b/$$ref)" }
+}
+
+/// Rules that take more steps than the program takes to look an answer up
+priv fn costly() -> str { "\"allOf\": [${std.text.join(["{\"minimum\": -$i}" for i in 0..20], ", ")}]" }
+
+test "answers stay known for a value with many parts, as long as a rule can ask for them again" {
+    // Each level has more parts than are kept without need, and is asked for twice
+    let list = "[${std.text.join(["1" for _ in 0..1_100], ", ")}]"
+    for rules in [
+        r##""oneOf": [{"properties": {"a": {"$ref": "#/$defs/n"}, "z": BIG}, "required": ["b"]}, {"properties": {"a": {"$ref": "#/$defs/n"}, "z": BIG}}]"##,
+        r##""properties": {"a": {"properties": {"a": {"$ref": "#/$defs/n"}, "z": BIG}}}, "patternProperties": {"^a": {"properties": {"a": {"$ref": "#/$defs/n"}}}}"##,
+    ] {
+        let schema = "{\"$$ref\": \"#/$$defs/n\", \"$$defs\": {\"n\": {${rules.replace("BIG", r##"{"items": {"$ref": "#/$defs/one"}}"##)}}, \"one\": {${costly()}}}}"
+        assert says(schema, nested(26, "{}", ", \"z\": $list")) == "fits"
+    }
+}
+
+test "what is known of one value is not taken for another one" {
+    // The first value of each line stands in the same row, and so do names, which are checked like texts
+    let short = "{\"$$ref\": \"#/$$defs/n\", \"$$defs\": {\"n\": {${costly()}, \"maxLength\": 2}}}"
+    assert says_lines(short, ["\"ab\"", "\"abc\"", "\"ab\""]) == "fits\nbreaks\n max length (#/$$defs/n/maxLength)\nfits"
+    assert says_lines(short.replace("maxLength", "maxItems"), ["[1, 2]", "[1, 2, 3]"]) == "fits\nbreaks\n max items (#/$$defs/n/maxItems)"
+    let names = "{\"allOf\": [{\"properties\": {\"ab\": {\"$$ref\": \"#/$$defs/n\"}}}, {\"$$ref\": \"#/$$defs/n\"}, {\"propertyNames\": {\"$$ref\": \"#/$$defs/n\"}}], \"$$defs\": {\"n\": {${costly()}, \"maxLength\": 2}}}"
+    assert says_lines(names, [r#"{"ab": 1}"#, r#"{"ab": 1, "abc": 1}"#, r#"{"abc": 1, "ab": 1}"#]).split("\n/abc its name [").len() == 3
+}
+
+test "a schema that was put to a value before is put to it again if a rule asks what it looked at" {
+    let schema = r##"{"allOf": [{"$ref": "#/$defs/n"}, {"allOf": [{"$ref": "#/$defs/n"}], "unevaluatedProperties": false}], "$defs": {"n": {"properties": {"a": {"items": {"type": "integer"}}}}}}"##
+    assert says(schema, "{\"a\": $LONG_LIST}") == "fits"
+    assert says(schema, "{\"a\": $LONG_LIST, \"b\": 1}") == "breaks\n/0/b unknown (#/allOf/1/unevaluatedProperties)"
+}
+
+test "a schema that was put to a value before is put to it again from another schema that it links back to" {
+    let schema = r##"{"$id": "http://x.org/a", "allOf": [{"$ref": "loose"}, {"$ref": "strict"}], "$defs": {
+        "tree": {"$id": "tree", "$dynamicAnchor": "node", "properties": {"c": {"items": {"$dynamicRef": "#node"}}, "n": {"items": {"type": "integer"}}}},
+        "loose": {"$id": "loose", "$dynamicAnchor": "node", "$ref": "tree"},
+        "strict": {"$id": "strict", "$dynamicAnchor": "node", "$ref": "tree", "properties": {"x": {"type": "string"}}}}}"##
+    assert says(schema, "{\"c\": [{\"n\": $LONG_LIST, \"x\": \"\"}]}") == "fits"
+    assert says(schema, "{\"c\": [{\"n\": $LONG_LIST, \"x\": 1}]}") == "breaks\n/0/c/0/x not string (#/$$defs/strict/properties/x/type)"
+}
+
+test "an answer that was open only because it waited for itself is not used again" {
+    let schema = "{\"allOf\": [{\"$$ref\": \"#/$$defs/n\"}, {\"$$ref\": \"#/$$defs/m\"}], \"$$defs\": {\"n\": {\"anyOf\": [{\"$$ref\": \"#/$$defs/m\"}, {\"type\": \"integer\"}]}, \"m\": {${costly()}, \"anyOf\": [{\"$$ref\": \"#/$$defs/n\"}]}}}"
+    assert says(schema, "5") == "fits"
+}
+
+test "a value that takes too many steps is open, and the findings say so" {
+    // What a link by scope leads to depends on the way there, so no answer is used again
+    let schema = r##"{"$id": "http://x.org/a", "$dynamicAnchor": "n", "$defs": {"b": {"$id": "b", "$dynamicAnchor": "n"}}, "allOf": [{"properties": {"a": {"$dynamicRef": "#n"}}}, {"properties": {"a": {"$dynamicRef": "#n"}}}]}"##
+    assert says(schema, nested(12, "1", "")) == "fits"
+    assert says(schema, nested(60, "1", "")).contains(" long (#")
+}
