@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -92,3 +93,26 @@ def test_scan_when_the_schema_is_mine_or_its_folder_is_named_then_it_counts(
     assert checked["schema_check"] == "invalid"
     assert scanned["discovered_dirs"] == [str(tmp_path / "shared" / folder)]
     assert "dirs_not_trusted" not in scanned
+
+
+@pytest.mark.e2e
+def test_scan_when_i_own_all_of_it_then_only_the_folder_for_everyone_is_left_out(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """Nothing here replaces the rights or the owners, so each system gives its own."""
+    mocker.patch.object(Path, "home", return_value=tmp_path / "home")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", SchemaManager())
+    shared = tmp_path / "shared"
+    mine = shared / "mine" / "schemas"
+    mine.mkdir(parents=True)
+    (shared / "settings.schema.json").write_text("{}", "utf-8")
+    shared.chmod(0o1777)
+
+    scanned = data_schema("scan", search_paths=[str(shared)])
+
+    if sys.platform == "win32":  # It does not show who can add files to a folder
+        assert scanned["discovered_dirs"] == [str(shared), str(mine)]
+        assert "dirs_not_trusted" not in scanned
+    else:
+        assert scanned["discovered_dirs"] == [str(mine)]
+        assert list(scanned["dirs_not_trusted"]) == [str(shared)]
