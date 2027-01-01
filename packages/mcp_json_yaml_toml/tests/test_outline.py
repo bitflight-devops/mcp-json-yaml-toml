@@ -304,6 +304,7 @@ def test_outline_when_the_file_is_large_then_memory_stays_small(
     )
 
 
+@pytest.mark.e2e
 def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
     tmp_path: Path,
 ) -> None:
@@ -316,6 +317,7 @@ def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
     assert ".text18  string, 1x (of 19), 5000000 bytes" in outline_in_little_memory(log)
 
 
+@pytest.mark.e2e
 @pytest.mark.parametrize("pairs", [64, 125])
 def test_outline_when_many_fields_have_many_values_then_counts_are_near_in_little_memory(
     tmp_path: Path, pairs: int
