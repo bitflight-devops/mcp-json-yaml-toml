@@ -148,6 +148,8 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         text.push("\n")
     }
     let all_notes = s.left_out()
-    all_notes.append_move(s.notes(notes(d), d.repeated, d.repeated_count, whole))
+    all_notes.append_move(s.twice_in(d.repeated, d.repeated_count, whole))
+    all_notes.append_move(notes(d))
+    all_notes.append_move(s.notes())
     Answer { text, page: ask.page, pages, notes: move all_notes, schema_named: s.schema_named.clone() }
 }
