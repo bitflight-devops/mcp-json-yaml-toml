@@ -55,8 +55,9 @@ pub linear struct Source {
     /// Whether each of them holds something
     priv holds: Vec<bool>
     priv at: u64
-    /// Whether a file of such a format has nothing but white space
+    /// Whether a file of such a format has nothing but white space, and whether it can have a comment
     priv blank: bool
+    priv hash: bool
     /// How many documents a YAML file has next to the one that was asked for
     pub others: u64
     /// What is odd about a YAML or TOML file, or the document that was asked for. In JSON, whoever walks through the
@@ -89,7 +90,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let size = std.sys.Fs.size(fd)?
         let misnamed: u64 = if format is .Document && !file.schema { second_line(fd)? } else { 0 }
         if misnamed > 0 { format = .Lines }
-        Source { fd: move fd, file, format, misnamed, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, schema_named: .None, reader: jyt.json.Reader.new(format is .Lines), wrong: 0, loaded: false, whole: [], holds: [], at: 0, blank: false, others: 0, remarks: jyt.remark.Remarks.new() }
+        Source { fd: move fd, file, format, misnamed, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, schema_named: .None, reader: jyt.json.Reader.new(format is .Lines), wrong: 0, loaded: false, whole: [], holds: [], at: 0, blank: false, hash: false, others: 0, remarks: jyt.remark.Remarks.new() }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -153,6 +154,7 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
     while text.len() < s.size { let have = text.len(); if std.sys.Fs.read_at(s.fd, have, s.size - have, mut text)? == 0 { break } }
     s.schema_named = jyt.header.schema_in(text, s.format is .Toml)
     s.blank = text.view_of().all({ (c: u8) -> bool => c <= ' ' })
+    s.hash = std.bytes.find_byte_opt(text, '#').is_some()
     try { s.parse(mut text)? } catch { jyt.json.Broken { line, what } => { s.wrong = fault_id(text, 1, line, what); fail jyt.json.Broken { line, what } } }
     if s.schema_named is .None { for i in 0..s.whole.len() { if s.holds[i] { s.schema_named = schema_key(s.whole[i]); break } } }
     if s.file.document is .Some(n) {
@@ -247,10 +249,13 @@ pub fn Source.holds(s: Source) -> bool { s.format is .Lines | .Document || s.hol
 /// Whether the file has nothing but white space, for a caller that found no value in it
 pub fn Source.is_blank(s: Source) -> bool { if s.format is .Lines | .Document { s.comment == 0 && s.reader.broken_count + s.reader.since.known == 0 } else { s.blank } }
 
+/// What the file has instead, for a caller that found no value in it
+pub fn Source.instead(s: Source) -> str { if s.is_blank() { "is empty" } else if s.comment > 0 || s.hash { "has only comments" } else { "has no value" } }
+
 /// For a caller that found no value in the file. It fails if that is a fault of the file.
 pub fn Source.found_nothing(s: Source) fails { Fault } {
     if !s.reader.broken.is_empty() { fail s.fault(s.reader.broken[0].line, s.reader.broken[0].what) }
-    if s.format is .Document || s.file.schema { fail Fault { text: "${s.about()} ${if s.is_blank() { "is empty" } else { "has no value" }}." } }
+    if s.format is .Document || s.file.schema { fail Fault { text: "${s.about()} ${s.instead()}." } }
 }
 
 /// The first lines that cannot be read, as sentences, and how many there are. What an older version of the file

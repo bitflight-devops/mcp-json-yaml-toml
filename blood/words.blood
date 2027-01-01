@@ -2,10 +2,11 @@
 namespace jyt.words
 
 /// What the value that was checked is in its file
-@derive(Copy)
 pub enum Part {
     /// All of it
     File,
+    /// What stands for a file without a value, and what that file has
+    Without(str),
     /// All of the one document that was asked for
     Only(u64),
     Line,
@@ -52,7 +53,7 @@ priv fn subject(t: jyt.tape.Tape, root: u64, at: u64, part: Part) -> str {
     let path = jyt.path.short(path_of(t, root, at))
     let line = t.line_of(at)
     match part {
-        .File | .Only(_) => if path.is_empty() { if part is .Only(n) { "Document $n" } else { "The file" } } else if line > 0 { "Line $line: $path" } else { move path },
+        .File | .Without(_) | .Only(_) => if path.is_empty() { if part is .Only(n) { "Document $n" } else { "The file" } } else if line > 0 { "Line $line: $path" } else { move path },
         .Line => if path.is_empty() { "Line $line" } else { "Line $line: $path" },
         .Document(n) => "Document $n${if line > 0 { ", line $line" } else { "" }}${if path.is_empty() { "" } else { ": $path" }}",
         .Schema => if path.is_empty() { "The schema" } else { "${if line > 0 { "Line $line of the schema: " } else { "In the schema, " }}$path" },
@@ -697,7 +698,7 @@ pub fn of_faults(mut out: Vec<Told>, s: jyt.rules.Schema, t: jyt.tape.Tape, root
         way.go(t, place)
         let object = way.around()
         if place != root && t.rows[object].type is .Object && unwanted(s, t, place, rest) is .Some(reason) { refuse_name(mut drafts, who, object, place, move reason, move of, f.place) }
-        else { drafts.push(Draft { text: "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, names)}.", who: move who, of, rule: f.place, object, names: [], reason: .Never }) }
+        else { drafts.push(Draft { text: "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, names, if part is .Without(has) { has.clone() } else { "is ${literal(t, place)}" })}.", who: move who, of, rule: f.place, object, names: [], reason: .Never }) }
     }
     for d in drafts {
         // The list never shows more of one rule, and each could take a walk through a long list in the schema
@@ -716,10 +717,9 @@ priv fn refused(f: jyt.check.Fault, at: u64) -> bool {
     }
 }
 
-/// What is behind the subject. `at` is the value that the sentence is about.
-priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.check.Fault, who: Who, names: Set<str>) -> str {
+/// What is behind the subject. `at` is the value that the sentence is about, and `is` says what stands there.
+priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.check.Fault, who: Who, names: Set<str>, is: str) -> str {
     let own = s.tape_of(f.place)
-    let is = literal(t, at)
     if f.broken is .Never && beside(s, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.name} does not take here" }
     if refused(f, at) { return "is not allowed by ${who.name}" }
     match f.broken {
@@ -727,9 +727,9 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
         .Needs(name) => "does not have ${name_at(s, f.place, name)}, which ${who.does("requires")} beside ${key_at(own, f.place.row.to_u64())}",
         .Values { values, missing: .Some(name) } => "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("requires")} to be ${one_of(values_of(s, values))}",
         .Hidden { long } => "does not fit ${who.name}, and ${if long { "the check took too many steps" } else { "the schema is nested too deep" }} to say why",
-        .Twice(first) => "is $is, the same as ${path_of(t, root, first)}, and ${who.does("takes")} each item once",
+        .Twice(first) => "$is, the same as ${path_of(t, root, first)}, and ${who.does("takes")} each item once",
         .Contains { found, least, most } => {
-            let .Some(.Contains { node, .. }) = rule_at(s, f.place) else { return "is $is, which ${who.name} does not take" }
+            let .Some(.Contains { node, .. }) = rule_at(s, f.place) else { return "$is, which ${who.name} does not take" }
             let inner = shape(s, node, 0)
             let item = inner.text()
             if found == 0 && least == 1 && inner.exact() { "has no item that is $item, and ${who.does("requires")} one" }
@@ -739,18 +739,18 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
             let out: Vec<str> = []
             let from = if rule_at(s, f.place) is .Some(.One { from, .. }) { from } else { return "fits ${forms.len()} forms, and ${who.does("takes")} only one of them" }
             // Whatever is no object fits all of them
-            if !(t.rows[f.at].type is .Object) && forms.all({ (i: u32) -> bool => about_objects(s, s.lists[(from + i).to_u64()], 0) }) { return "is $is, and ${who.does("takes")} an object" }
+            if !(t.rows[f.at].type is .Object) && forms.all({ (i: u32) -> bool => about_objects(s, s.lists[(from + i).to_u64()], 0) }) { return "$is, and ${who.does("takes")} an object" }
             for i in forms[0..std.num.min(forms.len(), MOST_FORMS)] { out.push(shape(s, s.lists[(from + i).to_u64()], 0).text()) }
             if forms.len() > MOST_FORMS { out.push("${forms.len() - MOST_FORMS} more") }
             "fits ${forms.len()} forms, and ${who.does("takes")} only one of them: ${listed(out, "and")}"
         },
         .Not => {
-            let .Some(.Not(n)) = rule_at(s, f.place) else { return "is $is, which ${who.name} does not take" }
+            let .Some(.Not(n)) = rule_at(s, f.place) else { return "$is, which ${who.name} does not take" }
             if s.allows_all(n) { return "is not allowed by ${who.name}" }
             if t.rows[f.at].type is .Object && forbidden(s, t, f.at, n, true, 0) is .Some(all) { return "has ${first_of(all, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not take ${if all.len() > 1 { "together" } else { "here" }}" }
-            if !(t.rows[f.at].type is .Object) && about_objects(s, n, 0) { return "is $is, and ${who.does("takes")} an object" }
-            if !shape(s, n, 0).exact() { return "is $is of a form that ${who.name} ${if who.many { "do" } else { "does" }} not take" }
-            "is $is, and ${who.does("takes")} ${negated(s, n, 0, "string")}"
+            if !(t.rows[f.at].type is .Object) && about_objects(s, n, 0) { return "$is, and ${who.does("takes")} an object" }
+            if !shape(s, n, 0).exact() { return "$is of a form that ${who.name} ${if who.many { "do" } else { "does" }} not take" }
+            "$is, and ${who.does("takes")} ${negated(s, n, 0, "string")}"
         },
         .NoForm { forms, others, more, .. } => {
             if others.is_empty() && more == 0 && lacks(s, at, forms) is .Some(all) {
@@ -762,11 +762,11 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
             }
             let k = Takes.new()
             each(s, t, at, f, mut k, "string")
-            "is $is, and ${who.does("takes")} ${k.text([is])}"
+            "$is, and ${who.does("takes")} ${k.text([literal(t, at)])}"
         },
         .MinItems | .MaxItems => "is a list with ${counted(jyt.check.size(t, f.at), "item")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
         .MinMembers | .MaxMembers => "is an object with ${counted(jyt.check.size(t, f.at), "name")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
-        _ => { let k = Takes.new(); instead(s, t, at, [f.clone()], 0, mut k, "string"); "is $is, and ${who.does("takes")} ${k.text([is])}" },
+        _ => { let k = Takes.new(); instead(s, t, at, [f.clone()], 0, mut k, "string"); "$is, and ${who.does("takes")} ${k.text([literal(t, at)])}" },
     }
 }
 

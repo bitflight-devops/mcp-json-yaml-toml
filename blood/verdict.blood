@@ -26,7 +26,7 @@ pub struct Answer {
     /// Why the file cannot be read, or which lines cannot
     pub broken: Vec<str> = []
     /// `valid`, `invalid`, or `not checked`, as without a schema. Nothing if there is no value to check, because
-    /// the file has none or nothing of it can be read
+    /// JSON or the document that was asked for has none, or nothing of the file can be read
     pub verdict: Option<str> = .None
     /// How many lines or documents do not fit, and what is not listed because the older version had it
     pub summary: str = ""
@@ -172,10 +172,10 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
         }
     }
     seen.empty = !seen.holds && s.is_blank()
-    if seen.empty && !seen.lines && !(s.format is .Document) {
-        // To a program that reads YAML, an empty file is null, and to one that reads TOML, it is a table
+    if !seen.holds && !seen.lines && !(s.format is .Document) && s.others == 0 {
+        // To a program that reads YAML, such a file is null, and to one that reads TOML, it is a table
         seen.parts = 1
-        if c.given { one(mut c, mut seen, jyt.json.read(if seen.yaml { "null" } else { "{}" }) ?? jyt.tape.Tape.new(), 0, .File, tells) }
+        if c.given { one(mut c, mut seen, jyt.json.read(if seen.yaml { "null" } else { "{}" }) ?? jyt.tape.Tape.new(), 0, .Without(s.instead()), tells) }
     }
     if !seen.holds && s.format is .Document { s.found_nothing() catch { jyt.source.Fault { text } => { seen.nothing = move text } } }
     seen.schema_named = s.schema_named.clone()

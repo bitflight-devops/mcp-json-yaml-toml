@@ -82,7 +82,7 @@ If the file has a schema, the check reports what breaks it. It does not list the
 | No explicit schema fits, and a side file lets [no implied one](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count                   | Nothing                                                                                                           |
 | The file [turns its schema off](schema-choice.md#turn-the-schema-of-a-yaml-file-off), and no other one is explicit                                      | Nothing                                                                                                           |
 
-A JSON file without a value is broken. An empty YAML file counts as `null`, and an empty TOML file as a table without keys. If a YAML or TOML file holds only comments, or a JSON Lines file is empty, there is no value to compare with a schema.
+A JSON file without a value is broken. If a YAML file is empty or holds only comments, it counts as `null`, and such a TOML file as a table without keys. So the check reports a required key that was commented out. If a JSON Lines file is empty, there is no value to compare with a schema.
 
 The check does not compare the side file itself with the last commit, so it also reports what was wrong there before.
 

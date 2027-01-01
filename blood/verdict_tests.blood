@@ -60,21 +60,25 @@ test "without a value, there is no verdict, and without a schema nothing is chec
     }
     let a = checked("/a.json", "{\"name\": 1}", "")?
     assert a.verdict == .Some("not checked") && a.faults.is_empty() && !a.empty
-    // To a program that reads YAML, an empty file is null, and to one that reads TOML it is a table
-    for text in ["", " \n\n"] {
-        let a = checked("/a.yaml", text, PERSON)?
-        assert a.empty && a.verdict == .Some("invalid") && a.faults == ["The file is null, and the schema takes an object."]
-        assert checked("/a.yaml", text, "{\"type\": [\"object\", \"null\"]}")?.verdict == .Some("valid") && checked("/a.yaml", text, "")?.verdict == .Some("not checked")
-        let a = checked("/a.toml", text, PERSON)?
-        assert a.empty && a.faults == ["The file does not have \"name\", which the schema requires."]
-    }
-    // A file with only comments is not empty, and has no value
-    for (name, text, broken) in [("/a.yaml", "# why\n", ""), ("/a.yaml", "---\n---\n", ""), ("/a.toml", "# why\n", ""), ("/a.json", "// why\n", "The file has no value."), ("/a.jsonc", "/* why */", "The file has no value.")] {
-        let a = checked(name, text, PERSON)?
-        assert !a.empty && a.verdict == .None && a.faults.is_empty() && std.text.join(a.broken, "|") == broken
-    }
     // Nothing is listed, because the line was there before
     assert !since("/a.jsonl", "x\n", "x\n")?.empty
+}
+
+test "YAML or TOML without a value is checked as what its readers make of it, and the sentence says what the file has" {
+    for (name, text, has) in [("/a.yaml", "", "is empty"), ("/a.yaml", " \n\n", "is empty"), ("/a.yaml", "# why\n", "has only comments"), ("/a.yaml", "---\n# a: 1\n", "has only comments"), ("/a.yaml", "---\n---\n", "has no value")] {
+        let a = checked(name, text, PERSON)?
+        assert a.empty == (has == "is empty") && a.broken.is_empty() && a.verdict == .Some("invalid") && a.faults == ["The file $has, and the schema takes an object."]
+        assert checked(name, text, "{\"type\": [\"object\", \"null\"]}")?.verdict == .Some("valid") && checked(name, text, "")?.verdict == .Some("not checked")
+    }
+    for (text, has) in [(" \n", "is empty"), ("# name = 'x'\n", "has only comments")] {
+        let a = checked("/a.toml", text, PERSON)?
+        assert a.empty == (has == "is empty") && a.faults == ["The file does not have \"name\", which the schema requires."]
+        assert checked("/a.toml", text, "{\"type\": \"array\"}")?.faults == ["The file $has, and the schema takes a list."]
+    }
+    for name in ["/a.json", "/a.jsonc"] {
+        let a = checked(name, "// why\n", PERSON)?
+        assert !a.empty && a.verdict == .None && a.broken == ["The file has only comments."]
+    }
 }
 
 test "a broken file still names its schema, if that is clear before the fault" {
