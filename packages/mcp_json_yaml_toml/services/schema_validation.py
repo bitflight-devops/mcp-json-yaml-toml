@@ -231,7 +231,6 @@ def implied_note(
 
 
 SEARCH_NOTES = {
-    "old_copies_used": "An old copy was used, because a refresh failed",
     "unknown_keys": "Keys that this server does not know have no effect",
     "catalogs_not_trusted": "Catalogs that are not trusted",
     "catalogs_not_read": "Places that could have the schema, and could not be read",

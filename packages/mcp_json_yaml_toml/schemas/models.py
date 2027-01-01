@@ -81,16 +81,15 @@ class SchemaInfo:
 
 
 # What a reader has to know about a search, by its key in a reply, and then by the place
-# that it is about: why an old commit of a Git repository was used, which keys of a side
-# file have no effect, because this server does not know them, why a catalog above the
-# file does not count unless a side file names it, why nobody could look beside a catalog
-# for the address of a schema, what assigns a schema to a file and was left out, because
-# it is not in the file's project, and what assigns the schema that counts, if that is not
-# in the project. Then the copies that give a schema its content, each with the address:
+# that it is about: which keys of a side file have no effect, because this server does not
+# know them, why a catalog above the file does not count unless a side file names it, why
+# nobody could look beside a catalog for the address of a schema, what assigns a schema to
+# a file and was left out, because it is not in the file's project, and what assigns the
+# schema that counts, if that is not in the project. Then the copies that give a schema its
+# content, each with the address:
 # those that only this computer has, and those from MCP_SCHEMA_CACHE_DIRS
 SearchNotes = dict[
     Literal[
-        "old_copies_used",
         "unknown_keys",
         "catalogs_not_trusted",
         "catalogs_not_read",
