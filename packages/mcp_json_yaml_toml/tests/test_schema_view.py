@@ -16,7 +16,7 @@ from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 pytestmark = pytest.mark.integration
 
-LONG = {
+LONG: dict[str, Any] = {
     "title": "Long",
     "description": "A schema with many keys",
     "properties": {
@@ -98,19 +98,19 @@ def test_view_when_a_key_path_is_given_then_shows_that_part(
 
 
 @pytest.mark.parametrize(
-    "key_path",
+    ("key_path", "why"),
     [
-        "properties.no",
-        "properties.names.enum[9999]",
-        "properties.names.enum.a",
-        "title[0]",
-        "a b",
+        ("properties.no", "The schema has nothing at"),
+        ("properties.names.enum[9999]", "The schema has nothing at"),
+        ("properties.names.enum.a", "The schema has nothing at"),
+        ("title[0]", "The schema has nothing at"),
+        ("a b", "The key path a b cannot be read"),
     ],
 )
 def test_view_when_a_key_path_leads_to_nothing_then_says_so(
-    project: Path, long_schema: str, key_path: str
+    project: Path, long_schema: str, key_path: str, why: str
 ) -> None:
-    with pytest.raises(ToolError, match=r"has nothing at|cannot be read"):
+    with pytest.raises(ToolError, match=why):
         view(project / "app.json", long_schema, key_path)
 
 
@@ -119,30 +119,52 @@ def test_view_when_an_outline_names_a_path_then_that_path_shows_the_part(
 ) -> None:
     outline = view(project / "app.json", long_schema).model_dump()["outline"]
     paths = [line.split("  ")[0] for line in outline.splitlines()]
-    assert ".properties.names.enum[]" in paths
+    shown = {path: view(project / "app.json", long_schema, path) for path in paths}
 
-    for path in paths:
-        part = view(project / "app.json", long_schema, path)
-        shown = part.model_dump()
-        assert part["success"], path
-        assert shown["schema"] is not None or shown["outline"].startswith(path)
+    port, names = LONG["properties"]["port"], LONG["properties"]["names"]
+    assert {path: part["schema"] for path, part in shown.items() if part["schema"]} == {
+        ".title": LONG["title"],
+        ".description": LONG["description"],
+        ".properties.port": port,
+        ".properties.port.type": port["type"],
+        ".properties.port.title": port["title"],
+        ".properties.names.title": names["title"],
+    }
+    long_parts = {path: part for path, part in shown.items() if not part["schema"]}
+    assert set(long_parts) == {
+        ".",
+        ".properties",
+        ".properties.names",
+        ".properties.names.enum",
+        ".properties.names.enum[]",
+    }
+    for path, part in long_parts.items():
+        assert part["outline"].startswith(f"{path}  ")
 
 
 def test_view_when_an_outline_has_several_pages_then_each_has_its_own_lines(
     project: Path,
 ) -> None:
+    titles = []
+
     def nested(name: str, depth: int) -> dict[str, Any]:
+        titles.append(f'["title {name}"]  string, 1x: "{name}"')
         below = [f"{name}a", f"{name}b"] if depth else []
-        return {f"title {name}": name * 9} | {n: nested(n, depth - 1) for n in below}
+        return {f"title {name}": name} | {n: nested(n, depth - 1) for n in below}
 
     url = write(project / "deep.json", json.dumps(nested("x", 7)))
 
     first = view(project / "app.json", url).model_dump()
-    last = view(project / "app.json", url, page=first["pages"]).model_dump()
+    pages = [
+        view(project / "app.json", url, page=n + 1).model_dump()
+        for n in range(first["pages"])
+    ]
 
-    assert (first["page"], last["page"]) == (1, first["pages"])
     assert first["pages"] > 1
-    assert not set(first["outline"].splitlines()) & set(last["outline"].splitlines())
+    assert [page["page"] for page in pages] == list(range(1, first["pages"] + 1))
+    lines = [line for page in pages for line in page["outline"].splitlines()]
+    for title in titles:
+        assert sum(line.endswith(title) for line in lines) == 1, title
     with pytest.raises(ToolError, match=f"The last one is {first['pages']}"):
         view(project / "app.json", url, page=first["pages"] + 1)
 

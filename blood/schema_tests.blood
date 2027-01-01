@@ -53,7 +53,7 @@ test "a long part has an outline, and what it says about itself" {
 }
 
 test "the limit counts characters and not bytes" {
-    let quoted = std.text.repeat("é", jyt.lines.PAGE - 2)
+    let quoted = std.text.repeat("é", 9_500 - 2)
     assert seen("a.json", "{\"a\": \"$quoted\"}", ".a")? == "\"$quoted\""
     assert seen("a.json", "{\"a\": \"${quoted}e\"}", ".a")?.starts_with("outline: ")
 }

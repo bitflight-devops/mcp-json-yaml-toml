@@ -31,7 +31,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - Fix the cause of a lint or type error: the architecture, the types, or the logic. Suppress only a false positive, and write down why. Leave the lint settings in `pyproject.toml` as they are, unless the maintainer asks for a change.
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
-- Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks: break the code on purpose and watch. A comment must say something the code does not.
+- Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks: break the code on purpose and watch. It must also survive a rewrite of the inside, so test what a caller can see, in the way a caller asks for it. Give the code no parameter or field that only a test uses. A comment must say something the code does not.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
 - Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows.
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.

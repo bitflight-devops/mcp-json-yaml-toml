@@ -170,15 +170,35 @@ def test_outline_when_the_program_is_missing_then_says_what_can_be_done(
     assert data_schema("validate", str(tmp_path / "a.json"))["parses"] is True
 
 
+@pytest.mark.parametrize(
+    ("end", "code"),
+    [
+        pytest.param("os._exit(134)", 134, id="with a code of its own"),
+        pytest.param(
+            "os.abort()",
+            -6,
+            id="by a signal",
+            marks=[
+                pytest.mark.e2e,
+                pytest.mark.skipif(
+                    sys.platform == "win32", reason="Windows has no signals"
+                ),
+            ],
+        ),
+    ],
+)
 def test_outline_when_the_program_breaks_down_then_says_so(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str, code: int
 ) -> None:
-    def crash(arguments: list[Any], **_: Any) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.CompletedProcess(arguments, -6, b"", b"blood trap: x")
+    """Python is the program here. It runs the file with the name of the first argument."""
+    (tmp_path / "outline").write_text(
+        f"import os, sys\nprint('blood trap: x', file=sys.stderr, flush=True)\n{end}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "CORE_PATH", Path(sys.executable))
 
-    monkeypatch.setattr(subprocess, "run", crash)
-
-    with pytest.raises(ToolError, match="exit code -6: blood trap: x"):
+    with pytest.raises(ToolError, match=f"exit code {code}: blood trap: x"):
         outline(tmp_path / "a.json", {"a": 1})
 
 
@@ -254,16 +274,15 @@ def test_outline_when_the_file_has_windows_line_ends_then_lines_are_right(
     assert ".a.b  number, 1x: 1" in of_toml["result"].split("\n")
 
 
-MEMORY_KB = 50_000
-
-
-def outline_in_little_memory(log: Path) -> str:
+def outline_in_little_memory(log: Path, *, memory_kb: int = 50_000) -> str:
     """The limit is set only on Linux."""
     command = [str(core.CORE_PATH), "outline", str(log)]
     if sys.platform == "linux":
-        command = ["sh", "-c", f'ulimit -v {MEMORY_KB}; exec "$@"', "sh", *command]
+        command = ["sh", "-c", f'ulimit -v {memory_kb}; exec "$@"', "sh", *command]
 
-    return subprocess.run(command, capture_output=True, check=True, text=True).stdout
+    done = subprocess.run(command, capture_output=True, check=True, text=True)
+    text: str = json.loads(done.stdout)["text"]
+    return text
 
 
 @pytest.mark.e2e
@@ -280,12 +299,12 @@ def test_outline_when_the_file_is_large_then_memory_stays_small(
     """The sound file is larger than the limit."""
     log = tmp_path / "large.jsonl"
     log.write_text(before + LOG * times, encoding="utf-8")
-    assert (
-        f'"text":".  object, {records}x; 2 kinds by .type'
-        in outline_in_little_memory(log)
+    assert outline_in_little_memory(log).startswith(
+        f".  object, {records}x; 2 kinds by .type"
     )
 
 
+@pytest.mark.e2e
 def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
     tmp_path: Path,
 ) -> None:
@@ -296,6 +315,126 @@ def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
     )
 
     assert ".text18  string, 1x (of 19), 5000000 bytes" in outline_in_little_memory(log)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("pairs", [64, 125])
+def test_outline_when_many_fields_have_many_values_then_counts_are_near_in_little_memory(
+    tmp_path: Path, pairs: int
+) -> None:
+    """64 pairs take all the room for values. 125 pairs would take 250 MB, if each was kept."""
+
+    def records(fields: str, values: int, times: int) -> str:
+        """Each value is there so many times, in no order."""
+        return "".join(
+            f"{{{fields}}}\n".replace("#", str(i * 7919 % values))
+            for i in range(values * times)
+        )
+
+    # If all had one type, their names would be data, and one line would describe them
+    many = ", ".join(f'"number{i}": #, "text{i}": "#"' for i in range(pairs))
+    few = ", ".join(f'"few{i}": #, "small{i}": "#"' for i in range(50))
+    log = tmp_path / "different.jsonl"
+    # The first record puts the fields with few values on the first page
+    log.write_text(
+        records(few, 1, 1)
+        + records(many, 41_000, 1)
+        # A count is never more than the records, so half of the values come again
+        + records(many, 20_500, 1)
+        + records(few, 1_000, 2),
+        encoding="utf-8",
+    )
+
+    text = outline_in_little_memory(log, memory_kb=200_000)
+
+    def counts(names: str) -> list[int]:
+        """One for each line of these fields: 0 if it names none."""
+        lines = re.findall(rf"^\.(?:{names})\d+  .*", text, re.MULTILINE)
+        found = [re.search(r", (?:about )?(\d+) different", line) for line in lines]
+        return [int(number[1]) if number else 0 for number in found]
+
+    assert counts("few|small") == [pytest.approx(1_000, rel=0.06)] * 100
+    large = counts("number|text")
+    assert large
+    assert large == [pytest.approx(41_000, rel=0.06)] * len(large)
+
+
+RECORD = (
+    r'{"é\"": 1.50e3, "t": "x\n\"y\u00e9", "l": [true, null, [-0]], "o": {"k": {}}}'
+)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "start", "entry", "end", "described"),
+    [
+        pytest.param(
+            "json",
+            '", "r": [',
+            f"{RECORD}, // why\n",
+            "]}",
+            [
+                ".r  list, 1x",
+                '.r[]  object, <n>x; holds: .["é\\""] .t .l .o',
+                '.r[]["é\\""]  number, <n>x: 1.50e3',
+                '.r[].t  string, <n>x: "x\\n\\"yé"',
+                ".r[].l  list, <n>x",
+                ".r[].l[]  list <n>x or boolean <n>x or null <n>x, <3n>x: true <n>x, null <n>x",
+                ".r[].l[][]  number, <n>x: -0",
+                ".r[].o  object, <n>x; holds: .k",
+                ".r[].o.k  object, <n>x",
+            ],
+            id="records",
+        ),
+        pytest.param(
+            "jsonl",
+            '"}\n',
+            f"{RECORD}\n",
+            "",
+            [
+                '.["é\\""]  number, <n>x (of <n+1>): 1.50e3',
+                '.t  string, <n>x (of <n+1>): "x\\n\\"yé"',
+                ".l  list, <n>x (of <n+1>)",
+                ".l[]  list <n>x or boolean <n>x or null <n>x, <3n>x: true <n>x, null <n>x",
+                ".l[][]  number, <n>x: -0",
+                ".o  object, <n>x (of <n+1>); holds: .k",
+                ".o.k  object, <n>x",
+            ],
+            id="lines",
+        ),
+        pytest.param(
+            "json",
+            '", "r": [',
+            r'-1.50e3, "x\n\"y\u00e9", false, ',
+            "]}",
+            [
+                ".r  list, 1x",
+                (
+                    ".r[]  string <n>x or number <n>x or boolean <n>x, <3n>x: "
+                    '-1.50e3 <n>x, "x\\n\\"yé" <n>x, false <n>x'
+                ),
+            ],
+            id="values",
+        ),
+    ],
+)
+def test_outline_when_an_entry_stands_anywhere_in_a_file_then_it_is_read_right(
+    tmp_path: Path, suffix: str, start: str, entry: str, end: str, described: list[str]
+) -> None:
+    """The program reads a file in pieces. Every third byte of an entry is once the last of one."""
+    size = len(entry.encode())
+    n = 1_200_000 // size
+    file = tmp_path / f"a.{suffix}"
+    numbers = {"<n>": n, "<3n>": 3 * n, "<n+1>": n + 1}
+    for name, number in numbers.items():
+        described = [line.replace(name, str(number)) for line in described]
+
+    for before in range(0, size, 3):
+        text = f'{{"p": "{"x" * before}{start}{entry * n}{end}'
+        file.write_text(text, encoding="utf-8")
+
+        lines = core.outline(file).text.splitlines()
+
+        assert sorted(lines[2:]) == sorted(described), before
 
 
 @pytest.mark.parametrize("first", ["{x: 1}", "{}"])

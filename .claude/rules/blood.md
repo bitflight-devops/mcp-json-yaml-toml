@@ -23,7 +23,7 @@ uv run pytest --no-cov -k test_outline
 
 ## Where a test goes
 
-What the program does is tested in `blood/`, with the files in memory. `test_outline.py` tests only what Python adds: the arguments, the errors, the fields of the answer, and the limits of the system. Break the code on purpose to see that a new test notices.
+What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline` and `jyt.schema.show`. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. Break the code on purpose to see that a new test notices.
 
 After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare the outlines of real files with what `yq`, `json`, and `tomllib` read in them. The tests in the repository do not cover what 23,000 YAML files from public repositories have. `docs/research/blood.md` says how that went, and which differences are on purpose.
 
