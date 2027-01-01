@@ -103,9 +103,18 @@ def add_certificates(context: ssl.SSLContext) -> None:
     # A file can hold only the CA that signs, and not the root above it
     context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     context.set_default_verify_paths()
-    # Python 3.11 gives up at the first bad certificate in the stores of Windows
-    with contextlib.suppress(ssl.SSLError):
-        context.load_default_certs()
+    if sys.platform == "win32":
+        # Not load_default_certs, which also trusts every intermediate CA that Windows
+        # keeps, and on Python 3.11 stops at a certificate that it cannot read
+        stored: list[tuple[bytes, str, set[str] | bool]] = []
+        with contextlib.suppress(PermissionError):
+            stored = ssl.enum_certificates("ROOT")
+        for certificate, encoding, uses in stored:
+            if encoding == "x509_asn" and (
+                uses is True or (uses and ssl.Purpose.SERVER_AUTH.oid in uses)
+            ):
+                with contextlib.suppress(ssl.SSLError):
+                    context.load_verify_locations(cadata=certificate)
     context.load_verify_locations(capath=OPENSSL_PLACES.openssl_capath)
     # One by one, because OpenSSL itself looks into a folder only for a name that no
     # other certificate has. A company can renew its CA under the same name

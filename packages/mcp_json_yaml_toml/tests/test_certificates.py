@@ -342,6 +342,51 @@ def test_schema_when_another_host_is_silent_then_does_not_wait_for_it(
 
 
 @pytest.fixture
+def stores_of_windows(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[bytes]]:
+    """Replace what Windows says is in its stores, each a list of certificates."""
+    if sys.platform != "win32":
+        pytest.skip("only Windows has these stores")
+    stores: dict[str, list[bytes]] = {"ROOT": [], "CA": []}
+    monkeypatch.setattr(
+        ssl,
+        "enum_certificates",
+        lambda store: [(der, "x509_asn", True) for der in stores[store]],
+    )
+    return stores
+
+
+def to_der(ca: trustme.CA) -> bytes:
+    return ssl.PEM_cert_to_DER_cert(ca.cert_pem.bytes().decode())
+
+
+def test_schema_when_windows_keeps_a_bad_certificate_then_uses_the_others(
+    company: trustme.CA,
+    stores_of_windows: dict[str, list[bytes]],
+    start_proxy: Callable[[CertificateOf], None],
+    tmp_path: Path,
+) -> None:
+    stores_of_windows["ROOT"] += [b"not a certificate", to_der(company)]
+    start_proxy(company.issue_cert)
+
+    download_schema(tmp_path)
+
+
+def test_schema_when_windows_keeps_an_intermediate_ca_without_its_root_then_refuses_it(
+    company: trustme.CA,
+    stores_of_windows: dict[str, list[bytes]],
+    start_proxy: Callable[[CertificateOf], None],
+    tmp_path: Path,
+) -> None:
+    intermediate = company.create_child_ca()
+    stores_of_windows["ROOT"].append(to_der(trustme.CA()))
+    stores_of_windows["CA"].append(to_der(intermediate))
+    start_proxy(intermediate.issue_cert)
+
+    with pytest.raises(httpx.ConnectError, match="is not trusted"):
+        download_schema(tmp_path)
+
+
+@pytest.fixture
 def ca_of_the_system(tmp_path: Path) -> Iterator[trustme.CA]:
     """Add a CA to the certificates of the operating system, and take it away again."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -349,8 +394,7 @@ def ca_of_the_system(tmp_path: Path) -> Iterator[trustme.CA]:
     ca = trustme.CA(organization_name="of the system")
     file = str(tmp_path / "system.crt")
     ca.cert_pem.write_to_path(file)
-    der = ssl.PEM_cert_to_DER_cert(ca.cert_pem.bytes().decode())
-    sha1 = hashlib.sha1(der).hexdigest()
+    sha1 = hashlib.sha1(to_der(ca)).hexdigest()
     if sys.platform == "win32":
         add = [["certutil", "-addstore", "-f", "Root", file]]
         remove = [["certutil", "-delstore", "Root", sha1]]
