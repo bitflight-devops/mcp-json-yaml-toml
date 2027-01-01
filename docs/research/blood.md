@@ -29,11 +29,23 @@ So we wrote an outline by kind as a try-out. It names the field that tells the k
 
 Seven of the ten wrong answers were totals of a count that repeats, and no agent with the outline by kind got those wrong. This is one file and five agents for each row, so it shows a direction and not a size. The Python outline did not help here.
 
+The five questions did not need several kinds of lines at once. So a second test asked what the maintainer would want to know from the logs of 74 agents, 7,102 lines: for each model, how many tool calls timed out, how long the agents waited for them, what the requests behind them cost, and which tool failed most, and also which type of agent had the most failed calls. The call, its result, and the price of its request are on different lines. We put 59 timeouts into a copy of the logs, because there was only one, and replaced the names again. The question did not say that one request can take several lines.
+
+| What the agent had                                | Agents with the right cost | Right answers | Average time |
+| ------------------------------------------------- | -------------------------- | ------------- | ------------ |
+| No outline                                        | 1 of 3                     | 10 of 12      | 92 s         |
+| The Python outline                                | 1 of 3                     | 10 of 12      | 79 s         |
+| The outline by kind                               | 0 of 3                     | 8 of 12       | 58 s         |
+| The outline by kind, which also says what repeats | 5 of 5                     | 19 of 20      | 70 s         |
+
+Every agent joined the lines correctly. Seven of the nine in the first three rows counted the price of a request once for each call in it. The outline by kind said that 3,023 lines have 1,036 different IDs, and that did not stop them. The last row had one more sentence: lines with the same ID repeat the same token counts, so a sum over the lines counts them more than once. All five agents then got it right. We checked that sentence on three logs. It came up only for the lines that do repeat their counts.
+
 The outline in Blood therefore starts with the kinds:
 
 - It groups the records by a field, such as `type`, and not by their keys. This log has 111 different sets of keys.
 - It says which field it chose. The choice is a guess, so an agent can name another field.
 - It names a kind by a path that `jq` and `yq` also take, `select(.type == "assistant")`. The same path as `key_path` gives the outline of that kind alone.
+- It says which fields repeat on all records with the same ID. It works this out from the whole file and not from a sample, and leaves it out if there are too many IDs to hold.
 - It has pages, because the whole outline of this log needs about ten.
 
 ## What Blood offers
