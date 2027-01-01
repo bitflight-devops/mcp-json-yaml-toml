@@ -204,6 +204,39 @@ test "a step that the tools give a null of their own for carries a ?, also where
     assert line(a.text, ".[].a[]?") == "number, 1x: 1"
 }
 
+test "a name that is twice in one object does not hide that another object lacks it" {
+    let a = told("/a.json", "[{\"a\": [1], \"a\": [2]}, {\"b\": 1}]", Ask { file: "" })?
+    assert line(a.text, ".[].a[]?") == "number, 2x: 1 1x, 2 1x"
+}
+
+test "a select(...) with several names carries a ? at the first, which is the one that goes into a list" {
+    let text = "["
+    for i in 0..20u64 { text.push(if i % 2 == 0 { "{\"m\": {\"t\": \"a\"}, \"v\": 1}, " } else { "{\"m\": {\"t\": \"b\"}, \"w\": 1}, " }) }
+    text.push("[1]]")
+    assert line(told("/a.json", text, Ask { file: "", by: ".m.t" })?.text, ".[] | select(.m?.t == \"a\").v") == "number, 10x: 1"
+}
+
+test "a null behind a name or a select(...) makes the next [] carry a ?" {
+    // Nothing is missing in the objects of .[], but one .a is null, and both tools give null for its .b
+    assert line(told("/a.json", "[{\"a\": {\"b\": [1]}}, {\"a\": null}]", Ask { file: "" })?.text, ".[].a.b[]?") == "number, 1x: 1"
+    assert text_of("/a.json", "[{\"a\": [1]}, {\"b\": 2}]", ".[].a[]")? == ".[].a[]?  number, 1x: 1\n"
+    // `jq` lets the null of the list through
+    assert text_of("/a.json", "[null, {\"a\": [1]}]", ".[] | select(.t == null)[]")?.starts_with(".[] | select(.t == null) | .[]?  ")
+}
+
+test "a step behind a select(...) for null carries a ? beside a list, because yq lets the list through" {
+    assert text_of("/a.yaml", "- {z: 1}\n- [2]\n", ".[] | select(.t == null).z")? == ".[] | select(.t? == null).z?  number, 1x: 1\n"
+}
+
+test "a step behind a wildcard carries a ?, because yq gives the values of other names too" {
+    let text = "{\"k*\": {\"p\": 1}, \"kx\": [1], \"q?\": {\"p\": 2}, \"qx\": [1], \"r\": {\"p\": 3}}"
+    let a = told("/a.json", text, Ask { file: "" })?
+    assert line(a.text, ".[\"k*\"].p?") == "number, 1x: 1"
+    assert line(a.text, ".[\"q?\"].p?") == "number, 1x: 2"
+    assert line(a.text, ".r.p") == "number, 1x: 3"
+    assert text_of("/a.yaml", "- {t: a*, x: {p: 1}}\n- {t: ab, x: [1]}\n", ".[] | select(.t == \"a*\").x.p")? == ".[] | select(.t == \"a*\").x?.p?  number, 1x: 1\n"
+}
+
 test "a step out of the items of a list beside objects carries a ?, because the fields come too" {
     let a = told("/a.json", "{\"r\": [[{\"p\": 1}], {\"q\": [2]}]}", Ask { file: "" })?
     assert line(a.text, ".r[][].p?") == "number, 1x: 1"
@@ -215,8 +248,10 @@ test "a step out of the items of a list beside objects carries a ?, because the 
 }
 
 test "a step out of a number carries a ? where yq reads it as the place of an item and as a name" {
-    let a = told("/a.json", "[{\"q\": {\"2\": {\"k\": 1}}}, {\"q\": [0, 0, [3]]}]", Ask { file: "" })?
-    assert line(a.text, ".[].q[\"2\"]?.k?") == "number, 1x: 1"
+    for name in ["2", "-1", "+2"] {
+        let a = told("/a.json", "[{\"q\": {\"$name\": {\"k\": 1}}}, {\"q\": [0, 0, [3]]}]", Ask { file: "" })?
+        assert line(a.text, ".[].q[\"$name\"]?.k?") == "number, 1x: 1"
+    }
     assert text_of("/a.json", "[{\"q\": {\"2\": {\"k\": 1}}}, {\"q\": [0, 0, [3]]}]", ".[].q[\"2\"].k")? == ".[].q[\"2\"]?.k?  number, 1x: 1\n"
     // And a number in brackets is a name to yq where it goes into an object
     assert text_of("/a.json", "[{\"q\": [0, 0, {\"k\": 1}]}, {\"q\": {\"2\": [5]}}]", ".[].q[2].k")? == ".[].q[2]?.k?  number, 1x: 1\n"

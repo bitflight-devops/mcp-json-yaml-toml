@@ -178,14 +178,18 @@ priv fn names_item(name: str) -> bool {
     !name.is_empty() && (std.text.is_ascii_digit(name.byte(0)) || name.starts_with("-") || name.starts_with("+"))
 }
 
+/// Whether yq reads a name or a text as a pattern, which also fits others
+priv fn pattern(text: str) -> bool { text.contains("*") || text.contains("?") }
+
 /// What both tools give behind a step into `given`, where the outline counts `types`. `fewer` says that
-/// the step found fewer values than holders. Both tools give a null for a name that an object has not,
-/// for an item behind the end of a list, and for either of them in a null.
+/// the step found fewer values than holders, or that nobody knows, because one object has a name twice.
+/// Both tools give a null for a name that an object has not, for an item behind the end of a list, and
+/// for either of them in a null.
 priv fn behind(step: jyt.path.Step, given: Option<[u64; 6]>, types: [u64; 6], fewer: bool) -> Option<[u64; 6]> {
     let into = match given { .Some(t) => t, .None => { return .None } }
     let null = match step {
         .Name(name) | .Number(name) => {
-            if into[1] > 0 && names_item(name) { return .None }
+            if (into[1] > 0 && names_item(name)) || pattern(name) { return .None }
             fewer || into[5] > 0
         },
         .Item(_) => {
@@ -194,7 +198,11 @@ priv fn behind(step: jyt.path.Step, given: Option<[u64; 6]>, types: [u64; 6], fe
             fewer || into[5] > 0
         },
         .Items => false,
-        .Kind { text, .. } => into[5] > 0 && text == "null",
+        .Kind { text, .. } => {
+            // Where the field of a list is asked for, yq compares null, so the list fits too
+            if pattern(text) || (text == "null" && into[1] > 0) { return .None }
+            text == "null" && into[5] > 0
+        },
     }
     .Some([types[0], types[1], types[2], types[3], types[4], types[5] + if null { 1 } else { 0 }])
 }
@@ -207,8 +215,7 @@ priv fn mark(mut d: jyt.describe.Describe, at: u32, given: Option<[u64; 6]>) {
     let path = d.nodes[node].path.clone()
     let place = d.nodes[node].place
     let by: Vec<str> = if place == jyt.describe.NONE { [] } else { d.plan.places[place.to_u64()].by.clone() }
-    // How many objects a name could be in, as the line says behind "of"
-    let objects = if d.nodes[node].above == jyt.describe.NONE { d.nodes[node].types[0] } else { d.nodes[node].seen }
+    let objects = d.nodes[node].types[0]
     let below: Vec<(jyt.path.Step, u32)> = []
     for text in d.nodes[node].kinds.keys_view().to_vec() { below.push((.Kind { by: by.clone(), text: text.clone() }, d.nodes[node].kinds.lookup_str(text) ?? jyt.describe.NONE)) }
     for name in d.nodes[node].names.keys_view().to_vec() { below.push((.Name(name.clone()), d.nodes[node].names.lookup_str(name) ?? jyt.describe.NONE)) }
@@ -219,7 +226,7 @@ priv fn mark(mut d: jyt.describe.Describe, at: u32, given: Option<[u64; 6]>) {
         if to == jyt.describe.NONE { continue }
         let part = to.to_u64()
         d.nodes[part].path = jyt.path.below(path, step, needs(step, given))
-        mark(mut d, to, if step is .Items && fields { .None } else { behind(step, given, d.nodes[part].types, d.nodes[part].seen < objects) })
+        mark(mut d, to, if step is .Items && fields { .None } else { behind(step, given, d.nodes[part].types, d.nodes[part].seen < objects || d.repeated_count > 0) })
     }
 }
 

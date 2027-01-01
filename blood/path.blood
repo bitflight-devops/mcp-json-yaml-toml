@@ -65,7 +65,8 @@ pub fn below(parent: str, step: Step, mark: bool = false) -> str {
 /// `jq` 1.7 ends with an error wherever a step does not fit the type: a name or select(...) in anything
 /// but an object or a null, `[]` in anything but an object or a list, and a number in brackets in
 /// anything but a list or a null. `yq` 4.55.1 ends only where a name or select(...) goes into a list, and
-/// gives null or nothing elsewhere. Behind the step, a `?` makes both give nothing there instead.
+/// gives null or nothing elsewhere. Behind the step, a `?` makes both give nothing there instead. No `?`
+/// helps in yq where an item is counted from the end of a list that is too short.
 pub fn needs_mark(step: Step, types: [u64; 6]) -> bool {
     match step {
         .Name(_) | .Number(_) | .Kind { .. } => types[1] + types[2] + types[3] + types[4] > 0,
