@@ -151,5 +151,6 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
     all_notes.append_move(s.twice_in(d.repeated, d.repeated_count, whole))
     all_notes.append_move(notes(d))
     all_notes.append_move(s.notes())
+    if !s.too_many().is_empty() { all_notes.push(s.too_many()) }
     Answer { text, page: ask.page, pages, notes: move all_notes, schema_named: s.schema_named.clone() }
 }

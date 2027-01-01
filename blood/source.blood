@@ -286,6 +286,10 @@ pub fn Source.notes(s: Source) -> Vec<str> {
         out.push("Not indented enough for YAML 1.2, so some programs refuse the file: line $lines${if s.outside.len() > 10 { " and ${s.outside.len() - 10} more" } else { "" }}. It is read here as yq reads it.")
     }
     if s.odd_keys { out.push("A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.") }
-    if s.format is .Lines && s.second > 0 { out.push("The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not.") }
     out
+}
+
+/// What is wrong with a file that has more values than its name says, or nothing
+pub fn Source.too_many(s: Source) -> str {
+    if s.format is .Lines && s.second > 0 { "The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not." } else { "" }
 }

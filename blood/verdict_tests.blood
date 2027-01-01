@@ -113,6 +113,18 @@ test "a date in TOML is the text that a format for dates asks for" {
     assert checked("/a.toml", "v = [${"03:04:05, ".repeat(40)}]\n", twice)?.verdict == .Some("not checked")
 }
 
+test "a file named .json with a value on each line cannot be read by every program" {
+    for (text, verdict) in [("{\"name\": \"a\"}\n{\"name\": \"b\"}\n", "not checked"), ("{\"name\": \"a\"}\n{\"name\": 1}\n", "invalid")] {
+        let a = checked("/a.json", text, PERSON)?
+        assert a.broken.len() == 1 && a.broken[0].starts_with("The file has one JSON value on each line") && a.notes.is_empty()
+        assert a.verdict == .Some(verdict.clone())
+        assert checked("/a.jsonl", text, PERSON)?.broken.is_empty()
+        // The older version has it, too
+        let b = since("/a.json", text, "${text}{\"name\": \"c\"}\n")?
+        assert b.broken.is_empty() && b.notes.len() == 1 && b.verdict == a.verdict
+    }
+}
+
 test "a YAML file with a key twice in one object cannot be read by every program" {
     for (text, why) in [("name: x\nname: 1\n", ".name is there twice in one object: see line 2."), ("name: x\ntags:\n  <<: {}\n  <<: {}\n", "Line 4 has a key, or a second <<, that its object has already.")] {
         let a = checked("/a.yaml", text, "{\"type\": \"object\"}")?
