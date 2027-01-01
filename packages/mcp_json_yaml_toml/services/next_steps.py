@@ -67,7 +67,7 @@ def next_steps(
     search = {} if searched else SEARCH
     follows = any(schema.follows for schema in schemas)
     version = {"version": FOLLOW_A_TAG} if follows else {}
-    is_outside = any(schema.only_here and schema.file for schema in schemas)
+    is_outside = any(schema.is_outside and schema.file for schema in schemas)
     how_to_view = f"{FILE_AS_URL}. {WRONG_ONES_FIT}" if is_outside else WRONG_ONES_FIT
     if file is None:
         return {

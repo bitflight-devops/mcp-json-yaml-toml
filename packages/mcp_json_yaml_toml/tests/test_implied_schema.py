@@ -278,7 +278,7 @@ def test_report_when_much_comes_before_the_errors_then_still_names_the_first_one
     for n in range(4):
         data_schema("add_catalog", name=f"{n}", uri=f"https://team.example/{long}/{n}")
     notes: SearchNotes = {
-        "old_copies_used": {f"{n}{long}": long for n in range(4)},
+        "catalogs_not_trusted": {f"{n}{long}": long for n in range(4)},
         "unknown_keys": {f"{n}{long}": long for n in range(4)},
     }
     find = manager.find_schemas
