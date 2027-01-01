@@ -91,6 +91,7 @@ def test_check_when_the_list_of_schemas_cannot_be_loaded_then_says_so_for_each_f
 
     assert told.startswith(f"{tmp_path / 'app.json'} was not checked")
     assert f"{SCHEMA_STORE_CATALOG_URL}: no route to the server" in told
+    assert told.endswith(f'action="find", file_path="{tmp_path / "app.json"}"')
     assert "valid" not in told.replace("validate", "")
     assert not edit("app.json", mode="turbo", a=1)
     assert "other.json was not checked" in edit("other.json", a=1)
@@ -140,6 +141,7 @@ def test_check_when_a_schema_from_the_web_cannot_be_used_then_says_so(
     assert called in told
     assert url in told
     assert why in told
+    assert told.count('data_schema action="find"') == 1
     assert not edit("app.json", **in_file, mode="turbo", a=1)
 
     web.change(url, SCHEMA)

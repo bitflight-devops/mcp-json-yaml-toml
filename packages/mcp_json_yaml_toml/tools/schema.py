@@ -188,7 +188,7 @@ def check_with_found_schemas(
     message = (
         several_schemas_message(path, schemas)
         if schemas
-        else no_schema_message(path, schema_manager.catalog_problems)
+        else no_schema_message(path, found.unavailable)
     )
     fields = check_fields(SchemaCheck("not checked", message))
     return fields | {"schemas_found": len(schemas)}
@@ -204,11 +204,10 @@ def check_with_found_schema(
 ) -> dict[str, Any]:
     """Check data against the only schema that was found for its file."""
     [schema] = found.schemas
-    unavailable = schema_manager.catalog_problems
-    note = implied_note(path, found, unavailable, names_unavailable=False)
+    note = implied_note(path, found, names_unavailable=False)
     fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
-    if note and unavailable:
-        fields["not_searched"] = list_places(name_problems(unavailable))
+    if note and found.unavailable:
+        fields["not_searched"] = list_places(name_problems(found.unavailable))
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:

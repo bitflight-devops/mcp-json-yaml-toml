@@ -109,7 +109,7 @@ def read_found_schema(
         message = (
             several_schemas_message(path, schemas)
             if schemas
-            else no_schema_message(path, schema_manager.catalog_problems)
+            else no_schema_message(path, found.unavailable)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
 
@@ -118,7 +118,7 @@ def read_found_schema(
         schema_file = schema_manager.get_schema_path(schema)
         content = read_schema(schema_file)
     except UnusableSchemaError as e:
-        note = implied_note(path, found, schema_manager.catalog_problems)
+        note = implied_note(path, found)
         message = (
             f"The schema {address_of(schema)} cannot be shown: {e}"
             if schema.source == "call"

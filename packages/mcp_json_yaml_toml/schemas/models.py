@@ -85,6 +85,8 @@ class FoundSchemas:
             turns its schema off.
         candidates: How many schemas fit the file in the step of the search that decided.
             For an implied schema, these are all that fit, because that step is the last.
+        unavailable: Why each list of schemas that could not be loaded is missing, by its
+            URL. It can have another schema for the file.
         notes: What a reader has to know about the search.
         unread: The catalogs that the file itself names and that cannot be read, each
             with its problem. Only if the search was asked for them, and only a side file
@@ -93,6 +95,7 @@ class FoundSchemas:
 
     schemas: list[SchemaInfo]
     candidates: int = 0
+    unavailable: dict[str, str] = field(default_factory=dict)
     notes: SearchNotes = field(default_factory=dict)
     unread: list[SchemaInfo] = field(default_factory=list)
 

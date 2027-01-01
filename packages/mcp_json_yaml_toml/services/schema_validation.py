@@ -199,11 +199,7 @@ def missed_schema(unavailable: dict[str, str]) -> str:
 
 
 def implied_note(
-    path: Path,
-    found: FoundSchemas,
-    unavailable: dict[str, str],
-    *,
-    names_unavailable: bool = True,
+    path: Path, found: FoundSchemas, *, names_unavailable: bool = True
 ) -> str:
     """Say what links a file to its implied schema, and how to get to other schemas.
 
@@ -211,13 +207,13 @@ def implied_note(
         path: The file.
         found: What the search for its schema found. Without an implied schema, the note
             is empty.
-        unavailable: Why each list that could not be loaded is missing, by its address.
-        names_unavailable: Whether the note names them. A reply can have them elsewhere.
+        names_unavailable: Whether the note names the lists of schemas that could not be
+            loaded. A reply can have them elsewhere.
     """
     if len(found.schemas) != 1 or not found.schemas[0].implied:
         return ""
     [schema] = found.schemas
-    others = f"{'at least ' if unavailable else ''}{found.candidates - 1}"
+    others = f"{'at least ' if found.unavailable else ''}{found.candidates - 1}"
     description = cut_middle(schema.description, MAX_DESCRIPTION_CHARS)
     start = f'"{description}", from' if description else "From"
     place = "the editor extension" if schema.source == "ide" else "the public list"
@@ -229,10 +225,10 @@ def implied_note(
         f"{start} {place} {schema.named_by}: {place_of(schema.url, schema.file)}",
         way_to_choose(path),
     ]
-    if unavailable and names_unavailable:
+    if found.unavailable and names_unavailable:
         lines.append(
             "A list of schemas could not be loaded, so the file can have another schema: "
-            f"{list_places(name_problems(unavailable))}"
+            f"{list_places(name_problems(found.unavailable))}"
         )
     return "\n".join(lines)
 

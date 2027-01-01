@@ -44,6 +44,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     search_note,
     several_schemas_message,
     unread_state,
+    way_to_choose,
 )
 from mcp_json_yaml_toml.services.union_errors import UnionErrors
 
@@ -264,8 +265,7 @@ def check_file(
         found_schemas = schemas_of(path, schema_manager, git_deadline)
         about_schema = check_schema(change, found_schemas, schema_manager)
         if about_schema:
-            unavailable = schema_manager.catalog_problems
-            about_schema[0] = introduce(about_schema[0], found_schemas, unavailable)
+            about_schema[0] = introduce(about_schema[0], found_schemas)
         found += about_schema
         note = check_json_text(change, settled, found_schemas.schemas, schema_manager)
     # Nobody was told about the comments of a version that was not parsed
@@ -274,14 +274,12 @@ def check_file(
     return CheckedFile(edited, tuple(filter(None, found)), note, settled)
 
 
-def introduce(
-    finding: Finding, found: FoundSchemas, unavailable: dict[str, str]
-) -> Finding:
+def introduce(finding: Finding, found: FoundSchemas) -> Finding:
     """Say before the first finding about a schema how the schema was found.
 
     Before it, because a long list of errors is cut at its end.
     """
-    note = implied_note(finding.path, found, unavailable)
+    note = implied_note(finding.path, found)
     return replace(
         finding,
         about_schema=note,
@@ -360,7 +358,7 @@ def check_schema(
         return []
     schemas = found_schemas.schemas
     if not schemas:
-        return report_missing_lists(change, schema_manager.catalog_problems)
+        return report_missing_lists(change, found_schemas.unavailable)
     if len(schemas) > 1:
         why = f"was not checked. {several_schemas_message(path, schemas)}"
         return [unchecked(path, why)]
@@ -375,7 +373,9 @@ def check_schema(
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
         state = f"was not checked. Its {kind} could not be used or looked up: "
-        return [unchecked(path, f"{state}{name}{why}")]
+        # What is said before about an implied schema has the same call
+        call = "" if schema.implied else f"\n{way_to_choose(path)}"
+        return [unchecked(path, f"{state}{name}{why}", call)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
     # First, because a long list of errors is cut at its end
@@ -409,12 +409,12 @@ def report_missing_lists(change: Change, unavailable: dict[str, str]) -> list[Fi
         uri: cut_middle(why, MAX_REASON_CHARS) for uri, why in unavailable.items()
     }
     why = f"was not checked, and {missed_schema(reasons)}"
-    return [unchecked(change.path, why)]
+    return [unchecked(change.path, why, f"\n{way_to_choose(change.path)}")]
 
 
-def unchecked(path: Path, state: str) -> Finding:
+def unchecked(path: Path, state: str, note: str = "") -> Finding:
     """Say why a file was not checked, or not all of it."""
-    return Finding(path, state.rstrip("."), is_repeated=False)
+    return Finding(path, state.rstrip("."), note=note, is_repeated=False)
 
 
 def describe_new_errors(
