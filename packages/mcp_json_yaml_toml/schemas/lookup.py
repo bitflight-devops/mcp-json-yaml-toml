@@ -104,6 +104,14 @@ def decide(steps: Iterable[Step]) -> list[SchemaInfo]:
     return []
 
 
+def each_once(schemas: list[SchemaInfo]) -> list[SchemaInfo]:
+    """Keep the first of the schemas whose refs lead to the same commit."""
+    found: dict[str, SchemaInfo] = {}
+    for schema in schemas:
+        found.setdefault(schema.url, schema)
+    return list(found.values())
+
+
 def named_step(schema: SchemaInfo) -> Step:
     """Make the step of a schema that is named without a pattern."""
     if schema.problem:
