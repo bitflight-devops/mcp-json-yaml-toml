@@ -2027,7 +2027,20 @@ def test_associate_when_a_shared_schema_is_named_then_it_follows_new_versions(
     saved = data_schema("associate", path, schema_name="Bill")
 
     assert saved["schema_url"] == f"{address}:.schemas/bill.json"
+    assert "not_searched" not in saved
     assert validate(shop)["schema_info"]["follows"] == "v3"
+
+
+def test_associate_when_a_repository_does_not_answer_then_says_that_it_was_not_searched(
+    host: GitHost, shop: Path
+) -> None:
+    lead_to_two(host, shop)
+    path = str(shop / "data/orders/a.json")
+
+    saved = data_schema("associate", path, schema_name="Order")
+
+    assert f"git+{HOST}/billing.git#HEAD:" in saved["not_searched"]
+    assert validate(shop)["schema_info"]["source"] == "user"
 
 
 @pytest.mark.parametrize("pin", [in_the_file, by_the_user])

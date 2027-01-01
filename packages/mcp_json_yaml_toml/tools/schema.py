@@ -297,9 +297,9 @@ def handle_schema_associate(
         raise ToolError("file_path required for associate action")
     file_path_obj = resolve_file_path(file_path)
 
-    url = schema_url
+    url, missed = schema_url, ""
     if not url and schema_name:
-        url = url_of(schema_name, file_path_obj, schema_manager)
+        url, missed = find_by_name(schema_name, file_path_obj, schema_manager)
     if not url:
         raise ToolError("Either schema_url or schema_name must be provided")
 
@@ -311,11 +311,17 @@ def handle_schema_associate(
         "schema_name": schema_name or "unknown",
         "schema_url": url,
         "message": "User schema association saved",
-    }
+    } | ({"not_searched": missed} if missed else {})
 
 
-def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
-    """Get the address of the known schema with a name.
+def find_by_name(
+    name: str, file: Path, schema_manager: SchemaManager
+) -> tuple[str, str]:
+    """Find the address of the known schema with a name.
+
+    Returns:
+        The address, and the places that could not be read, where another schema can have
+        the same name.
 
     Raises:
         ToolError: If no schema has the name, several do, or it cannot be used.
@@ -328,8 +334,8 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
         for known in survey.known
         if known.schema.name == name
     }
+    missed = not_searched(file, survey, schema_manager)
     if not named:
-        missed = not_searched(file, survey, schema_manager)
         raise ToolError(
             f"No known schema has the name '{name}'. data_schema with action=\"find\" "
             f"searches for words{f'. Not searched: {missed}' if missed else ''}"
@@ -348,7 +354,7 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
     except UnusableSchemaError as e:
         message = f"'{name}' cannot be used ({address_of(schema)}): {e}"
         raise ToolError(message) from e
-    return followed_url(schema)
+    return followed_url(schema), missed
 
 
 def handle_schema_disassociate(
