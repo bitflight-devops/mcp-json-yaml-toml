@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     detect_file_format,
@@ -39,6 +40,7 @@ from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from mcp_json_yaml_toml.backends.base import YQResult
     from mcp_json_yaml_toml.schemas import SchemaManager
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
@@ -103,13 +105,45 @@ def parsed_key_path(key_path: str) -> KeyPath:
         raise ToolError(str(e)) from e
 
 
+UNAPPLIED_MERGE_KEY = (
+    'A key "<<" in this outline can be a merge key that was not applied. If it is, the keys '
+    "below it belong to the mapping around it, except for a key that this mapping has itself."
+)
+
+
+def read_with_merge_keys(
+    path: Path, key: KeyPath, document_index: int | None
+) -> tuple[YQResult, str] | None:
+    """Read a part of a YAML file again, with the merge keys behind aliases applied.
+
+    yq applies them only after it has replaced the aliases of the whole document. That cuts
+    off a value that contains itself without an error, so read the part without it first.
+
+    Returns:
+        What ``execute_on_file`` returns, or None if yq cannot or must not do that.
+    """
+    if "<<" in key.parts:
+        # The merge key that the path goes through is gone once it is applied
+        return None
+    if path.stat().st_size > MAX_ALIAS_CHECK_BYTES:
+        # execute_yq does not check what these aliases expand to. Measured: over 6 GB for 1 MB.
+        return None
+    expression = wrap_expression_for_document(
+        f"explode(.) | {read_expression(key)}", document_index
+    )
+    try:
+        return execute_on_file(path, f"[[{expression}]]", FormatType.YAML)
+    except YQExecutionError:
+        return None
+
+
 def read_documents(
     path: Path, key: KeyPath, document_index: int | None
 ) -> tuple[list[Any], str]:
     """Read the value at a key path in each document or JSON line of a file.
 
     Returns:
-        The values, and a note on JSON lines that were left out, if any.
+        The values, and a note on what they leave out or show in another place, if any.
 
     Raises:
         ToolError: If the file cannot be read
@@ -126,6 +160,11 @@ def read_documents(
         result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
         raise ToolError(f"Cannot outline the file: {e}") from e
+    if input_format == FormatType.YAML and '"<<":' in result.stdout:
+        if merged := read_with_merge_keys(path, key, document_index):
+            result, left_out = merged
+        else:
+            left_out = f"{left_out} {UNAPPLIED_MERGE_KEY}".strip()
 
     found = [result.data] if len(result.data) == 1 else result.data
     return [value for [in_document] in found for value in in_document], left_out
