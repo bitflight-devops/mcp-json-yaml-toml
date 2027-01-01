@@ -467,6 +467,42 @@ def test_associate_when_two_names_lead_to_one_schema_then_each_of_them_works(
     assert schema_info(project / MANIFEST)["source"] == "user"
 
 
+def test_associate_when_the_file_of_a_named_schema_is_missing_then_nothing_is_saved(
+    project: Path,
+) -> None:
+    associate(project, entry("Built", "../build/app.schema.json", "x.json"))
+
+    with pytest.raises(ToolError, match="'Built' cannot be used"):
+        data_schema("associate", str(project / MANIFEST), schema_name="Built")
+
+    assert schema_info(project / MANIFEST)["source"] == "schemastore"
+
+
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("https://user:hunter2@c.example/c.json", "https://...@c.example/c.json"),
+        ("https://c.example/c.json?token=hunter2", "https://c.example/c.json?..."),
+    ],
+)
+def test_added_catalog_when_its_address_has_a_secret_then_replies_do_not_show_it(
+    project: Path, manager: SchemaManager, address: str, shown: str
+) -> None:
+    added = catalog(entry("Added", f"{STORE}/added.json", "manifest.json"))
+    saved = manager.catalog_cache_path(address)
+    data_schema("add_catalog", name="added", uri=address)
+    write(saved, added)
+
+    found = find(project / MANIFEST)
+    checked = data_schema("validate", str(project / MANIFEST))
+    saved.unlink()
+    missed = find(project / MANIFEST)
+
+    assert found["schemas"][0]["named_by"] == shown
+    assert shown in missed["not_searched"]
+    assert "hunter2" not in str([found, checked, missed])
+
+
 def test_associate_when_a_name_is_unknown_then_names_what_was_not_searched(
     project: Path,
 ) -> None:

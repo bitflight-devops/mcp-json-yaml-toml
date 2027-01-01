@@ -34,6 +34,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
     GitLookup,
     digest,
     parse_git_address,
+    without_login,
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
@@ -130,6 +131,14 @@ def editor_cache_filenames(url: str) -> tuple[str, str]:
 def is_web_address(uri: str) -> bool:
     """Tell whether a catalog has to be downloaded."""
     return uri.startswith(("http://", "https://"))
+
+
+def shown_address(uri: str) -> str:
+    """Get the address of a catalog without what can be a secret: a login or a query."""
+    if not is_web_address(uri):
+        return uri
+    address, mark, _ = without_login(uri).partition("?")
+    return f"{address}{mark}..." if mark else address
 
 
 def declared_id(schema: Schema) -> str:
@@ -364,18 +373,18 @@ class SchemaManager:
         catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
         if catalog is None:
             _, error = self.failed_catalog_requests.get(uri, (0.0, None))
-            self.catalog_problems[uri] = (
+            self.catalog_problems[shown_address(uri)] = (
                 download_problem(error) if error else NOT_A_CATALOG
             )
         else:
-            self.catalog_problems.pop(uri, None)
+            self.catalog_problems.pop(shown_address(uri), None)
         return catalog
 
     def load_custom_catalogs(self) -> dict[str, SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones.
 
         Returns:
-            Each catalog by its URL, or by its path if it is a file.
+            Each catalog by its URL as replies show it, or by its path if it is a file.
         """
         config_uri = self.config_path.as_uri()
         try:
@@ -385,14 +394,17 @@ class SchemaManager:
             return {}
         uris = dict.fromkeys(config.custom_catalogs.values())
         # Another server can have removed a catalog that was missing
-        for uri in self.catalog_problems.keys() - {SCHEMA_STORE_CATALOG_URL, *uris}:
-            self.catalog_problems.pop(uri, None)
+        in_use = {SCHEMA_STORE_CATALOG_URL, *map(shown_address, uris)}
+        for address in self.catalog_problems.keys() - in_use:
+            self.catalog_problems.pop(address, None)
         if not uris:
             return {}
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
             catalogs = zip(uris, executor.map(self.load_catalog, uris), strict=True)
             return {
-                uri if is_web_address(uri) else str(local_path(uri)): catalog
+                shown_address(uri)
+                if is_web_address(uri)
+                else str(local_path(uri)): catalog
                 for uri, catalog in catalogs
                 if catalog
             }

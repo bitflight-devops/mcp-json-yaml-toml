@@ -265,7 +265,7 @@ def followed_url(schema: SchemaInfo) -> str:
     address = parse_git_address(schema.url)
     if address is None or not schema.follows:
         return schema.url
-    return str(replace(address, ref=schema.follows))
+    return str(replace(address, ref=unquote(schema.follows)))
 
 
 def without_login(url: str) -> str:
@@ -488,7 +488,7 @@ class GitLookup:
             self.old_copies[address.source] = why
         # The ID of a commit follows nothing, but the catalog can have followed a name
         is_id = COMMIT_ID.fullmatch(address.ref)
-        follows = schema.follows if is_id else address.ref
+        follows = schema.follows if is_id else quote(address.ref, PLAIN_MARKS)
         return replace(schema, url=str(copy.address), follows=follows)
 
 

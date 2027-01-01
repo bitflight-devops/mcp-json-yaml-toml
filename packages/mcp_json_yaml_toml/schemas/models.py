@@ -40,7 +40,8 @@ class SchemaInfo:
             association.
         pattern: The pattern of the file that links the two.
         description: What the list that names it says about it.
-        follows: The tag or branch that led to the commit in the URL.
+        follows: The tag or branch that led to the commit in the URL, as an address has
+            it.
     """
 
     name: str

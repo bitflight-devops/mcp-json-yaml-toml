@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
-from itertools import islice, tee
+from itertools import chain, islice, tee
 from operator import itemgetter
 from typing import TYPE_CHECKING
 
@@ -122,20 +122,25 @@ def make_survey(
         at_commits: The same, with the full commit in each address of a Git repository.
         old_copies: As in the survey.
     """
+    # A shared catalog names its own schemas with the commit already in the address
     linked = {
-        normalize_schema_url(schema.url): found
+        normalize_schema_url(address): found
         for schema, found in zip(chosen, at_commits, strict=True)
+        for address in (checked_address(schema).url, found.url)
     }
     known = []
     for step in steps:
         for one in sorted(step.known, key=lambda known: -known.fit):
             schema = checked_address(one.schema)
             # Another place that names the schema of the file does not link the two
-            link = linked.get(normalize_schema_url(one.schema.url), schema)
+            link = linked.get(normalize_schema_url(schema.url), schema)
             if one.fit != Fit.NAMED:
                 link = replace(link, name=schema.name, description=schema.description)
             known.append(replace(one, schema=link))
-    unread = {place.url: place for step in steps for place in step.unread}
+    unread: dict[str, SchemaInfo] = {}
+    for place in chain.from_iterable(step.unread for step in steps):
+        # The first one is what decides, and it says which catalog led there
+        unread.setdefault(place.url, place)
     return Survey(
         # Two versions can lead to the same commit
         list({schema.url: schema for schema in at_commits}.values()),

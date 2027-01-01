@@ -2019,6 +2019,49 @@ def test_associate_when_a_shared_schema_is_named_then_it_follows_new_versions(
     assert validate(shop)["schema_info"]["follows"] == "v3"
 
 
+def test_find_when_the_user_assigned_a_shared_schema_then_the_user_is_its_source(
+    host: GitHost, shop: Path
+) -> None:
+    lead_to_two(host, shop)
+    path = str(shop / "data/orders/a.json")
+    data_schema("associate", path, schema_name="Order")
+
+    found = find(shop)
+
+    [order] = found["schemas"]
+    assert order["used"]
+    assert order["source"] == validate(shop)["schema_info"]["source"] == "user"
+
+
+def test_find_when_two_catalogs_lead_to_a_silent_repository_then_says_why_none_is_used(
+    shop: Path,
+) -> None:
+    for folder in (shop, shop / "data"):
+        associate(folder, entry(folder.name, f"git+{HOST}/orders.git", "**"))
+
+    found = find(shop)
+
+    address = f"git+{HOST}/orders.git#HEAD:.schemas/catalog.json"
+    assert f"has no schema until {address} can be read" in found["message"]
+
+
+def test_followed_name_when_it_has_marks_then_it_can_be_written_into_the_address(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "fix/#12")
+    associate(shop, entry("Orders", f"git+{HOST}/orders.git#fix/%2312", "**"))
+    found = validate(shop)["schema_info"]
+
+    source, _, place = found["url"].partition("#")
+    address = f"{source}#{found['follows']}:{place.partition(':')[2]}"
+    path = str(shop / "data/orders/a.json")
+    followed = data_schema("validate", path, schema_url=address)["schema_info"]
+    saved = data_schema("associate", path, schema_name="Order")["schema_url"]
+
+    assert "problem" not in followed
+    assert saved == address
+
+
 def test_associate_when_the_named_schema_must_not_be_used_then_nothing_is_saved(
     host: GitHost, shop: Path
 ) -> None:

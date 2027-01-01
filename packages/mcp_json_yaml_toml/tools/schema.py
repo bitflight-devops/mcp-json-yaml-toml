@@ -334,10 +334,11 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
             f"schema_url of one: {listed}"
         )
     [schema] = named.values()
-    if schema.problem:
-        raise ToolError(
-            f"'{name}' cannot be used ({address_of(schema)}): {schema.problem}"
-        )
+    # A path to a file that exists became a URL. Another one would start in the folder of
+    # the data file once it is saved
+    missing = "" if ":" in schema.url else "the file does not exist"
+    if problem := schema.problem or missing:
+        raise ToolError(f"'{name}' cannot be used ({address_of(schema)}): {problem}")
     return followed_url(schema)
 
 
