@@ -634,7 +634,7 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
         .Endless => "the schema leads back to itself without an end",
         .Pattern { pattern, problem } => "the schema has the pattern ${if pattern.len() > LONG { "${pattern[0..pattern.floor_char_boundary(LONG)]}..." } else { pattern.clone() }}, ${match problem {
             .Refused(text) => "which cannot be used here${if text.is_empty() { "" } else { ": $text" }}", .Escape(c) => "and \\${std.text.from_utf8_lossy([c])} means nothing in the patterns of JSON Schema",
-            .NotAscii => "which can only be looked for in ASCII text here", .TooLong => "which takes too long to look for" }}",
+            .TooLong => "which takes too long to look for" }}",
         .Date => "it is a date or time without quotes, and JSON has no type for that",
         .Tag(name) => "it has the tag $name, and only the program that reads the file knows what that makes of it",
         .Number => "${literal(t, d.at)} is a number that cannot be compared exactly here",

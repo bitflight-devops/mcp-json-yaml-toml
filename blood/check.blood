@@ -51,6 +51,7 @@ pub struct Run {
     /// Forms that are listed inside each other
     priv listed: u64
     priv engines: Vec<Option<jyt.pattern.Engine>>
+    priv sets: jyt.pattern.Sets
 }
 
 /// Nodes that can be inside each other, for the parts of a value or for the value itself. On Windows, a
@@ -61,6 +62,8 @@ priv const MOST_DEPTH: u64 = 300
 priv const MOST_STEPS: u64 = 1_000_000
 /// And this many more for each value in it
 priv const STEPS_EACH: u64 = 1_000
+/// The size of the patterns that are ready, as in `jyt.pattern.Sets`. They are made again when they are needed
+priv const MOST_READY: u64 = 4_000_000
 /// An answer that took fewer steps is quicker found than remembered
 priv const WORTH: u64 = 16
 /// A mark of something that a rule looked at only if an undecided rule is kept. On the value itself, it stands for
@@ -69,7 +72,7 @@ priv const PERHAPS: u32 = 0x8000_0000
 priv const NONE: u32 = jyt.rules.NONE
 
 pub fn Run.new(s: jyt.rules.Schema) -> Run {
-    let r = Run { found: nothing(MOST_KEPT, 0), mode: .Ask, depth: 0, left: 0, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [] }
+    let r = Run { found: nothing(MOST_KEPT, 0), mode: .Ask, depth: 0, left: 0, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, listed: 0, engines: [], sets: jyt.pattern.Sets.new() }
     for _ in s.patterns { r.engines.push(.None) }
     r
 }
@@ -336,8 +339,11 @@ priv fn find(t: jyt.tape.Tape, at: u64, name: [u8]) -> bool {
 
 priv fn finds(mut r: Run, s: jyt.rules.Schema, pattern: u32, text: [u8]) -> bool fails { jyt.pattern.Problem } {
     let p = pattern.to_u64()
-    if r.engines[p] is .None { r.engines[p] = .Some(jyt.pattern.prepare(std.bytes.of_str(s.patterns[p]))) }
-    if r.engines[p] is .Some(engine) { engine.finds(text)? } else { false }
+    if r.engines[p] is .None {
+        if r.sets.size > MOST_READY { r.sets = jyt.pattern.Sets.new(); for e in mut r.engines { e = .None } }
+        r.engines[p] = .Some(jyt.pattern.prepare(std.bytes.of_str(s.patterns[p]), mut r.sets))
+    }
+    if r.engines[p] is .Some(engine) { engine.finds(r.sets, text, mut r.left)? } else { false }
 }
 
 @inline(never)

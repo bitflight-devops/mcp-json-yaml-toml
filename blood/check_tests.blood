@@ -56,7 +56,7 @@ priv fn doubt_text(s: jyt.rules.Schema, t: jyt.tape.Tape, d: Doubt) -> str {
         .Version(name) => "version $name", .Vocabulary(name) => "vocabulary $name",
         .Wants(w) => "wants ${match w { .Schema => "a schema", .Schemas => "schemas", .Object => "an object", .Type => "a type", .List => "a list", .Number => "a number", .Count => "a count", .Text => "a text", .Boolean => "true or false", .Itself => "itself" }}",
         .Missing { address, why } => "missing: $address, $why", .Nowhere(address) => "nowhere: $address", .Endless => "endless",
-        .Pattern { pattern, problem } => "pattern $pattern: ${match problem { .Refused(_) => "refused", .Escape(c) => "escape ${std.text.from_utf8_lossy([c])}", .NotAscii => "not ASCII", .TooLong => "too long" }}",
+        .Pattern { pattern, problem } => "pattern $pattern: ${match problem { .Refused(_) => "refused", .Escape(c) => "escape ${std.text.from_utf8_lossy([c])}", .TooLong => "too long" }}",
         .Date => "date", .Tag(name) => "tag $name", .Number => "number", .Unlike(_) => "unlike", .Divisor => "divisor", .Deep => "deep", .Long => "long", .Unseen => "unseen",
     }
     "${path(t, d.at)} $why (${place_text(s, d.place)})${if d.times > 1 { " x${d.times}" } else { "" }}"
