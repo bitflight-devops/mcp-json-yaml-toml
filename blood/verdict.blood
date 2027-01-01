@@ -20,7 +20,7 @@ pub struct Ask {
 @derive(std.Json)
 pub struct Answer {
     /// See `jyt.source.Source`
-    pub names: Option<str>
+    pub schema_named: Option<str>
     /// The file has no value at all
     pub empty: bool
     /// Why the file cannot be read, or which lines cannot
@@ -56,7 +56,7 @@ priv const FEW: u64 = 12
 
 /// What one walk through a file finds
 priv struct Seen {
-    names: Option<str>
+    schema_named: Option<str>
     fault: Option<jyt.source.Fault>
     lines: bool
     yaml: bool
@@ -81,7 +81,7 @@ priv struct Seen {
 priv struct Open { said: jyt.words.Said, values: bool, links: bool }
 
 priv fn Seen.new() -> Seen {
-    Seen { names: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, notes: [], faults: [], open: [] }
+    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, notes: [], faults: [], open: [] }
 }
 
 /// A schema that is ready, and what it found
@@ -134,7 +134,7 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut seen: Seen, tells: bool
             at = s.tape.after(at)
         }
     }
-    seen.names = s.names.clone()
+    seen.schema_named = s.schema_named.clone()
     seen.comment = s.comment
     seen.comma = s.trailing_comma
     let (unread, unread_count) = s.broken()
@@ -242,7 +242,7 @@ priv fn misfits(s: jyt.rules.Schema) -> Vec<str> {
 priv struct Old {
     /// Lines that cannot be read. The faults are in `jyt.check.Found`
     lines: jyt.since.Since
-    names: Option<str>
+    schema_named: Option<str>
     comment: bool
     comma: bool
     /// Why it is not known which faults are new, or nothing
@@ -262,7 +262,7 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
             s.exchange(mut old.lines)
             if move fault is .Some(f) { return .Err(move f) }
             // Under another schema, the older version may have been right
-            if stage is .Same && seen.names != old.names {
+            if stage is .Same && seen.schema_named != old.schema_named {
                 c.run.found.since = jyt.since.Since.new()
                 old.unclear = "names another schema"
             }
@@ -275,7 +275,7 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
 priv fn compare(path: str, document: Option<u64>, mut c: Check, mut old: Old) -> Vec<jyt.since.Stage> needs { std.sys.Fs } {
     let seen = Seen.new()
     try { open(path, document, mut c, mut old, mut seen, [.Old])? } catch { jyt.source.Fault { .. } => { old.unclear = "cannot be read"; return [.New] } }
-    old.names = seen.names.clone()
+    old.schema_named = seen.schema_named.clone()
     old.comment = seen.comment > 0
     old.comma = seen.comma > 0
     if seen.large { old.unclear = "is too large to be checked" }
@@ -302,7 +302,7 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     }
     let run = jyt.check.Run.new(schema)
     let c = Check { schema: move schema, run: move run, given: ask.schema is .Some(_) && undecided.is_empty() }
-    let old = Old { lines: jyt.since.Since.new(), names: .None, comment: false, comma: false, unclear: "" }
+    let old = Old { lines: jyt.since.Since.new(), schema_named: .None, comment: false, comma: false, unclear: "" }
     let stages: Vec<jyt.since.Stage> = if ask.before is .Some(path) { compare(path, ask.document, mut c, mut old) } else { [.Alone] }
     let seen = Seen.new()
     try { open(ask.file, ask.document, mut c, mut old, mut seen, stages[0..])? } catch { jyt.source.Fault { text, id } => {
@@ -333,5 +333,5 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, move undecided: Vec<str
     let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allows(t, 0, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) { .None } else { .Some(seen.comma) }
     let whole = "${verdict ?? ""} $empty ${comment is .Some(_)} ${comma is .Some(_)}"
     print += std.hash.xxh64(std.bytes.of_str(whole), 4)
-    Answer { names: seen.names.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, needs: found.needs.clone(), comment, comma, notes: seen.notes.clone(), print: "$print" }
+    Answer { schema_named: seen.schema_named.clone(), empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, needs: found.needs.clone(), comment, comma, notes: seen.notes.clone(), print: "$print" }
 }

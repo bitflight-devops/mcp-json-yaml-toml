@@ -45,7 +45,7 @@ pub linear struct Source {
     /// The schema that the file names itself, as it stands there, such as `./a.json` or `none`. A YAML or
     /// TOML file names it in a comment at its top, or else any file with a key at its top level. JSON Lines
     /// has no place for it. In JSON it is known at the end, because the key can come last
-    pub names: Option<str>
+    pub schema_named: Option<str>
     priv reader: jyt.json.Reader
     /// The line of a second value in JSON that should have only one, or 0
     priv second: u64
@@ -93,7 +93,7 @@ priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
         let fd = std.sys.Fs.open(file.path, std.sys.OpenHow.Read)?
         errdefer std.sys.Fs.close_quiet(move fd)
         let size = std.sys.Fs.size(fd)?
-        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, names: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, wrong: 0, loaded: false, whole: [], holds: [], at: 0, twice: 0, outside: [], odd_keys: false }
+        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), comment: 0, trailing_comma: 0, schema_named: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, wrong: 0, loaded: false, whole: [], holds: [], at: 0, twice: 0, outside: [], odd_keys: false }
     } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
 }
 
@@ -134,9 +134,9 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
     if s.size > MOST_WHOLE { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_WHOLE bytes, and a file of this format is read as a whole" } }
     let text = std.bytes.Bytes.new()
     while text.len() < s.size { let have = text.len(); if std.sys.Fs.read_at(s.fd, have, s.size - have, mut text)? == 0 { break } }
-    s.names = jyt.header.schema_in(text, s.format is .Toml)
+    s.schema_named = jyt.header.schema_in(text, s.format is .Toml)
     try { s.parse(text)? } catch { jyt.json.Broken { line, what, .. } => { s.wrong = fault_id(text, 1, line, what); fail jyt.json.Broken { line, what } } }
-    if s.names is .None { for i in 0..s.whole.len() { if s.holds[i] { s.names = schema_key(s.whole[i]); break } } }
+    if s.schema_named is .None { for i in 0..s.whole.len() { if s.holds[i] { s.schema_named = schema_key(s.whole[i]); break } } }
     if s.file.document is .Some(n) {
         if n >= s.whole.len() { fail jyt.json.Broken { line: 0, what: "it has ${s.whole.len()} documents, and they count from 0" } }
         let only = std.mem.replace(mut s.whole[n], jyt.tape.Tape.new())
@@ -198,7 +198,7 @@ pub fn Source.next(mut s: Source, piece: u64 = PIECE) -> bool needs { std.sys.Fs
             let more = s.size > 0 && s.reader.next(s.fd, std.num.min(s.size + 1, piece), mut s.tape)?
             s.comment = s.reader.comment
             s.trailing_comma = s.reader.trailing_comma
-            s.names = s.reader.names.clone()
+            s.schema_named = s.reader.schema_named.clone()
             return more
         }
         if !s.loaded { s.load()? }

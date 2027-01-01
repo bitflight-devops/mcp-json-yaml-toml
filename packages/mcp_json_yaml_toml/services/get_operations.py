@@ -182,7 +182,7 @@ def get_structure(
     # An outline needs no schema, so it waits for one only as long as a check after an edit
     deadline = time.monotonic() + QUICK_FETCH_SECONDS
     schemas = schema_manager.find_schemas(
-        path, git_deadline=deadline, name_in=lambda _: found.names
+        path, git_deadline=deadline, name_in=lambda _: found.schema_named
     )
     notes = [*found.notes, search_note(schemas.notes)]
     return DataResponse(

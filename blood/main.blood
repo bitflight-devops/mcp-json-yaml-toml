@@ -1,9 +1,10 @@
 /// `jyt-core outline FILE` writes the outline of a file as JSON:
-/// `{"text": ..., "page": 1, "pages": 1, "notes": [...], "names": ...}`, where `names` is the schema that
-/// the file names itself, or null. If there is no outline, it says why on standard error and ends with 1.
+/// `{"text": ..., "page": 1, "pages": 1, "notes": [...], "schema_named": ...}`, where `schema_named` is the
+/// schema that the file names itself, or null. If there is no outline, it says why on standard error and
+/// ends with 1.
 ///
 /// `jyt-core schema FILE` writes a schema, or the part at the key path: `{"value": ...}` if it is short,
-/// or else `{"title": ..., "description": ...}` with the same names as an outline. It ends with 3 if the
+/// or else `{"title": ..., "description": ...}` with the same fields as an outline. It ends with 3 if the
 /// file holds no schema.
 ///
 /// `jyt-core check FILE` writes what is wrong with a file as JSON, with the fields of `jyt.verdict.Answer`. With
@@ -18,7 +19,7 @@ priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N
 --links reads the linked schemas from standard input: {\"URL\": {\"file\": \"PATH\"}, \"URL\": {\"missing\": \"WHY\"}}"
 
 @derive(std.Json)
-priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str>, names: Option<str> }
+priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str>, schema_named: Option<str> }
 
 @derive(std.Json)
 priv struct LongSchema { title: str, description: str, text: str, page: u64, pages: u64, notes: Vec<str> }
@@ -89,7 +90,7 @@ priv fn read_links(mut ask: jyt.verdict.Ask) -> Option<()> needs { std.sys.Stdio
 
 priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.outline.Refused } {
     let a = jyt.outline.outline(ask)?
-    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone(), names: a.names.clone() })
+    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone(), schema_named: a.schema_named.clone() })
 }
 
 priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {

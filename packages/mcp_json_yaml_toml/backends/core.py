@@ -14,6 +14,7 @@ __all__ = [
     "CORE_PATH",
     "CORE_SECONDS",
     "CoreError",
+    "FileOutline",
     "Outline",
     "RefusedError",
     "Schema",
@@ -47,17 +48,23 @@ REFUSALS = {1: RefusedError, 3: UnusableFileError}
 
 @dataclass(frozen=True)
 class Outline:
-    """One page of the outline of a file.
-
-    Attributes:
-        names: The schema that the whole file names itself, as it stands there.
-    """
+    """One page of an outline."""
 
     text: str
     page: int
     pages: int
     notes: list[str]
-    names: str | None = None
+
+
+@dataclass(frozen=True)
+class FileOutline(Outline):
+    """One page of the outline of a file.
+
+    Attributes:
+        schema_named: The schema that the whole file names itself, as it stands there.
+    """
+
+    schema_named: str | None
 
 
 @dataclass(frozen=True)
@@ -118,7 +125,7 @@ def outline(
     page: int = 1,
     document_index: int | None = None,
     kinds_by: str | None = None,
-) -> Outline:
+) -> FileOutline:
     """Outline a file, or the part of it at a key path.
 
     Raises:
@@ -131,7 +138,7 @@ def outline(
         arguments += ["--document", str(document_index)]
     if kinds_by:
         arguments += ["--by", kinds_by]
-    return Outline(**json.loads(run_core(arguments)))
+    return FileOutline(**json.loads(run_core(arguments)))
 
 
 def show_schema(path: Path, *, key_path: str | None = None, page: int = 1) -> Schema:

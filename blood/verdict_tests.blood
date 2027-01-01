@@ -78,10 +78,10 @@ test "a document is named by its number, and one that holds nothing is not check
 
 test "what the file names, and what is odd about it" {
     let a = checked("/a.yaml", "# yaml-language-server: $$schema=./b.json\nname: x\nname: y\n", "")?
-    assert a.names == .Some("./b.json") && a.notes == [".name is there twice in one object: see line 3."]
+    assert a.schema_named == .Some("./b.json") && a.notes == [".name is there twice in one object: see line 3."]
     let names = std.text.join(["\"n$i\": {\"k\": 1, \"k\": 2}" for i in 0..20], ",\n")
     let a = checked("/a.json", "{\"$$schema\": \"none\", $names, \"n3\": 1}", "")?
-    assert a.names == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n3 is there twice in one object: see line 20." && a.notes[1] == ".n0.k is there twice in one object: see line 1." && a.notes[5] == "16 further keys are twice in one object."
+    assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n3 is there twice in one object: see line 20." && a.notes[1] == ".n0.k is there twice in one object: see line 1." && a.notes[5] == "16 further keys are twice in one object."
 }
 
 test "comments and commas count in a file that says it is JSON, unless its schema allows them" {
@@ -193,7 +193,7 @@ test "a record that came first does not take the place of one that was there" {
 
 test "a file that is too large to check is still read" {
     let a = checked("/a.json", "${" ".repeat(jyt.source.MOST_WHOLE)}{\"$$schema\": \"./b.json\"}", PERSON)?
-    assert a.names == .Some("./b.json") && a.verdict == .Some("not checked") && a.faults.is_empty()
+    assert a.schema_named == .Some("./b.json") && a.verdict == .Some("not checked") && a.faults.is_empty()
     assert a.undecided == ["The file was not checked: it has more than 268435456 bytes."]
 }
 

@@ -306,7 +306,7 @@ test "what no format allows is refused with its line" {
     ] { assert refused(name, text, Ask { file: "" })?.starts_with("refused: $why") }
 }
 /// The schema that a file names itself
-priv fn named(name: str, text: str, move ask: Ask) -> str fails { Refused, std.sys.IoError } { told(name, text, move ask)?.names ?? "nothing" }
+priv fn named(name: str, text: str, move ask: Ask) -> str fails { Refused, std.sys.IoError } { told(name, text, move ask)?.schema_named ?? "nothing" }
 
 test "a file names its schema with a key at its top level, or with a comment at its top" {
     for (name, text) in [
