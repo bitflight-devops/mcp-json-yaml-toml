@@ -16,6 +16,7 @@ import tomlkit
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
+from mcp_json_yaml_toml.schemas.models import SchemaCatalog, SchemaEntry
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -148,6 +149,24 @@ LOG_SCHEMA = {
         "request": {"type": "object"},
     },
 }
+
+
+def build_catalog() -> SchemaCatalog:
+    """Build a catalog as large as Schema Store's in December 2026."""
+    entries = [
+        SchemaEntry(
+            name=f"Tool {number}",
+            url=f"https://json.schemastore.org/tool-{number}.json",
+            fileMatch=[f"tool-{number}.json", f"**/.tool-{number}/*.yaml"],
+        )
+        for number in range(1700)
+    ]
+    workflow = SchemaEntry(
+        name="GitHub Workflow",
+        url="https://json.schemastore.org/github-workflow.json",
+        fileMatch=["**/.github/workflows/*.yml", "**/.github/workflows/*.yaml"],
+    )
+    return SchemaCatalog(schemas=[*entries, workflow])
 
 
 def yaml_lines(value: Any, indent: int = 0) -> list[str]:

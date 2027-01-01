@@ -38,9 +38,11 @@ if sys.platform == "win32":
     # There, /etc is a folder that every user of the computer can create
     SYSTEM_FILES = ()
 
-# Not valid yet, expired, or for another host: first in the numbers of OpenSSL, then in
-# those of macOS. No other way to check the certificate, and no further CA, changes that
-FAULTS_OF_A_CERTIFICATE = {9, 10, 62, 64, -67819, -67818, -67602}
+# First in the numbers of OpenSSL, then in those of macOS. No other way to check the
+# certificate, and no further CA, changes that it is for another host
+FOR_ANOTHER_HOST = {62, 64, -67602}
+# Not valid yet, or expired. That can also be a CA that this computer trusts
+OUTSIDE_ITS_DATES = {9, 10, -67819, -67818}
 
 
 class UntrustedCertificateError(httpx.ConnectError):
@@ -80,16 +82,25 @@ def open_download(
                     f"a certificate on the way to {error.request.url.host} is not "
                     f"trusted ({refusal.verify_message})"
                 )
-                if refusal.verify_code in FAULTS_OF_A_CERTIFICATE:
+                if refusal.verify_code in FOR_ANOTHER_HOST:
                     raise UntrustedCertificateError(
                         problem, request=error.request
                     ) from error
+                if refusal.verify_code in OUTSIDE_ITS_DATES:
+                    options = (
+                        "If that is not the certificate of the host but a CA that this "
+                        "computer trusts, replace it in the file that SSL_CERT_FILE "
+                        "names, or in the certificates of the operating system"
+                    )
+                else:
+                    options = (
+                        "If a proxy signs the connections of this computer, add its CA "
+                        "certificate to the certificates of the operating system, or "
+                        "start the server with SSL_CERT_FILE set to a PEM file that "
+                        "holds it"
+                    )
                 refused = UntrustedCertificateError(
-                    f"{problem}. {problem_of_file()}If a proxy signs the connections of "
-                    "this computer, add its CA certificate to the certificates of the "
-                    "operating system, or start the server with SSL_CERT_FILE set to a "
-                    "PEM file that holds it",
-                    request=error.request,
+                    f"{problem}. {problem_of_file()}{options}", request=error.request
                 )
                 refused.__cause__ = error
         else:
@@ -119,7 +130,8 @@ def trusting_contexts() -> Iterator[ssl.SSLContext]:
     """Trust the operating system, SSL_CERT_FILE, SSL_CERT_DIR, and certifi together.
 
     Yields:
-        Each way to check a certificate. One that accepts it is enough.
+        Each way to check a certificate. One is enough, if it accepts every host of the
+        download.
     """
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     add_certificates(context)

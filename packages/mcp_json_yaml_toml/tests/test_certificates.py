@@ -416,6 +416,40 @@ def test_schema_when_a_trusted_ca_signed_something_wrong_then_does_not_ask_for_a
     assert "add its CA" not in str(refused.value)
 
 
+def save_expired_copy(ca: trustme.CA, path: Path) -> None:
+    """Save what a CA was before its company renewed it with the same key."""
+    key = load_pem_private_key(ca.private_key_pem.bytes(), None)
+    assert isinstance(key, EllipticCurvePrivateKey)
+    now = x509.load_pem_x509_certificate(ca.cert_pem.bytes())
+    builder = x509.CertificateBuilder(now.issuer, now.subject, now.public_key())
+    for extension in now.extensions:
+        builder = builder.add_extension(extension.value, extension.critical)
+    expired = (
+        builder
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime(2019, 1, 1, tzinfo=UTC))
+        .not_valid_after(datetime(2020, 1, 1, tzinfo=UTC))
+        .sign(key, SHA256())
+    )
+    path.write_bytes(expired.public_bytes(Encoding.PEM))
+
+
+def test_schema_when_the_ca_on_this_computer_has_expired_then_says_to_replace_it(
+    company: trustme.CA,
+    start_proxy: StartProxy,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    save_expired_copy(company, tmp_path / CA_FILE)
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / CA_FILE))
+    start_proxy(company.issue_cert)
+
+    with pytest.raises(httpx.ConnectError, match="expired") as refused:
+        download_schema(tmp_path)
+
+    assert "replace it in the file that SSL_CERT_FILE names" in str(refused.value)
+
+
 @pytest.mark.parametrize("content", [None, b"not in the PEM format"])
 def test_schema_when_ssl_cert_file_cannot_be_used_and_no_other_ca_fits_then_says_so(
     start_proxy: StartProxy,
@@ -580,6 +614,20 @@ def test_schema_when_the_system_trusts_the_ca_and_the_variables_do_not_then_work
     (tmp_path / "empty").mkdir()
     monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
+    start_proxy(ca_of_the_system.issue_cert)
+
+    download_schema(tmp_path)
+
+
+def test_schema_when_only_the_system_has_the_renewed_ca_then_works(
+    ca_of_the_system: trustme.CA,
+    start_proxy: StartProxy,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Python on macOS sees only the expired one, and the keychain has the renewed one."""
+    save_expired_copy(ca_of_the_system, tmp_path / "expired.pem")
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "expired.pem"))
     start_proxy(ca_of_the_system.issue_cert)
 
     download_schema(tmp_path)
