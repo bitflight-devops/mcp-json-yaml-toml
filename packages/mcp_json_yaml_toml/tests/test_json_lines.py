@@ -71,6 +71,19 @@ def test_validate_when_a_json_file_has_several_values_then_does_not_parse(
     assert validate(tmp_path / "app.json", USER, TOOL)["parses"] is False
 
 
+def test_find_when_a_log_takes_long_to_read_then_still_names_its_schema(
+    log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.NAME_SECONDS", 0)
+    path = write(log, USER)
+
+    [found] = data_schema("find", path)["schemas"]
+    saved = data_schema("associate", path, schema_url="https://a.example/log.json")
+
+    assert (found["name"], found["used"]) == ("Log", True)
+    assert saved["message"].startswith("User schema association saved, but it has no")
+
+
 def test_validate_when_every_line_fits_then_is_valid(log: Path) -> None:
     result = validate(log, USER, "", TOOL)
 

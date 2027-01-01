@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from mcp_json_yaml_toml.formats.base import file_to_read
+from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.errors import InputError
+from mcp_json_yaml_toml.formats.base import detect_file_format, file_to_read
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -215,12 +217,16 @@ def check(
 def schema_named_in(path: Path, seconds: float) -> str | None:
     """Get the schema that a file names itself. One that cannot be read names none.
 
+    JSON Lines has no place for a schema, so a log is not read, however large it is.
+
     Raises:
         CoreError: If the program gives no answer.
     """
     try:
+        if detect_file_format(path) is FormatType.JSONL:
+            return None
         return check(path, seconds=seconds).schema_named
-    except RefusedError:
+    except (InputError, RefusedError):
         return None
 
 
