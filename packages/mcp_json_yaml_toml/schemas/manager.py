@@ -16,12 +16,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlsplit
-from urllib.request import url2pathname
+from urllib.parse import urlsplit
 
 import httpx
-from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
-from strong_typing.serialization import json_to_object
 
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
@@ -47,8 +44,13 @@ from mcp_json_yaml_toml.schemas.loading import (
     NAMES_A_PART,
     best_matches,
     extract_schema_url_from_content,
+    is_url,
+    local_path,
     match_from_top,
     normalize_schema_url,
+    parse_catalog,
+    resolve_reference,
+    try_load_local_schema,
     turns_schema_off,
 )
 from mcp_json_yaml_toml.schemas.models import (
@@ -120,52 +122,10 @@ def editor_cache_filenames(url: str) -> tuple[str, str]:
     )
 
 
-def is_url(reference: str) -> bool:
-    """Tell a URL from a path and from a name such as urn:acme:config."""
-    return "://" in reference
-
-
 def declared_id(schema: Schema) -> str:
     """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
     return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
-
-
-def local_path(uri: str) -> Path:
-    """Get the path that a file URL or a plain path names."""
-    if not uri.startswith("file://"):
-        return Path(uri)
-    # An empty part means the whole schema. Python before 3.14 takes it as the name's end
-    text = uri.removeprefix("file://").removesuffix("#")
-    try:
-        path = Path(url2pathname(text))
-    except (OSError, ValueError):  # From Python 3.14, for file:////server/share
-        path = Path(unquote(text))
-    # A person can write a file URL without escapes
-    return Path(text) if not file_exists(path) and file_exists(Path(text)) else path
-
-
-def resolve_reference(reference: str, file_path: Path) -> str:
-    """Turn a path to an existing schema into a file URL.
-
-    Args:
-        reference: URL or path. A path can have escapes such as %20.
-        file_path: The file that names the schema. A relative path starts in its folder.
-
-    Returns:
-        A file URL if the path leads to a file, with the part of the schema that the
-        reference names after "#". Otherwise the reference as it is.
-    """
-    if is_url(reference):
-        return reference
-    name, _, part = reference.partition("#")
-    folder = file_path.resolve().parent
-    for text in (unquote(name), name):
-        # As in a URL, ".." takes away the folder before it, also if that is a link
-        path = Path(os.path.normpath(folder / text))
-        if file_exists(path):
-            return path.as_uri() + (f"#{part}" if part else "")
-    return reference
 
 
 def names_part(url: str) -> bool:
@@ -245,32 +205,6 @@ def download_catalog(url: str) -> Schema:
     if parse_catalog(catalog) is None:
         raise NotACatalogError(NOT_A_CATALOG)
     return catalog
-
-
-def parse_catalog(raw_catalog: Schema) -> SchemaCatalog | None:
-    """Read a schema catalog from JSON data, or return None if it is not one."""
-    try:
-        return json_to_object(SchemaCatalog, raw_catalog)
-    except (JsonKeyError, JsonTypeError, JsonValueError) as e:
-        logger.debug("Failed to parse catalog: %s", e)
-        return None
-
-
-def try_load_local_schema(schema_path: Path) -> Schema | None:
-    """Attempt to load a local JSON schema file."""
-    try:
-        if not schema_path.is_file():  # Reading a pipe could wait forever
-            return None
-        bytes_data = schema_path.read_bytes()
-        if not bytes_data:
-            return None
-        data = load_json_with_comments(bytes_data)
-    except (OSError, ValueError):
-        return None
-
-    if isinstance(data, dict) and all(isinstance(k, str) for k in data):
-        return data
-    return None
 
 
 def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:

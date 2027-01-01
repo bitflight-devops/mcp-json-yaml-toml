@@ -3,7 +3,7 @@
 Modules:
     models: Pure dataclass definitions (SchemaInfo, SchemaEntry, etc.)
     config_file: Reading and changing the saved schema settings
-    loading: Content extraction functions (extract_from_json, etc.)
+    loading: Reading catalogs, addresses, patterns, and the schema that a file names
     git_files: Files in other Git repositories (GitFiles, etc.)
     scanning: Directory scanning helpers (get_ide_schema_locations, etc.)
     ide_cache: IDE extension schema discovery (IDESchemaProvider, etc.)
