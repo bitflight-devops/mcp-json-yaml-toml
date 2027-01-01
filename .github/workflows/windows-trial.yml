@@ -18,8 +18,8 @@ jobs:
           - { os: macos-latest, python: "3.15", broken: "no" }
           - { os: macos-latest, python: "3.11", broken: "no" }
           - { os: ubuntu-latest, python: "3.15", broken: "no" }
-          - { os: macos-latest, python: "3.15", broken: "without Python" }
-          - { os: macos-latest, python: "3.15", broken: "without macOS" }
+          - { os: windows-latest, python: "3.15", broken: "ready-made loader" }
+          - { os: windows-latest, python: "3.11", broken: "ready-made loader" }
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
@@ -37,10 +37,9 @@ jobs:
           import sys
           path = "packages/mcp_json_yaml_toml/downloads.py"
           text = open(path).read()
-          if sys.argv[1] == "without Python":
-              old, new = "    yield context\n    if sys", "    if sys"
-          else:
-              old, new = '    if sys.platform == "darwin":\n        # Only', "    if False:\n        # Only"
+          start = text.index('    if sys.platform == "win32":\n')
+          old = text[start:text.index("    context.load_verify_locations(capath", start)]
+          new = "    with contextlib.suppress(ssl.SSLError):\n        context.load_default_certs()\n"
           assert text.count(old) == 1
           open(path, "w").write(text.replace(old, new))
           P
