@@ -140,13 +140,6 @@ class GitHost:
             for line in log.splitlines()
         )
 
-    def was_asked_for_contents(self) -> int:
-        """Count the times that Git fetched the content of a file that it did not have."""
-        return sum(
-            "run_command" in line and " fetch " in line and " --stdin" in line
-            for line in self.log.read_text("utf-8").splitlines()
-        )
-
 
 @pytest.fixture(autouse=True)
 def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
@@ -1441,10 +1434,31 @@ def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
 
     [folder] = manager.git_files.cache.glob("*")
     files = [path for path in folder.rglob("*") if path.is_file()]
-    # Git writes the files in objects/pack to the disk by itself, and a lock holds nothing
-    ours = {p for p in files if p.parent.name != "pack" and p.suffix != ".lock"}
+    # Git writes the files in objects/pack to the disk by itself
+    ours = {path for path in files if path.parent.name != "pack"}
     assert {"HEAD", "config"} < {path.name for path in ours}
     assert {path for path in ours if path.stat().st_ino not in on_the_disk} == set()
+
+
+def test_cache_when_files_are_fetched_later_then_the_folder_that_others_read_has_one_pack(
+    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+) -> None:
+    first = host.publish("orders", TWO_SCHEMAS)
+    extend(shop, f"git+{HOST}/orders.git")
+    write(shop / "data/orders/b.json", '{"id": 7}')
+    for name in ("data/orders/a.json", "data/orders/b.json"):
+        validate(shop, name)
+    changed = {"order.json": id_is("null"), "return.json": id_is("array")}
+    second = host.publish("orders", changed)
+    wait(2 * HOUR)
+
+    result = validate(shop, "data/orders/b.json")
+
+    assert result["schema_message"] == "$.id: 7 is not of type 'array'"
+    # On Windows, Git fails if it has to write a pack that another Git is reading
+    packs = manager.git_files.cache.glob("*/*.git/objects/pack/*.pack")
+    folders = sorted(pack.parents[2].name for pack in packs)
+    assert folders == sorted([f"{first}.git", f"{second}.git"])
 
 
 @pytest.mark.parametrize("pinned", [True, False])
@@ -2545,9 +2559,6 @@ def test_check_when_many_start_without_a_copy_then_all_get_the_same_answer(
 
     assert "7 is not of type 'string'" in printed[0]
     assert set(printed) == {printed[0]}
-    # Two programs that fetch the same content write the same file, which Windows refuses
-    files_fetched = 2
-    assert host.was_asked_for_contents() == files_fetched
 
 
 @pytest.mark.e2e
