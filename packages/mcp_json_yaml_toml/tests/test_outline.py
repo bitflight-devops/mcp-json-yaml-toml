@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.get_operations import (
     MAX_KEY_CHECK_BYTES,
@@ -558,72 +558,56 @@ def test_outline_when_faulty_keys_are_long_then_the_advisory_shortens_them(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("key_path", "expected"),
-    [
-        (
-            None,
-            [
-                '.web.restart  string, 1x, 8 chars, values: "always"',
-                '.web.image  string, 1x, 5 chars, values: "app"',
-            ],
-        ),
-        (
-            ".web",
-            [
-                ".web  object, 1x, 34 chars",
-                '.web.restart  string, 1x, 8 chars, values: "always"',
-                '.web.image  string, 1x, 5 chars, values: "app"',
-            ],
-        ),
-    ],
-    ids=["file", "key-path"],
+    ("key_path", "merged"),
+    [(None, ".web"), (".web", ".web"), (".stacks", ".stacks[].main.web")],
+    ids=["file", "key-path", "aliases-in-aliases"],
 )
 def test_outline_when_an_alias_points_to_a_merged_mapping_then_shows_its_keys(
-    tmp_path: Path, key_path: str | None, expected: list[str]
+    tmp_path: Path, key_path: str | None, merged: str
 ) -> None:
     """In a list, yq leaves a merge key below an alias as a key named ``<<``."""
     content = (
-        "base: &base\n  restart: always\n"
-        "app: &app\n  <<: *base\n  image: app\n"
+        "base: &base {restart: always}\n"
+        "app: &app {<<: *base, image: app}\n"
         "web: *app\n"
+        "services: &services {web: *app}\n"
+        "stack: &stack {main: *services}\n"
+        "stacks: [*stack]\n"
     )
 
     lines = outline(tmp_path / "compose.yaml", content, key_path=key_path)
 
-    assert lines[-len(expected) :] == expected
+    assert f'{merged}.restart  string, 1x, 8 chars, values: "always"' in lines
     assert not any("<<" in line for line in lines)
 
 
 @pytest.mark.integration
-def test_outline_when_another_part_has_a_bad_merge_key_then_shows_the_sound_part(
-    tmp_path: Path,
-) -> None:
-    content = "port: &port 80\nweb:\n  <<: *port\n"
-
-    lines = outline(tmp_path / "app.yaml", content, key_path=".port")
-
-    assert lines == [".port  number, 1x, 2 chars, values: 80"]
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize(
-    ("use", "advisory"),
-    [("*app", UNAPPLIED_MERGE_KEY), ("none", None)],
-    ids=["behind-an-alias", "applied"],
+    ("key_path", "advisory", "expected"),
+    [
+        (".port", None, ".port  number, 1x, 2 chars, values: 80"),
+        (
+            ".web",
+            UNAPPLIED_MERGE_KEY,
+            '.web["<<"].restart  string, 1x, 8 chars, values: "always"',
+        ),
+    ],
+    ids=["sound-part", "merge-key-behind-an-alias"],
 )
-def test_outline_when_a_large_file_has_a_merge_key_then_says_if_it_is_not_applied(
-    tmp_path: Path, use: str, advisory: str | None
+def test_outline_when_another_part_has_a_bad_merge_key_then_shows_what_yq_can_read(
+    tmp_path: Path, key_path: str, advisory: str | None, expected: str
 ) -> None:
     source = tmp_path / "compose.yaml"
     source.write_text(
-        f"note: {'x' * MAX_ALIAS_CHECK_BYTES}\n"
+        "port: &port 80\n"
+        "bad: {<<: *port}\n"
         "base: &base {restart: always}\n"
-        "app: &app {<<: *base, image: app}\n"
-        f"web: {use}\n",
+        "app: &app {<<: *base}\n"
+        "web: *app\n",
         encoding="utf-8",
     )
 
-    response = data(str(source))
+    response = data(str(source), key_path=key_path)
 
     assert response["advisory"] == advisory
-    assert ('.web["<<"].restart' in response["result"]) == (advisory is not None)
+    assert expected in response["result"].splitlines()

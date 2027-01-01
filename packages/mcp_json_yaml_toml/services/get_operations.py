@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     detect_file_format,
@@ -105,8 +104,8 @@ def parsed_key_path(key_path: str) -> KeyPath:
 
 
 UNAPPLIED_MERGE_KEY = (
-    'In a YAML file over 1 MB, a merge key behind an alias is shown as a key "<<". The keys '
-    "below it belong to the mapping around it."
+    'A merge key behind an alias is shown as a key "<<", because yq cannot apply every merge '
+    "key of the file. The keys below it belong to the mapping around it."
 )
 
 
@@ -127,20 +126,23 @@ def read_documents(
         content = read_json_lines(path)
         return [record.value for record in content.records], content.left_out
     selected = read_expression(key)
-    is_large = path.stat().st_size > MAX_ALIAS_CHECK_BYTES
-    if input_format == FormatType.YAML and not is_large:
-        # yq leaves a merge key behind an alias as a key "<<", unless it replaces the aliases.
-        # It then cuts off a value that contains itself without an error, and execute_yq
-        # looks for such values only in a small file.
-        selected = f"{selected} | explode(.)"
     # A list in a list for each document or JSON line. A single result comes without its list.
     expression = f"[[{wrap_expression_for_document(selected, document_index)}]]"
     try:
         result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
         raise ToolError(f"Cannot outline the file: {e}") from e
-    if input_format == FormatType.YAML and is_large and '"<<":' in result.stdout:
-        left_out = f"{left_out} {UNAPPLIED_MERGE_KEY}".strip()
+    if input_format == FormatType.YAML and '"<<":' in result.stdout:
+        # Below an alias, yq applies a merge key only after it has replaced the aliases of the
+        # whole document. That cuts off a value that contains itself without an error, so it
+        # comes second: yq has then shown that the part it reads has no such value.
+        selected = wrap_expression_for_document(
+            f"explode(.) | {selected}", document_index
+        )
+        try:
+            result, left_out = execute_on_file(path, f"[[{selected}]]", input_format)
+        except YQExecutionError:
+            left_out = f"{left_out} {UNAPPLIED_MERGE_KEY}".strip()
 
     found = [result.data] if len(result.data) == 1 else result.data
     return [value for [in_document] in found for value in in_document], left_out
