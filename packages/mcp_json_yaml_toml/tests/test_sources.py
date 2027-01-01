@@ -571,7 +571,9 @@ def test_side_file_when_two_starts_are_equal_then_it_is_invalid_and_no_address_c
     assert why in about_data["schema_message"]
 
 
-@pytest.mark.parametrize("secret", ["me:hunter2@{}", "hunter2@{}", "{}?key=hunter2"])
+@pytest.mark.parametrize(
+    "secret", ["me:hunter2@{}", "me:hunter2/3@{}", "hunter2@{}", "{}?key=hunter2"]
+)
 def test_side_file_when_equal_starts_hold_a_secret_then_no_message_repeats_it(
     shop: Path, capsys: pytest.CaptureFixture[str], secret: str
 ) -> None:
