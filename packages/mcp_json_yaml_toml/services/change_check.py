@@ -343,25 +343,36 @@ def check_schema(
     if len(schemas) > 1:
         why = f"was not checked. {several_schemas_message(path, schemas)}"
         return [unchecked(path, why, about_old_copies)]
-    [schema] = schemas
+    return check_one_schema(change, found_schemas, schema_manager)
+
+
+def check_one_schema(
+    change: Change, found_schemas: FoundSchemas, schema_manager: SchemaManager
+) -> list[Finding]:
+    """Find how a changed file breaks the only schema found for it."""
+    path = change.path
+    [schema] = found_schemas.schemas
+    about_old_copies = old_copies_note(found_schemas.old_copies)
     note = implied_note(path, found_schemas, schema_manager.catalog_problems)
     # The note has the name and the address
     kind = "implied schema" if note else "schema"
     name = "" if note else f"{schema.name} ({address_of(schema)}): "
+    implied = schema.url if note else ""
     try:
         schema_path = schema_manager.get_schema_path(schema)
         validator = read_validator(schema_path)
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
         state = f"was not checked. Its {kind} could not be used: {name}{why}"
-        return [unchecked(path, state, about_old_copies, note)]
+        return [unchecked(path, state, about_old_copies, note, implied)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []
     # First, because a long list of errors is cut at its end
     if gap:
         why = cut_middle(gap, MAX_REASON_CHARS)
         state = f"was not fully checked. Its {kind} could not check all of it: "
-        found.append(unchecked(path, f"{state}{name}{why}", about_old_copies, note))
+        state += f"{name}{why}"
+        found.append(unchecked(path, state, about_old_copies, note, implied))
     if problems:
         found.append(
             Finding(
@@ -372,6 +383,7 @@ def check_schema(
                 # The finding about the gap has both already
                 about_old_copies="" if gap else about_old_copies,
                 about_schema="" if gap else note,
+                implied_schema=implied,
                 is_repeated=not schema.implied,
             )
         )
@@ -395,7 +407,11 @@ def report_missing_lists(
 
 
 def unchecked(
-    path: Path, state: str, about_old_copies: str = "", about_schema: str = ""
+    path: Path,
+    state: str,
+    about_old_copies: str = "",
+    about_schema: str = "",
+    implied_schema: str = "",
 ) -> Finding:
     """Say why a file was not checked, or not all of it."""
     return Finding(
@@ -403,6 +419,7 @@ def unchecked(
         state.rstrip("."),
         about_old_copies=about_old_copies,
         about_schema=about_schema,
+        implied_schema=implied_schema,
         is_repeated=False,
     )
 

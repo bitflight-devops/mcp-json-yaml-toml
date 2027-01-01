@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -246,6 +247,43 @@ def test_report_when_only_the_note_changes_then_it_is_not_sent_again(
     assert hook_report(path) == ""
     write(Path(path), "[]")
     assert "There are at least 0 other" in hook_report(path)
+
+
+def test_report_when_another_schema_gives_the_same_errors_then_it_is_told(
+    project: Path, manager: SchemaManager
+) -> None:
+    path = write(project / "data/version.json", "{}")
+    first = hook_report(path)
+    other = entry("v2", f"{STORE}/v2.json", "version.json")
+    write(manager.catalog_path, catalog(other))
+    write(Path(path), "{ }")
+
+    second = hook_report(path)
+
+    assert f"{STORE}/version.json" in first
+    assert f"{STORE}/v2.json" in second
+
+
+def test_report_when_many_lists_cannot_be_read_then_still_names_the_first_error(
+    project: Path, manager: SchemaManager, mocker: MockerFixture
+) -> None:
+    long = "x" * 2000
+    path = write(project / f"{'data/' * 20}version.json", "{}")
+    write(manager.catalog_path, catalog(PUBLIC[0] | {"description": long}))
+    for n in range(4):
+        data_schema("add_catalog", name=f"{n}", uri=f"https://team.example/{long}/{n}")
+    find = manager.find_schemas
+    mocker.patch.object(
+        manager,
+        "find_schemas",
+        lambda *args, **options: replace(
+            find(*args, **options), old_copies={f"{n}{long}": long for n in range(4)}
+        ),
+    )
+
+    report = hook_report(path)
+
+    assert BROKEN in report
 
 
 def test_report_when_the_schema_has_a_dead_link_and_errors_then_the_note_is_there_once(

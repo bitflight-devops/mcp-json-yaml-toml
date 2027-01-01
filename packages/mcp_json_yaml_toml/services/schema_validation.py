@@ -75,11 +75,11 @@ MAX_ERROR_CHARS = 300
 MAX_VALUE_CHARS = 100
 MAX_SCHEMAS = 20
 
-# The check after an edit cuts its report on a file at 3,000 characters, and these come
-# before the errors
-MAX_DESCRIPTION_CHARS = 300
+# The check after an edit cuts its report on a file at 3,000 characters. These come before
+# the errors, and the places that could not be read can come twice
+MAX_DESCRIPTION_CHARS = 200
 MAX_UNREAD = 3
-MAX_UNREAD_CHARS = 500
+MAX_UNREAD_CHARS = 200
 
 # A few long lines of errors still leave room on a page of 10,000 characters
 MAX_LINES = 8

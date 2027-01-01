@@ -34,6 +34,8 @@ class Finding:
             end.
         about_schema: Lines before both, for the full report only: what links the file to
             an implied schema. They are no fault, so a change in them is no news.
+        implied_schema: The address of that schema. Another schema is news, even if the
+            file breaks it in the same way.
         is_repeated: Whether an edit that leaves it as it is brings a reminder.
     """
 
@@ -44,6 +46,7 @@ class Finding:
     note: str = ""
     about_old_copies: str = ""
     about_schema: str = field(default="", compare=False)
+    implied_schema: str = ""
     is_repeated: bool = True
 
 
