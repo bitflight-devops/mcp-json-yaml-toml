@@ -19,6 +19,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
     without_login,
 )
 from mcp_json_yaml_toml.schemas.loading import (
+    find_copy,
     match_from_top,
     names_folder,
     normalize_schema_url,
@@ -250,9 +251,14 @@ def named_in(
     """Get what an entry of a project's or a shared catalog names."""
     address = parse_git_address(catalog.url)
     if not address:
+        url = resolve_reference(entry.url, project_catalog)
+        # The standard for catalogs allows no path, so an entry can name a file by its ID
+        is_file = url.startswith("file:")
+        if not is_file and (own := find_copy(project_catalog.parent, url)):
+            url = own[0].as_uri()
         return SchemaInfo(
             entry.name,
-            resolve_reference(entry.url, project_catalog),
+            url,
             "project",
             implied=False,
             named_by=str(project_catalog),

@@ -58,18 +58,24 @@ A project can give its files schemas in `.schemas/catalog.json`, in the format o
 
 ```json
 {
+  "$schema": "https://www.schemastore.org/schema-catalog.json",
+  "version": 1,
   "schemas": [
     {
       "name": "Product",
-      "url": "../contracts/product.schema.json",
+      "description": "A product of the shop",
+      "url": "https://schemas.example.com/product.json",
       "fileMatch": ["shop/*/product.json"]
     }
   ]
 }
 ```
 
-- `url` is a web address, a path that starts in the `.schemas` folder, or the address of [a file in another Git repository](#schemas-in-other-repositories).
+- `url` is the address of a schema. If a JSON file in the `.schemas` folder itself has this address as its `$id`, or as its `id` in Draft 4, the server uses that file. Otherwise it gets the schema from the web. For a file, the address need not exist on the web.
+- `url` can also be a path that starts in the `.schemas` folder, such as `../contracts/product.schema.json`, or the address of [a file in another Git repository](#schemas-in-other-repositories). SchemaStore.org allows no paths, so other tools can refuse a catalog with one.
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
+
+If several files in the folder have the address, the rule for [local copies](#local-copies-of-schemas) says which one counts.
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 

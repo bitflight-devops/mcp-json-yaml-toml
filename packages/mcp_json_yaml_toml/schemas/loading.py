@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import logging
 import os
 import re
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import TYPE_CHECKING
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import tomlkit
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
+
+# Files that hold no schema and can be large
+RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
 
 NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
 
@@ -254,6 +258,66 @@ def normalize_schema_url(url: str) -> str:
                 f"https://json.schemastore.org/{url[len(host) :].removesuffix('.json')}"
             )
     return url
+
+
+def schema_filename(url: str) -> str:
+    """Get the filename a schema URL points to, always ending in .json."""
+    try:
+        path = urlsplit(url).path
+    except ValueError:  # Such as http://[host]/
+        path = url
+    name = PurePosixPath(path).name or "schema"
+    return name if name.endswith(".json") else f"{name}.json"
+
+
+def editor_cache_filenames(url: str) -> tuple[str, str]:
+    """Get the names that vscode-yaml and VS Code give their copy of a URL's schema.
+
+    https://github.com/redhat-developer/vscode-yaml/blob/1.23.0/src/json-schema-cache.ts#L53-L58
+    https://github.com/microsoft/vscode/blob/1.151.1/extensions/json-language-features/client/src/node/schemaCache.ts#L145-L147
+    """
+    encoded = url.encode()
+    return (
+        hashlib.md5(encoded, usedforsecurity=False).hexdigest(),
+        f"{hashlib.sha256(encoded).hexdigest()}.schema.json",
+    )
+
+
+def declared_id(schema: Schema) -> str:
+    """Get the URL or URN that a schema gives itself, but not a relative one."""
+    schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
+    return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
+
+
+def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
+    """Find the file in a folder that holds the schema of a URL, and load it."""
+    for name in editor_cache_filenames(schema_url):
+        schema = try_load_local_schema(folder / name)
+        if schema is not None:
+            return folder / name, schema
+
+    wanted = normalize_schema_url(schema_url)
+    filename = schema_filename(schema_url)
+    try:
+        # Versions of a schema can share an $id, so the file named like the URL goes first
+        entries = sorted(
+            folder.iterdir(), key=lambda path: (path.name != filename, path.name)
+        )
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            if not entry.is_file() or entry.suffix in RECORD_SUFFIXES:
+                continue
+        except OSError:
+            continue
+        schema = try_load_local_schema(entry)
+        if not schema:
+            continue
+        own_id = declared_id(schema)
+        if own_id and normalize_schema_url(own_id) == wanted:
+            return entry, schema
+    return None
 
 
 def names_folder(pattern: str) -> bool:
