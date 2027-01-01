@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,7 @@ import pytest
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.scanning import schema_cache_dir
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
@@ -575,6 +577,71 @@ def test_copy_when_its_folder_is_added_and_a_cache_dir_then_the_check_has_it_too
     assert checked["copies_from_cache_dirs"] == {copy: PERSON}
     assert "copies_only_on_this_computer" not in checked
     assert run_check(capsys, people)[1].startswith(f"{COPY_IN_CACHE_DIRS}{copy}: ")
+
+
+def test_check_when_a_later_cache_dir_is_also_added_then_the_first_one_counts(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = write(people.parent / "first/person.json", age_is("array"))
+    added = copy_in_an_added_folder(people, age_is("string"))
+    folders = os.pathsep.join(str(Path(copy).parent) for copy in (first, added))
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", folders)
+
+    exit_code, told = run_check(capsys, people)
+
+    assert exit_code == 1
+    assert f"{COPY_IN_CACHE_DIRS}{first}: {PERSON}\n" in told
+    assert added not in told
+
+
+def test_copy_when_the_download_is_damaged_then_it_counts_as_without_a_download(
+    people: Path,
+    manager: SchemaManager,
+    web: dict[str, str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    web.clear()
+    write(download_path(manager.cache_dir, PERSON), '{"type": ')
+    copy = copy_of_an_extension(people, age_is("array"))
+
+    assert validate(people)["schema_message"] == NOT_A_LIST
+    assert f"The check leaves out {copy}, a copy" in run_check(capsys, people)[1]
+
+
+@pytest.mark.parametrize("refused", ["add_dir", "environment", "extension", "cache"])
+def test_check_when_a_place_for_copies_cannot_be_examined_then_it_is_ignored(
+    people: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch, refused: str
+) -> None:
+    """Python 3.13 raises the error that newer versions take for a missing folder."""
+    if refused == "add_dir":
+        place = Path(copy_in_an_added_folder(people, age_is("string"))).parent
+    elif refused == "environment":
+        place = Path(write(people.parent / "shared/p.json", age_is("string"))).parent
+        monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(place))
+    elif refused == "extension":
+        place = Path(copy_of_an_extension(people, age_is("string"))).parent
+    else:
+        place = download_path(manager.cache_dir, PERSON)
+    allowed = os.stat
+
+    def refuse_place(path: Any, **options: Any) -> os.stat_result:
+        if path in (place, str(place)):
+            raise PermissionError
+        return allowed(path, **options)
+
+    monkeypatch.setattr(os, "stat", refuse_place)
+
+    assert hook_report(people)
+
+
+def test_check_when_a_cache_dir_is_in_the_home_of_nobody_then_it_is_ignored(
+    people: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copy = write(people.parent / "shared/person.json", age_is("array"))
+    folders = os.pathsep.join(["~no-such-user/schemas", str(Path(copy).parent)])
+    monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", folders)
+
+    assert f"{COPY_IN_CACHE_DIRS}{copy}: {PERSON}\n" in run_check(capsys, people)[1]
 
 
 @pytest.mark.parametrize("added_with", ["add_dir", "environment"])

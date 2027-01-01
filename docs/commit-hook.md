@@ -108,7 +108,7 @@ If a schema has a web address, `validate` can use a [local copy](schema-choice.m
 The check leaves out /home/me/copies/person.json, a copy that only this computer has.
 ```
 
-To check files without access to the address, everybody needs the schema. The project can have it [beside its catalog](schema-choice.md#schema-files-of-a-project) or in a [source](schema-choice.md#sources-where-the-schemas-with-an-address-are). `check` also uses the copies in the directories of [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas), and names each one that it used:
+To check files without access to the address, everybody needs the schema. The project can have it [beside its catalog](schema-choice.md#schema-files-of-a-project) or in a [source](schema-choice.md#sources-where-the-schemas-with-an-address-are). `check` also uses the copies in the directories of [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas), and names each one that it used. The first directory there that has a copy counts, also if `add_dir` saved another one:
 
 ```text
 A copy from MCP_SCHEMA_CACHE_DIRS gives a schema its content: /srv/schemas/person.json: https://acme.example/person.json

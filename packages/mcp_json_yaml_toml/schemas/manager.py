@@ -56,7 +56,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     try_load_local_schema,
     turns_schema_off,
 )
-from mcp_json_yaml_toml.schemas.local_copies import find_copies
+from mcp_json_yaml_toml.schemas.local_copies import address_in, find_copies
 from mcp_json_yaml_toml.schemas.lookup import (
     Catalogs,
     KnownSchema,
@@ -284,12 +284,11 @@ def download_path(cache_dir: Path, url: str) -> Path:
 
 def is_cache_valid(path: Path) -> bool:
     """Check if a cached file is valid and not expired."""
-    if not path.exists():
+    try:
+        changed = path.stat().st_mtime
+    except OSError:
         return False
-
-    mtime = path.stat().st_mtime
-    age = time.time() - mtime
-    return age < CACHE_EXPIRY_SECONDS
+    return time.time() - changed < CACHE_EXPIRY_SECONDS
 
 
 def catalog_schemas(
@@ -508,9 +507,15 @@ class SchemaManager:
         is_file = schema.file or schema.url.startswith(("file://", PREFIX))
         if is_file or known_problem(schema):
             return schema
-        is_downloaded = is_cache_valid(download_path(self.cache_dir, schema.url))
+        download = download_path(self.cache_dir, schema.url)
+        copies = find_copies(
+            schema.url,
+            for_everyone=for_everyone,
+            # A damaged one is of no use, and fetch_schema skips it
+            is_downloaded=is_cache_valid(download) and address_in(download) is not None,
+        )
         left_out = None
-        for copy in find_copies(schema.url, is_downloaded=is_downloaded):
+        for copy in copies:
             if for_everyone and copy.only_here:
                 left_out = left_out or copy.file
                 continue

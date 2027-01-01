@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from strong_typing.core import Schema
 
-__all__ = ["LocalCopy", "find_copies"]
+__all__ = ["LocalCopy", "address_in", "find_copies"]
 
 # Files that hold no schema and can be large
 RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
@@ -53,21 +53,28 @@ class LocalCopy:
     only_here: bool
 
 
-def find_copies(url: str, *, is_downloaded: bool) -> Iterator[LocalCopy]:
+def find_copies(
+    url: str, *, for_everyone: bool, is_downloaded: bool
+) -> Iterator[LocalCopy]:
     """Find the copies of a schema, starting with the one that counts first.
 
     Args:
         url: The address of the schema, or the name of a file without a folder.
+        for_everyone: Whether the copies that not only this computer has go first, in
+            an order that does not depend on this computer.
         is_downloaded: Whether the cache has a download that is not too old. It counts
             before the copies that nobody named.
 
     Yields:
         Each copy before the folders of the next one are read.
     """
-    in_variable = {folder.resolve() for folder in get_variable_schema_dirs()}
+    in_variable = get_variable_schema_dirs()
+    shared = {folder.resolve() for folder in in_variable}
+    # A folder of the variable can be saved here too, and would then go before the others
+    first = in_variable if for_everyone else []
     user_dirs = [
-        (folder.absolute(), folder.resolve() not in in_variable)
-        for folder in get_user_schema_dirs()
+        (folder.absolute(), folder.resolve() not in shared)
+        for folder in [*first, *get_user_schema_dirs()]
     ]
     for folder, only_here in user_dirs:
         if file := find_in_folder(folder, url):

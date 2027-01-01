@@ -40,6 +40,14 @@ def file_exists(path: Path) -> bool:
         return False
 
 
+def folder_exists(path: Path) -> bool:
+    """Check whether a path leads to a folder. One that cannot be checked does not."""
+    try:
+        return path.is_dir()
+    except OSError:  # Python 3.13 raises it if a folder above refuses access
+        return False
+
+
 def load_config(path: Path) -> SchemaConfig:
     """Read the settings as they are now. Another server can change them at any time.
 

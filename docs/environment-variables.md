@@ -7,7 +7,7 @@ The server reads these variables when it starts. [Change the settings of the ser
 | Variable                | Default          | Effect                                                                                                                                                                                                                                                                                     |
 | ----------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `MCP_CONFIG_FORMATS`    | `json,yaml,toml` | The formats that the tools accept, separated by commas. `json` includes JSON Lines. The server ignores a name that it does not know. If it knows none of the names, it uses the default. The [check after each edit](after-edit-check.md) covers all formats, whatever this variable says. |
-| `MCP_SCHEMA_CACHE_DIRS` | None             | More folders with schemas, separated by `:`, or by `;` on Windows. A leading `~` stands for the home folder. The server ignores a folder that does not exist. The command [`check`](commit-hook.md#copies-of-schemas) uses these schemas too, and names them.                              |
+| `MCP_SCHEMA_CACHE_DIRS` | None             | More folders with schemas, separated by `:`, or by `;` on Windows. A leading `~` stands for the home folder. The server ignores a folder that does not exist or that it cannot open. The command [`check`](commit-hook.md#copies-of-schemas) uses these schemas too, and names them.       |
 
 ## yq
 
