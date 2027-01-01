@@ -12,6 +12,7 @@ ROOT = Path(__file__).parents[3]
 CONFIG = ROOT / "cliff.toml"
 SCRIPT = ROOT / ".github/scripts/release_note.py"
 NEXT_VERSION = ROOT / ".github/scripts/next_version.py"
+WRITE_NOTES = ROOT / ".github/scripts/write_notes.py"
 TEMPLATE = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
 REPOSITORY = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 PROGRAMS = Path(sys.executable).parent
@@ -24,9 +25,19 @@ def fill(why: str) -> str:
     return TEMPLATE.replace("\n## What changed", f"\n{why}\n\n## What changed")
 
 
+# Answers only for the commits that a test names, so any other question stops the release
+GH = """#!/bin/sh
+commit=${2#'repos/{owner}/{repo}/commits/'}
+cat "pulls/${commit%/pulls}"
+"""
+
+
 class Repository:
     def __init__(self, path: Path) -> None:
         self.path = path
+        (path / "pulls").mkdir()
+        (path / "gh").write_text(GH, encoding="utf-8")
+        (path / "gh").chmod(0o755)
         self.run(*GIT, "init", "--initial-branch=main")
         self.commit("feat: start")
         self.run(*GIT, "tag", "v1.2.3")
@@ -35,7 +46,7 @@ class Repository:
         return subprocess.run(
             command,
             cwd=self.path,
-            env={**os.environ, "PATH": PATH},
+            env={**os.environ, "PATH": f"{self.path}{os.pathsep}{PATH}"},
             check=True,
             capture_output=True,
             encoding="utf-8",
@@ -49,10 +60,17 @@ class Repository:
         return self.run(sys.executable, NEXT_VERSION)
 
     def notes(self) -> str:
-        tag = self.next_version()
-        return self.run(
-            PROGRAMS / "git-cliff", "--config", CONFIG, "--unreleased", "--tag", tag
-        )
+        return self.run(sys.executable, WRITE_NOTES, self.next_version())
+
+    def merge(self, title: str, *bodies: str | None) -> None:
+        """Commit only the title. Each body is from a pull request, the last from the merged one."""
+        sha = self.commit(title)
+        shas = [*["0" * 40] * (len(bodies) - 1), sha]
+        pulls = [
+            {"merge_commit_sha": merged, "body": body}
+            for merged, body in zip(shas, bodies, strict=False)
+        ]
+        (self.path / "pulls" / sha).write_text(json.dumps(pulls), encoding="utf-8")
 
 
 @pytest.fixture
@@ -167,6 +185,28 @@ def test_release_when_a_commit_says_why_then_the_release_prints_exactly_that(
     repository.commit(f"fix(a): b (#7)\n\n{body}")
 
     assert f"#### B\n\n{printed}\n\n([#7]({REPOSITORY}/pull/7))" in repository.notes()
+
+
+def test_release_when_a_squash_commit_has_no_text_then_the_reason_comes_from_its_pull_request(
+    repository: Repository,
+) -> None:
+    merged = fill(WHY).replace("\n", "\r\n")
+    repository.merge("fix(a)!: b (#7)", fill("Another pull request."), merged)
+    repository.commit(f"fix(c): d (#8)\n\n{fill('It has a text.')}")
+
+    notes = repository.notes()
+
+    assert f"#### B\n\n{WHY}\n\n([#7]({REPOSITORY}/pull/7))" in notes
+    assert f"#### D\n\nIt has a text.\n\n([#8]({REPOSITORY}/pull/8))" in notes
+
+
+@pytest.mark.parametrize("bodies", [(), (None,)], ids=["no pull request", "no text"])
+def test_release_when_no_pull_request_has_the_reason_either_then_it_prints_the_title(
+    repository: Repository, bodies: tuple[None, ...]
+) -> None:
+    repository.merge("fix(a): b (#7)", *bodies)
+
+    assert f"#### B\n\n([#7]({REPOSITORY}/pull/7))" in repository.notes()
 
 
 def test_release_when_a_line_outside_the_reason_says_what_breaks_then_it_prints_that_too(
