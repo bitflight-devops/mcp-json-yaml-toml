@@ -34,7 +34,7 @@ mcp = FastMCP(
     instructions=(
         "For work on JSON, JSON Lines (.jsonl), YAML and TOML files. Before you read values "
         "from a large or unknown file, call data for an outline: it shows the paths in the file, "
-        "with type, count and size, so you know what to ask for. Then read the values "
+        "with type and count, so you know what to ask for. Then read the values "
         "with your own tools: jq 1.7 or Python for JSON, Python's tomllib for TOML, and "
         "yq --yaml-fix-merge-anchor-to-spec for YAML. Check a file with data_schema before "
         "you rely on it, and after you edit it with your own tools: it finds keys and values that the file's "

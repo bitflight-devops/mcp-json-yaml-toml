@@ -51,7 +51,7 @@ it equally, its schema could not be used, or only a part of it was checked.
 ### The shape of a data file
 
 **Outline**:
-A summary of a data file with each label path once, and with the types, the count, the size, and a few values of what is there. It describes what the file holds, not what a schema allows.
+A summary of a data file with each label path once, and with the types, the count, and a few values of what is there, or the length of long texts. It describes what the file holds, not what a schema allows.
 _Avoid_: map, collection, keys
 
 **Key path**:
