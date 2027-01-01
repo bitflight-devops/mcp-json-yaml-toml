@@ -41,6 +41,9 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.models import SchemaEntry
 
 
+PLANTED = "it belongs to another user, who put it in a folder of somebody else"
+
+
 class Fit(IntEnum):
     """What links a file to a schema. The highest one in a step counts."""
 
@@ -135,6 +138,33 @@ def project_catalogs(folder: Path) -> Iterator[Path]:
             break
 
 
+def owner_of(path: Path) -> int:
+    """Get the number of the user who made a file, a folder, or a link."""
+    return path.lstat().st_uid  # On Windows, it is always 0
+
+
+def is_foreign(path: Path) -> bool:
+    """Tell whether another user put a file or a folder where neither is theirs.
+
+    Whoever owns a folder decides what is in it, and so does an administrator.
+    """
+    owner = owner_of(path)
+    return owner not in {0, owner_of(path.parent)} and owner != os.getuid()
+
+
+def is_planted(catalog: Path) -> bool:
+    """Tell whether another user put a catalog above the files of a person.
+
+    In a shared folder such as /tmp, anyone can do that. All who work in a repository can
+    add files to it.
+    """
+    repositories = (top / ".git" for top in catalog.parents if (top / ".git").exists())
+    repository = next(repositories, None)
+    if repository and not is_foreign(repository):
+        return False
+    return is_foreign(catalog.parent)
+
+
 def is_address(url: str) -> bool:
     """Tell whether a schema can have a text as its $id, unlike a path or a Git address."""
     # One letter and a colon begin a path on Windows
@@ -157,7 +187,11 @@ def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
     """
     if not any(is_address(schema.url) for schema in schemas):
         return schemas
-    projects = [read_own_files(catalog) for catalog in project_catalogs(folder)]
+    projects = [
+        read_own_files(catalog)
+        for catalog in project_catalogs(folder)
+        if not is_planted(catalog)
+    ]
 
     def with_own_file(schema: SchemaInfo) -> SchemaInfo:
         if not is_address(schema.url):
@@ -181,7 +215,8 @@ def catalog_to_edit(folder: Path) -> Path | None:
         without any of the two.
     """
     top = next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None)
-    return next(project_catalogs(folder), top and top / CATALOG_PATH)
+    own = (catalog for catalog in project_catalogs(folder) if not is_planted(catalog))
+    return next(own, top and top / CATALOG_PATH)
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:
@@ -231,7 +266,13 @@ def catalog_steps(
     """
     url = project_catalog.as_uri()
     catalogs = [
-        SchemaInfo("The project schema associations", url, "project", implied=False)
+        SchemaInfo(
+            "The project schema associations",
+            url,
+            "project",
+            implied=False,
+            problem=PLANTED if is_planted(project_catalog) else "",
+        )
     ]
     seen: set[str] = set()
     while catalogs:

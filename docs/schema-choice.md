@@ -77,6 +77,8 @@ A project can give its files schemas in `.schemas/catalog.json`, in the format o
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 
+Outside a Git repository, another user of the computer could put a `.schemas` folder above your files, for example in `/tmp`. The server does not use such a catalog. Your files are then `not checked`, and `schema_message` names the catalog. A file that names its own schema is checked as usual. The catalog counts if it belongs to you, to an administrator, or to the owner of the folder that holds `.schemas`.
+
 If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
 
 #### Schema files of a project
