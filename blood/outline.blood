@@ -72,7 +72,7 @@ priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut st
 pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     try {
         jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document }) { mut s =>
-            try { .Ok(of(mut s, ask)?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+            of(mut s, ask)?
         }?
     } catch { jyt.source.Fault { text } => { fail Refused { text } }, _ => ? }
 }

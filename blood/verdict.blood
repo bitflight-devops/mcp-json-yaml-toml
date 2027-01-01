@@ -259,16 +259,14 @@ priv fn open(path: str, document: Option<u64>, mut c: Check, mut old: Old, mut s
             old.lines.begin(stage)
             c.run.begin(stage)
             s.exchange(mut old.lines)
-            let fault = try { walk(mut s, mut c, mut seen, stage is .Alone | .New, document)?; Option<jyt.source.Fault>.None } catch { jyt.source.Fault { text, id } => .Some(jyt.source.Fault { text, id }) }
+            walk(mut s, mut c, mut seen, stage is .Alone | .New, document)?
             s.exchange(mut old.lines)
-            if move fault is .Some(f) { return .Err(move f) }
             // Under another schema, the older version may have been right
             if stage is .Same && seen.names != old.names {
                 c.run.found.since = jyt.since.Since.new()
                 old.unclear = "names another schema"
             }
         }
-        .Ok(())
     }?
 }
 

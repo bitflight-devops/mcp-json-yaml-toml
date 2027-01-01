@@ -28,7 +28,7 @@ priv const MOST_LEVELS: u64 = 200
 pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable, jyt.outline.Refused } {
     try {
         jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document, schema: true }) { mut s =>
-            try { .Ok(of(mut s, ask)?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+            of(mut s, ask)?
         }?
     } catch { jyt.source.Fault { text } => { fail Unusable { text } }, _ => ? }
 }
@@ -37,12 +37,10 @@ pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable
 pub fn read(path: str) -> jyt.tape.Tape needs { std.sys.Fs } fails { Unusable } {
     try {
         jyt.source.read(jyt.source.File { path: path.clone(), schema: true }) { mut s =>
-            try {
-                if s.size > jyt.source.MOST_WHOLE { fail Unusable { text: "It has more than ${jyt.source.MOST_WHOLE} bytes." } }
-                if !s.next(s.size + 1)? { s.found_nothing()? }
-                let _ = one_schema(s)?
-                .Ok(std.mem.replace(mut s.tape, jyt.tape.Tape.new()))
-            } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+            if s.size > jyt.source.MOST_WHOLE { fail Unusable { text: "It has more than ${jyt.source.MOST_WHOLE} bytes." } }
+            if !s.next(s.size + 1)? { s.found_nothing()? }
+            let _ = one_schema(s)?
+            std.mem.replace(mut s.tape, jyt.tape.Tape.new())
         }?
     } catch { jyt.source.Fault { text } => { fail Unusable { text } }, _ => ? }
 }
