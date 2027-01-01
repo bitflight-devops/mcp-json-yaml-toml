@@ -29,6 +29,7 @@ jobs:
       - name: Start the server and ask it something
         env:
           HOW: ${{ matrix.how }}
+          UV_MANAGED_PYTHON: "1"
         run: |
           case "$HOW" in
             flag) set -- --no-build ;;
@@ -54,5 +55,5 @@ jobs:
           print("outline:", server.stdout.readline()[:400])
           server.kill()
           PY
-          python3 "$PWD/ask.py" "$@"
-          echo "second start:"; python3 "$PWD/ask.py" "$@"
+          uv run --no-project "$PWD/ask.py" "$@"
+          echo "second start:"; uv run --no-project "$PWD/ask.py" "$@"
