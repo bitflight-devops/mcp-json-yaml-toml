@@ -86,23 +86,23 @@ For a title with the type `feat`, the same job fails when the section `## Compar
 
 Jobs run on push to main and on every pull request, also one that is stacked on another branch, unless the table names one of them.
 
-| Job                | What it checks                                                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `format`           | `ruff format --check`                                                                                                    |
-| `lint`             | `ruff check`, and no new private Python names                                                                            |
-| `typecheck`        | `ty check packages/`                                                                                                     |
-| `lint-extra`       | markdownlint, prettier, shellcheck, shfmt                                                                                |
-| `bundle`           | The server starts from the MCPB bundle, with the package of this commit                                                  |
-| `blood`            | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, and the comparison of both outlines |
-| `intel-mac`        | On an Intel Mac: end-to-end tests of the wheel that `intel-mac-wheel` built on another Mac                               |
-| `test`             | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                                             |
-| `platform`         | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                                                   |
-| `coverage-summary` | PR comment with coverage % (PR only)                                                                                     |
-| `release`          | Starts `auto-publish.yml` (main push only, after all above pass)                                                         |
+| Job                | What it checks                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `format`           | `ruff format --check`                                                                                      |
+| `lint`             | `ruff check`, and no new private Python names                                                              |
+| `typecheck`        | `ty check packages/`                                                                                       |
+| `lint-extra`       | markdownlint, prettier, shellcheck, shfmt                                                                  |
+| `bundle`           | The server starts from the MCPB bundle, with the package of this commit                                    |
+| `blood`            | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, and `test_outline.py` |
+| `intel-mac`        | On an Intel Mac: end-to-end tests of the wheel that `intel-mac-wheel` built on another Mac                 |
+| `test`             | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                               |
+| `platform`         | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                                     |
+| `coverage-summary` | PR comment with coverage % (PR only)                                                                       |
+| `release`          | Starts `auto-publish.yml` (main push only, after all above pass)                                           |
 
 The test jobs install and run the newest dependencies, so their token can only read. Only `coverage-summary` and `release` get write permissions.
 
-In both jobs the end-to-end tests start the server that `uv tool install` installed from the wheel, so they test what users get. `MCP_SERVER_DIR` names the directory that holds it. Without that variable, as in the full test run or on your machine, the tests start the server of the checkout.
+In `intel-mac`, `test`, and `platform`, the end-to-end tests start the server that `uv tool install` installed from the wheel, so they test what users get. `MCP_SERVER_DIR` names the directory that holds it. Without that variable, as in the full test run or on your machine, the tests start the server of the checkout.
 
 The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, builds `jyt-core`, and runs it from the finished wheel. `blood`, `intel-mac-wheel`, `test`, `platform`, and the release use it, so a release builds each wheel in the way that the tests did. Its steps fail when Blood's download host is down, and GitHub cancels a macOS job that gets no runner in 15 minutes. If that stops `wheels`, nothing is on PyPI yet. Re-run the failed jobs of that run.
 

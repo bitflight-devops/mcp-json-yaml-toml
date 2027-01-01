@@ -89,6 +89,70 @@ def test_validate_when_i_put_the_catalog_in_a_folder_for_everyone_then_it_counts
     assert "catalogs_not_trusted" not in checked
 
 
+@pytest.mark.e2e
+def test_validate_when_my_catalog_is_above_my_repository_in_such_a_folder_then_it_counts(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    app = write_shared_folder(tmp_path, mocker, ".schemas")
+    (app.parent / ".git").mkdir()
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schema_check"] == "invalid"
+    assert checked["schema_info"]["source"] == "computer"
+    assert "catalogs_not_trusted" not in checked
+
+
+@pytest.mark.parametrize("mode", [FOR_EVERYONE, 0o3775, 0o777, 0o775, 0o755])
+def test_validate_when_another_user_put_it_above_my_repository_then_it_does_not_count(
+    tmp_path: Path, mocker: MockerFixture, mode: int
+) -> None:
+    app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER}, mode)
+    (app.parent / ".git").mkdir()
+
+    checked = data_schema("validate", str(app))
+    for_everyone = SchemaManager(tmp_path / "cache").find_schemas(
+        app, for_everyone=True
+    )
+
+    assert checked["schema_check"] == "not checked"
+    catalog = app.parents[1] / ".schemas" / "catalog.json"
+    why = f"it belongs to user {ANOTHER}, and it is above the repository"
+    assert checked["catalogs_not_trusted"] == {str(catalog): why}
+    assert for_everyone.notes == {}
+
+
+@pytest.mark.parametrize("owner", [ME, ADMINISTRATOR])
+def test_validate_when_an_administrator_or_i_put_it_above_my_repository_then_it_counts(
+    tmp_path: Path, mocker: MockerFixture, owner: int
+) -> None:
+    app = write_with_owners(tmp_path, mocker, {".schemas": owner}, 0o755)
+    (app.parent / ".git").mkdir()
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schema_check"] == "invalid"
+    assert "catalogs_not_trusted" not in checked
+
+
+def test_validate_when_my_home_folder_names_the_one_of_another_user_then_it_counts(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER}, 0o755)
+    (app.parent / ".git").mkdir()
+    home = tmp_path / "home"
+    (home / ".schemas").mkdir(parents=True)
+    extends = {"extends": ["../../shared"]}
+    (home / ".schemas" / "config.json").write_text(json.dumps(extends), "utf-8")
+    mocker.patch("mcp_json_yaml_toml.schemas.lookup.home_folder", return_value=home)
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schema_check"] == "invalid"
+    assert checked["schema_info"]["source"] == "computer"
+    assert "catalogs_not_trusted" not in checked
+
+
 @pytest.mark.parametrize(
     "owners",
     [

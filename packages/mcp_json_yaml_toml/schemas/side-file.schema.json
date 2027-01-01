@@ -12,6 +12,10 @@
       "description": "For editors. It has no effect on this server.",
       "type": "string"
     },
+    "root": {
+      "description": "Whether the search for a schema ends here. If it is true, no folder further up counts, and not the home folder. What this catalog extends still counts. The root of a catalog in extends has no effect.",
+      "type": "boolean"
+    },
     "extends": {
       "description": "Other catalogs. Their associations count for a file that no entry of this catalog fits. The order of the list means nothing.",
       "if": { "type": "array" },

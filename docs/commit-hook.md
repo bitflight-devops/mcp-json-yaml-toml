@@ -1,6 +1,6 @@
 # Check data files before each commit
 
-The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does, but without [the schemas that only your computer has](#schemas-that-only-your-computer-has). As a commit hook, it stops a commit that has a broken file or an error against an explicit schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
+The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does, but without [the schemas from outside the project](#schemas-from-outside-the-project). As a commit hook, it stops a commit that has a broken file or an error against an explicit schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
 
 ## Set up the hook with prek or pre-commit
 
@@ -73,7 +73,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | A catalog or schema in [another repository](schema-choice.md#schemas-in-other-repositories) cannot be read | No                                 | The reason, once               |
 | `.schemas/config.json` names a catalog or a folder that cannot be read                                     | No                                 | The reason                     |
 | `.schemas/config.json` has a key that the server does not know                                             | Only if the file breaks the schema | The key, once                  |
-| Only your computer assigns a schema to the file                                                            | No                                 | The schema, once for each file |
+| Only something [outside the project](#schemas-from-outside-the-project) assigns a schema to the file       | No                                 | The schema, once for each file |
 | A [copy of a schema](#copies-of-schemas) from `MCP_SCHEMA_CACHE_DIRS` was used                             | Only if the file breaks the schema | The copy, once                 |
 | The list of SchemaStore.org cannot be downloaded, so the schema of a file may be unknown                   | No                                 | The reason, once               |
 | A `.json` file has [comments or trailing commas](tools.md#json-with-comments)                              | No                                 | A note                         |
@@ -86,16 +86,20 @@ The server has a schema for [`.schemas/config.json`](schema-choice.md#schemas-in
 
 The hook reports all errors of a file, also those that an earlier commit already has. The [check after each edit](after-edit-check.md) reports only the new ones.
 
-### Schemas that only your computer has
+### Schemas from outside the project
 
-A user schema association and a catalog that you added are saved on your computer only, so the command does not use them. If one of them would be [the schema of the file](schema-choice.md#the-order) for `validate`, the output names it, and the file is checked without that assignment:
+A user schema association, a catalog that you added, and the `.schemas` folders [above the repository and in your home folder](schema-choice.md#folders-outside-the-project) are not in the project. Somebody else with the same files need not have them, so the command does not use them. If [the schema of the file](schema-choice.md#the-order) for `validate` is from one of them, the output names it, and the file is checked without that assignment:
 
 ```text
-Only this computer assigns a schema to this file, and the check leaves that out: /home/me/shop/people.json: file:///home/me/person.schema.json
+What assigns a schema to this file is not in its project, and the check leaves that out: /home/me/work/shop/data/orders/a.json: https://schemas.example.com/order.json, named by /home/me/work/.schemas/catalog.json
 1 file: 1 without a schema.
 ```
 
 If a public list or an extension has a schema for the file, `check` uses that one as an [implied schema](schema-choice.md#the-order), even if it is the schema that you saved.
+
+The command asks no Git server for what it leaves out. If it needs a shared catalog for that, and this computer has never read the catalog, the output names nothing.
+
+For a file in no Git repository, the folders above it [are the project](schema-choice.md#folders-outside-the-project). The command then uses their `.schemas`, but not the one in the home folder.
 
 To give everyone this check, name the schema in the file or in a [project schema association](schema-choice.md#project-schema-associations).
 
