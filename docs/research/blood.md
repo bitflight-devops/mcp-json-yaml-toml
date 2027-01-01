@@ -15,22 +15,43 @@
 9. **The Python code is a reference and not a contract.** The version in Blood can give a better answer, and need not give the same one. We run both on the real files that we collected, to find faults. The pull request that deletes the Python outline lists the kinds of differences, with the reason for each. The comparison runs again when the version of Blood changes.
 10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. In a try-out, a log of 1 GB took 4.8 seconds and 17 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
 
+## What the outline of a log has to show
+
+On 1 January 2027 we tried the outline on the log of an agent session: 25.7 MB of JSON Lines, with 16 kinds of lines. The Python outline lists the values of a field only if there are at most six, so it names none of the kinds. One message can also take several lines, which all repeat its token counts. The sum over all lines is 2,506,147, and the real total is 668,506.
+
+So we wrote an outline by kind as a try-out. It names the field that tells the kinds apart, describes each kind separately, and says of a repeated ID how many different ones there are. Then 15 agents with a small model answered five questions about the log each. For nine of them, all names in the log were replaced by invented ones, because a model can know the format.
+
+| What the agent had  | Agents with five right answers | Right answers | Average time with invented names |
+| ------------------- | ------------------------------ | ------------- | -------------------------------- |
+| No outline          | 3 of 5                         | 22 of 25      | 126 s                            |
+| The Python outline  | 2 of 5                         | 19 of 25      | 139 s                            |
+| The outline by kind | 4 of 5                         | 24 of 25      | 98 s                             |
+
+Seven of the ten wrong answers were totals of a count that repeats, and no agent with the outline by kind got those wrong. This is one file and five agents for each row, so it shows a direction and not a size. The Python outline did not help here.
+
+The outline in Blood therefore starts with the kinds:
+
+- It groups the records by a field, such as `type`, and not by their keys. This log has 111 different sets of keys.
+- It says which field it chose. The choice is a guess, so an agent can name another field.
+- It names a kind by a path that `jq` and `yq` also take, `select(.type == "assistant")`. The same path as `key_path` gives the outline of that kind alone.
+- It has pages, because the whole outline of this log needs about ten.
+
 ## What Blood offers
 
 We ran small programs with Blood 0.0.28 on Linux, except where the table says otherwise.
 
-| Need                                  | State                                                                                                                                     |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| MCP over standard input and output    | Works with `fastmcp` 4.2.11 as the client: tools, output schemas, prompts, resources, and progress                                        |
-| YAML                                  | Agrees with `yq` on our inputs, and keeps integers that `yq` rounds. It does not apply merge keys (`<<`)                                  |
-| TOML                                  | Works, with the line of an error. It refuses integers of more than 64 bits                                                                |
-| JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we accept                                                |
-| Regular expressions of JSON Schema    | Work with limits: `\d` and `\w` also match characters outside ASCII                                                                       |
-| A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). One covers both of our versions                                  |
-| Downloads over HTTPS                  | Work with the certificates of the system. They ignore the proxy settings, and the library for encryption has no build for our Linux wheel |
-| File locks, safe writes, starting Git | Work                                                                                                                                      |
-| Windows                               | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on x86_64. Blood calls Windows experimental                               |
-| Intel Macs                            | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on macOS 15. Blood can build for them and does not test it                |
+| Need                                  | State                                                                                                                                                                                                     |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MCP over standard input and output    | Works with `fastmcp` 4.2.11 as the client: tools, output schemas, prompts, resources, and progress                                                                                                        |
+| YAML                                  | Agrees with `yq` on our inputs, and keeps integers that `yq` rounds. It does not apply merge keys (`<<`)                                                                                                  |
+| TOML                                  | Works, with the line of an error. It refuses integers of more than 64 bits                                                                                                                                |
+| JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we accept                                                                                                                |
+| Regular expressions of JSON Schema    | Work with limits: `\d` and `\w` also match characters outside ASCII                                                                                                                                       |
+| A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). One covers both of our versions                                                                                                  |
+| Downloads over HTTPS                  | Work with the certificates of the system. They ignore the proxy settings, and the library for encryption has no build for our Linux wheel. Its authors call it early, not audited, and not for production |
+| File locks, safe writes, starting Git | Work                                                                                                                                                                                                      |
+| Windows                               | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on x86_64. Blood calls Windows experimental                                                                                               |
+| Intel Macs                            | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on macOS 15. Blood can build for them and does not test it                                                                                |
 
 ### Validators in Blood
 
