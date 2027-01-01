@@ -718,7 +718,7 @@ def test_git_when_it_leaves_a_program_that_still_prints_then_its_reason_is_whole
     )
     # One time, the two can miss each other by luck
     for version in range(12):
-        associate(shop, entry("Orders", f"git+{HOST}/orders.git#v{version}", "**"))
+        associate(shop, entry("Orders", f"git+{HOST}/a.git#v{version}:a.json", "**"))
 
         assert "fatal: the reason" in validate(shop)["schema_message"]
 
@@ -1019,6 +1019,35 @@ def test_refresh_when_the_server_hangs_then_it_takes_less_time_than_a_first_fetc
     assert time.monotonic() - started < 4
     assert result["schema_message"] == "$.id: 7 is not of type 'string'"
     assert result["old_copies_used"]
+
+
+def test_outline_when_the_server_hangs_then_it_comes_soon_and_names_the_old_copy(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git")
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    monkeypatch.setattr(
+        "mcp_json_yaml_toml.services.get_operations.QUICK_FETCH_SECONDS", 1
+    )
+    file = str(shop / "data/orders/a.json")
+    started = time.monotonic()
+
+    without_a_copy = to_jsonable_python(data(file))
+
+    assert time.monotonic() - started < 4
+    assert without_a_copy["result"]
+    assert "took too long" in without_a_copy["schema_info"]["problem"]
+    write(host.settings, SETTINGS)
+    validate(shop)
+    assert "old copy" not in str(data(file))
+    host.rename("orders", "gone")
+    wait(HOUR)
+    advisory = to_jsonable_python(data(file))["advisory"]
+    assert f"An old copy was used, because a refresh failed: git+{HOST}" in advisory
 
 
 def test_copy_when_the_clock_was_ahead_then_the_server_is_asked_again(
@@ -1993,14 +2022,27 @@ def test_side_file_when_an_unknown_key_holds_a_login_then_it_is_hidden(
     assert keys == "$.git+https://...@a.example"
 
 
-@pytest.mark.parametrize(
-    "address", ["orders.git", "orders.git#main:.schemas/catalog.json"]
-)
+@pytest.mark.parametrize("version", ["", "#v2", "#v2:"])
+def test_schema_when_its_address_has_no_path_then_it_is_refused(
+    shop: Path, version: str
+) -> None:
+    address = f"git+{HOST}/orders.git{version}"
+    associate(shop, entry("Orders", address, "**"))
+    file = str(shop / "data/orders/a.json")
+
+    message = validate(shop)["schema_message"]
+
+    assert f"({address}): it is not an address in the form git+https" in message
+    with pytest.raises(UnusableSchemaError, match="#version:path"):
+        data_schema("associate", file, schema_url=address)
+
+
 def test_entry_when_it_names_a_catalog_then_it_is_used_as_a_schema(
-    host: GitHost, shop: Path, address: str
+    host: GitHost, shop: Path
 ) -> None:
     commit = host.publish("orders", ORDERS)
-    associate(shop, entry("Orders", f"git+{HOST}/{address}", "**"))
+    address = f"git+{HOST}/orders.git#main:.schemas/catalog.json"
+    associate(shop, entry("Orders", address, "**"))
 
     message = validate(shop)["schema_message"]
 
@@ -2106,6 +2148,68 @@ def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_coun
     assert not validated["schema_info"]["guessed"]
     shown = to_jsonable_python(data(str(shop / SIDE_FILE), data_type="schema"))
     assert "extends" in shown["schema"]["properties"]
+
+
+@pytest.mark.parametrize(
+    ("named", "shown", "reason"),
+    [
+        (f"git+{HOST}/orders.git#v44", f"git+{HOST}/orders.git#v44:", "ref v44"),
+        (f"git+{HOST}/orders.git#v4:parts", "parts/.schemas/catalog.json", "no such"),
+        ("../lib", "/lib/.schemas/catalog.json", "no such file"),
+    ],
+)
+def test_side_file_when_a_catalog_in_it_cannot_be_read_then_each_check_of_it_says_so(
+    host: GitHost,
+    shop: Path,
+    capsys: pytest.CaptureFixture[str],
+    named: str,
+    shown: str,
+    reason: str,
+) -> None:
+    host.publish("orders", ORDERS, "v4")
+    good = {"catalog": f"git+{HOST}/orders.git#v4", "files": ["data/orders/**"]}
+    extend(shop, good)
+    before = validate(shop, SIDE_FILE), hook_report(shop, SIDE_FILE)
+    extend(shop, good, named)
+
+    validated = validate(shop, SIDE_FILE)
+    exit_code = check_files([str(shop / SIDE_FILE)])
+
+    assert (before[0]["schema_check"], before[1]) == ("valid", "")
+    assert validated["schema_check"] == "not checked"
+    assert exit_code == 0
+    printed = capsys.readouterr().out
+    assert "1 file: 1 not checked." in printed
+    for text in validated["schema_message"], hook_report(shop, SIDE_FILE), printed:
+        assert shown in text
+        assert reason in text
+        assert "#v4:.schemas" not in text
+
+
+def test_side_file_when_it_has_two_mistakes_then_both_are_named(shop: Path) -> None:
+    write(shop / SIDE_FILE, '{"extend": [], "extends": ["../lib"]}')
+
+    validated = validate(shop, SIDE_FILE)
+
+    assert validated["schema_check"] == "invalid"
+    for text in validated["schema_message"], hook_report(shop, SIDE_FILE):
+        assert "'extend' was unexpected" in text
+        assert "/lib/.schemas/catalog.json: there is no such file" in text
+
+
+def test_check_when_many_files_need_a_catalog_then_its_problem_is_told_once(
+    host: GitHost, shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host.publish("orders", ORDERS)
+    extend(shop, f"git+{HOST}/orders.git#v44")
+    files = [write(shop / f"data/orders/{name}.json", "{}") for name in "abc"]
+
+    check_files(files)
+
+    printed = capsys.readouterr().out
+    assert printed.count("ref v44") == 1
+    assert printed.count(f"not checked, for the same reason as {files[0]}") == 2
+    assert "3 files: 3 not checked." in printed
 
 
 @pytest.mark.parametrize("name", ["config.json", "schemas/config.json"])

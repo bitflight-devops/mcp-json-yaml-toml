@@ -6,6 +6,7 @@ They are the outline, the schema, and the server information.
 from __future__ import annotations
 
 import datetime
+import time
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.exceptions import ToolError
@@ -25,6 +26,7 @@ from mcp_json_yaml_toml.models.responses import (
     ServerInfoResponse,
 )
 from mcp_json_yaml_toml.runtime import SERVER_START_TIME
+from mcp_json_yaml_toml.schemas.git_files import QUICK_FETCH_SECONDS
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.outline import outline
 from mcp_json_yaml_toml.services.query_operations import execute_on_file
@@ -211,7 +213,12 @@ def get_structure(
     """
     key = parsed_key_path(key_path or ".")
     documents, left_out = read_documents(path, key, document_index)
-    notes = [note for note in (yaml_key_faults(path, document_index), left_out) if note]
+    # An outline needs no schema, so it waits for one only as long as a check after an edit
+    deadline = time.monotonic() + QUICK_FETCH_SECONDS
+    found = schema_manager.find_schemas(path, git_deadline=deadline)
+    schema = found.schemas[0] if len(found.schemas) == 1 else None
+    about = (yaml_key_faults(path, document_index), left_out, search_note(found))
+    notes = [note for note in about if note]
     if all(document is None for document in documents):
         return DataResponse(
             success=True,
@@ -220,7 +227,7 @@ def get_structure(
             file=str(path),
             structure_summary="There is no data here, or only null",
             advisory=" ".join(notes) or None,
-            schema_info=schema_manager.get_schema_info_for_file(path),
+            schema_info=schema,
         )
 
     text, deeper = outline(documents, key.parts)
@@ -235,5 +242,5 @@ def get_structure(
         format="text",
         file=str(path),
         advisory=" ".join(notes) or None,
-        schema_info=schema_manager.get_schema_info_for_file(path),
+        schema_info=schema,
     )

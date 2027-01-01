@@ -20,7 +20,6 @@ from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import load_json
 from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.git_files import (
-    CATALOG_PATH,
     parse_git_address,
     together,
     without_login,
@@ -31,21 +30,25 @@ from mcp_json_yaml_toml.schemas.loading import (
     parse_catalog,
     try_load_local_schema,
 )
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 
 if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry, SchemaInfo
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry
 
 __all__ = [
-    "SIDE_FILE_PATH",
+    "CATALOG_PATH",
     "SIDE_FILE_SCHEMA",
     "extended_by",
     "holds_catalog",
+    "is_side_file",
     "read_catalog",
+    "unread_catalogs",
     "written_in",
 ]
 
+# Where a project keeps the catalog that holds its schema associations
+CATALOG_PATH = ".schemas/catalog.json"
 SIDE_FILE_PATH = ".schemas/config.json"
 SIDE_FILE_SCHEMA = Path(__file__).with_name("side-file.schema.json")
 
@@ -162,6 +165,28 @@ def read_extends(
     return [(extended_place(text, side_file), files) for text, files in said.extends]
 
 
+def is_side_file(path: Path) -> bool:
+    """Tell whether a path leads to the side file of a project."""
+    return path.absolute().as_posix().endswith(f"/{SIDE_FILE_PATH}")
+
+
+def unread_catalogs(side_file: Path, git_lookup: GitLookup) -> list[SchemaInfo]:
+    """Find the catalogs that a side file names and that cannot be read, with the reason.
+
+    What is wrong with the side file itself is not told here.
+    """
+    try:
+        said = parse_side_file(side_file.read_bytes())
+    except (OSError, UnusableSchemaError):
+        return []
+    url = side_file.absolute().as_uri()
+    place = SchemaInfo("The side file", url, "catalog", guessed=False)
+    named = [extended_place(text, place) for text, _ in said.extends]
+    read = together(partial(read_catalog, git_lookup=git_lookup), named)
+    unread = {catalog.url: catalog for catalog, _ in read if catalog.problem}
+    return list(unread.values())
+
+
 def side_file_of(catalog: SchemaInfo) -> SchemaInfo | None:
     """Get the place of the side file of a catalog, if it can have one.
 
@@ -238,7 +263,7 @@ def extended_url(text: str, side_file: str) -> str:
     Raises:
         UnusableSchemaError: If it must not be used.
     """
-    if address := parse_git_address(text):
+    if address := parse_git_address(text, CATALOG_PATH):
         return str(replace(address, path=catalog_at(address.path)))
     if base := parse_git_address(side_file):
         return base.beside(catalog_at(text))

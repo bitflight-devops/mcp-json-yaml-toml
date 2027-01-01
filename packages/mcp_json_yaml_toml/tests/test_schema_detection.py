@@ -25,8 +25,7 @@ def test_detect_schema_when_json_with_schema_url_then_returns_schema_info(
     content = {"$schema": schema_url, "foo": "bar"}
     file_path.write_text(json.dumps(content))
 
-    detected = schema_manager.get_schema_info_for_file(file_path)
-    assert detected is not None
+    [detected] = schema_manager.find_schemas(file_path).schemas
     assert detected.url == schema_url
 
 
@@ -41,8 +40,7 @@ foo: bar
 """
     file_path.write_text(content)
 
-    detected = schema_manager.get_schema_info_for_file(file_path)
-    assert detected is not None
+    [detected] = schema_manager.find_schemas(file_path).schemas
     assert detected.url == schema_url
 
 
@@ -58,8 +56,7 @@ foo: bar
 """
     file_path.write_text(content)
 
-    detected = schema_manager.get_schema_info_for_file(file_path)
-    assert detected is not None
+    [detected] = schema_manager.find_schemas(file_path).schemas
     assert detected.url == schema_url
 
 
@@ -74,8 +71,7 @@ foo = "bar"
 """
     file_path.write_text(content)
 
-    detected = schema_manager.get_schema_info_for_file(file_path)
-    assert detected is not None
+    [detected] = schema_manager.find_schemas(file_path).schemas
     assert detected.url == schema_url
 
 
@@ -93,6 +89,5 @@ foo = "bar"
 """
     file_path.write_text(content)
 
-    detected = schema_manager.get_schema_info_for_file(file_path)
-    assert detected is not None
+    [detected] = schema_manager.find_schemas(file_path).schemas
     assert detected.url == schema_url

@@ -50,11 +50,14 @@ class FoundSchemas:
             read and could not refresh. A newer one can name other schemas.
         unknown_keys: The keys that this server does not know, for each side file that
             the search read and that has some. They have no effect.
+        unread: The catalogs that the file itself names and that cannot be read, each
+            with its problem. Only a side file names some.
     """
 
     schemas: list[SchemaInfo]
     old_copies: dict[str, str]
     unknown_keys: dict[str, str]
+    unread: list[SchemaInfo] = field(default_factory=list)
 
 
 @dataclass

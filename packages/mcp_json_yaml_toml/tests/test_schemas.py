@@ -320,7 +320,7 @@ class TestIdeSchemaIntegration:
     def test_get_schema_info_when_ide_mapping_exists_then_finds_schema(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Verify IDE schema is found in get_schema_info_for_file lookup chain."""
+        """Verify IDE schema is found in the search for a schema."""
         from mcp_json_yaml_toml.schemas import (
             ExtensionSchemaMapping,
             IDESchemaIndex,
@@ -344,9 +344,8 @@ class TestIdeSchemaIntegration:
         monkeypatch.setattr(SchemaManager, "load_catalog", lambda *_: None)
 
         manager = SchemaManager(cache_dir=tmp_path / "cache")
-        result = manager.get_schema_info_for_file(test_file)
+        [result] = manager.find_schemas(test_file).schemas
 
-        assert result is not None
         assert result.source == "ide"
         assert result.name == "test.ext"
         assert result.url == "file:///path/to/schema.json"

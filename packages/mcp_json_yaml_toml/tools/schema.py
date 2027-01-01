@@ -41,12 +41,14 @@ from mcp_json_yaml_toml.services.schema_validation import (
     no_schema_message,
     several_schemas_message,
     unchecked_schema_message,
+    unread_state,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
+    from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 MAX_FOUND_SCHEMAS = 10
 MAX_FOUND_PATTERNS = 5
@@ -100,7 +102,7 @@ def handle_schema_validate(
     else:
         found = schema_manager.find_schemas(path, schema_url)
         checked = check_with_found_schemas(
-            path, data, found.schemas, document_index, schema_manager
+            path, data, found, document_index, schema_manager
         )
         if found.old_copies:
             checked["old_copies_used"] = found.old_copies
@@ -160,13 +162,14 @@ def check_with_schema_paths(
 def check_with_found_schemas(
     path: Path,
     data: Any,
-    schemas: list[SchemaInfo],
+    found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
     """Check data against the schema that was found for its file, if it is only one."""
+    schemas = found.schemas
     if len(schemas) == 1:
-        return check_with_found_schema(data, schemas[0], document_index, schema_manager)
+        return check_with_found_schema(data, found, document_index, schema_manager)
     message = (
         several_schemas_message(schemas)
         if schemas
@@ -178,19 +181,24 @@ def check_with_found_schemas(
 
 def check_with_found_schema(
     data: Any,
-    schema: SchemaInfo,
+    found: FoundSchemas,
     document_index: int | None,
     schema_manager: SchemaManager,
 ) -> dict[str, Any]:
-    """Check data against the schema that was found for its file."""
-    found: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
+    """Check data against the only schema that was found for its file."""
+    [schema] = found.schemas
+    fields: dict[str, Any] = {"schema_info": SCHEMA_REPLY.dump_python(schema)}
     try:
         file = schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         check = SchemaCheck("not checked", str(e))
     else:
-        found["schema_file"] = str(file)
+        fields["schema_file"] = str(file)
         check = check_data(data, file, document_index)
+    if found.unread and check.result == "valid":
+        check.valid_part = f"It has the right form, but {unread_state(found.unread)}."
+    elif found.unread:
+        check.message += f". It {unread_state(found.unread)}"
     if check.result == "not checked":
         check.message = unchecked_schema_message(schema, check.message)
     elif schema.guessed and check.result == "invalid":
@@ -203,7 +211,7 @@ def check_with_found_schema(
             f"The content fits {schema.name}, but this schema is only a guess from the "
             "file's path, so it can be the wrong one"
         )
-    return check_fields(check) | found
+    return check_fields(check) | fields
 
 
 def check_data(data: Any, schema: Path, document_index: int | None) -> SchemaCheck:

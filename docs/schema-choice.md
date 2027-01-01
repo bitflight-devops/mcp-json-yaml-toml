@@ -126,6 +126,8 @@ To share only a part, a repository can keep a second catalog, such as `.schemas/
 
 If two schemas fit at the same step, the [rules for several schemas](#several-schemas-that-fit) apply. An example is a file for which two components name a schema.
 
+Each check of the side file itself, such as the one after an edit, also looks for the catalogs that it names. If one cannot be read, for example because of a wrong tag, the side file is `not checked`, and the message names the catalog and the reason.
+
 If the server cannot read a shared catalog that it needs for a file, the file is `not checked`, and `schema_message` gives the reason and the side file that names the catalog. No catalog further away takes its place.
 
 If a shared catalog names a schema that cannot be used, or several schemas that fit, the message also names the shared catalog and its commit, so that somebody can correct the entry there.
@@ -143,6 +145,8 @@ A project follows the tag or branch that it names. The server looks for a new co
 - **To get changes that keep old data valid**, name a tag that the owner moves with each release, such as `v2`, or a branch.
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
 - **To pin a whole product**, tag the repository that names the components. Its side file at `v4` names the versions of the components that belong to release 4.
+
+A release can need something that the data of a project does not have yet. The check after an edit names only the errors that the edit brought in, so it leaves these out. To find them, run [`check`](ci-check.md) on all files of the project.
 
 If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so. The check after each edit says so if it reports that a file breaks its schema or was not checked. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
 
