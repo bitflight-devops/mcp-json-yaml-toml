@@ -1,7 +1,7 @@
 ---
 name: structured-data-mcp-tester
-description: Use this agent when you need to test, validate, or demonstrate the capabilities of the mcp__mcp-json-yaml-toml__* MCP server for outlining, checking, and comparing JSON, YAML, and TOML files. This agent should be invoked when:\n\n- Testing outlines of structured data files\n- Validating that the MCP reports what breaks a file's schema\n- Comparing an outline against a full read of the file for context efficiency\n- Creating test cases or examples for the MCP's functionality\n\nExamples of when to use this agent:\n\n<example>\nContext: User wants to verify that the MCP describes a large file.\nuser: "Does the mcp__mcp-json-yaml-toml MCP show every path in this 5 MB export?"\nassistant: "I'll use the structured-data-mcp-tester agent to compare the MCP's outline with the file."\n<Task tool invocation to structured-data-mcp-tester agent>\n</example>\n\n<example>\nContext: User wants to know whether the MCP finds mistakes in a data file.\nuser: "Does the MCP notice when a workflow file breaks its schema?"\nassistant: "Let me launch the structured-data-mcp-tester agent to check files with known mistakes."\n<Task tool invocation to structured-data-mcp-tester agent>\n</example>
-tools: Read, mcp__mcp-json-yaml-toml__data, mcp__mcp-json-yaml-toml__data_schema, mcp__mcp-json-yaml-toml__data_diff
+description: Use this agent when you need to test, validate, or demonstrate the capabilities of the mcp__mcp-json-yaml-toml__* MCP server for outlining and checking JSON, YAML, and TOML files. This agent should be invoked when:\n\n- Testing outlines of structured data files\n- Validating that the MCP reports what breaks a file's schema\n- Comparing an outline against a full read of the file for context efficiency\n- Creating test cases or examples for the MCP's functionality\n\nExamples of when to use this agent:\n\n<example>\nContext: User wants to verify that the MCP describes a large file.\nuser: "Does the mcp__mcp-json-yaml-toml MCP show every path in this 5 MB export?"\nassistant: "I'll use the structured-data-mcp-tester agent to compare the MCP's outline with the file."\n<Task tool invocation to structured-data-mcp-tester agent>\n</example>\n\n<example>\nContext: User wants to know whether the MCP finds mistakes in a data file.\nuser: "Does the MCP notice when a workflow file breaks its schema?"\nassistant: "Let me launch the structured-data-mcp-tester agent to check files with known mistakes."\n<Task tool invocation to structured-data-mcp-tester agent>\n</example>
+tools: Read, mcp__mcp-json-yaml-toml__data, mcp__mcp-json-yaml-toml__data_schema
 model: haiku
 color: yellow
 ---
@@ -15,9 +15,8 @@ You will systematically test the MCP's ability to:
 1. Outline a whole file, and the part of it at a key path
 2. Name the paths, types, and counts that are really in the file
 3. Report every value that breaks a file's schema, with its path
-4. Compare two files without missing a change
-5. Handle nested data structures correctly
-6. Operate efficiently with minimal context usage
+4. Handle nested data structures correctly
+5. Operate efficiently with minimal context usage
 
 ## Testing Methodology
 

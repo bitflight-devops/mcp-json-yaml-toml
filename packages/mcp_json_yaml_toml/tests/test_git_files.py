@@ -637,6 +637,7 @@ class LoginNeeded(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+@pytest.mark.e2e
 @pytest.mark.parametrize(
     ("variable", "asks"), [("SSH_ASKPASS", False), ("GIT_ASKPASS", True)]
 )
@@ -647,7 +648,9 @@ def test_git_when_a_login_is_missing_then_it_opens_no_window(
     variable: str,
     asks: bool,
 ) -> None:
-    window = Path(write(shop / "window.sh", f"#!/bin/sh\ntouch '{shop}/asked'\n"))
+    window = Path(
+        write(shop / "window.sh", f"#!/bin/sh\ntouch '{shop.as_posix()}/asked'\n")
+    )
     window.chmod(0o755)
     monkeypatch.delenv("GIT_ASKPASS", raising=False)
     monkeypatch.setenv(variable, str(window))

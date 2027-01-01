@@ -155,11 +155,13 @@ A project follows the tag or branch that it names. The server looks for a new co
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
 - **To pin a whole product**, tag the repository that leads to the components. Its catalog at `v4` names the versions of the components that belong to release 4.
 
-If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so, and the check after each edit says so if it reports something. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
+If the server cannot reach a repository, it uses the last commit that it has. `validate` and `check` always say so. The check after each edit says so if it reports that a file breaks its schema or was not checked. If a file that the server needs was never read before, there is no copy of it, and the file to check is `not checked`. An example is a schema that a new release has at another path, if the connection ends before the server has it.
 
 For up to an hour after a release, two people can have different commits. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits, unless an old copy was used.
 
-All repositories on the way to a schema share 8 seconds. So do those for all files that one edit changes. After a failure, a running server waits a minute before it tries again. Each `check`, such as the one in a commit hook, tries again. If a request had less than 4 seconds left, the next check tries again at once.
+All repositories on the way to a schema share 8 seconds. So do those for all files that one edit changes. A `check` of several files can wait 8 seconds for each repository that does not answer. After a failure, a running server waits a minute before it tries again. Each `check`, such as the one in a commit hook, tries again. If a request had less than 4 seconds left, the next check tries again at once.
+
+The server asks for only the files that it needs. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
 
 An older release of this server cannot read such an address. It says so, and does not check the files that the entry fits.
 

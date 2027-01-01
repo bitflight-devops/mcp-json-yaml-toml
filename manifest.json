@@ -4,7 +4,7 @@
   "display_name": "Structured Data Tools (JSON/YAML/TOML)",
   "version": "0.0.0",
   "description": "Show the structure of JSON, YAML, and TOML files, and check them against their schemas",
-  "long_description": "Tells AI agents what a data file holds before they read from it, checks files against JSON schemas, such as those from SchemaStore.org, and compares files. All processing happens locally; see PRIVACY.md for details.",
+  "long_description": "Tells AI agents what a data file holds before they read from it, and checks files against JSON schemas, such as those from SchemaStore.org. All processing happens locally; see PRIVACY.md for details.",
   "author": {
     "name": "Jamie Nelson",
     "email": "jamie@bitflight.io",
@@ -40,10 +40,6 @@
     {
       "name": "data_schema",
       "description": "Validate files against schemas, and list, find, and choose schemas"
-    },
-    {
-      "name": "data_diff",
-      "description": "Compare the data of two files, also across formats"
     }
   ],
   "prompts_generated": true,

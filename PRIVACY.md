@@ -36,7 +36,7 @@ uv makes these requests:
 
 ## What the server keeps
 
-The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
+The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. Of a commit in another Git repository, the server keeps the author's name and email address, the message, the names of all files, and the contents of the files that it needed. If the Git server [cannot leave out files](docs/schema-choice.md#versions), the contents of all files in that commit are kept too. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
 
 ## Check it yourself
 
