@@ -39,6 +39,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     find_problems_and_gap,
     missed_schema,
     old_copies_note,
+    place_of,
     read_validator,
     several_schemas_message,
 )
@@ -364,7 +365,7 @@ def check_schema(
             Finding(
                 path,
                 f"breaks its {kind}",
-                f" ({schema.url})",
+                f" ({place_of(schema.url, schema.file)})",
                 problems,
                 # The finding about the gap has it already
                 about_old_copies="" if gap else about_old_copies,

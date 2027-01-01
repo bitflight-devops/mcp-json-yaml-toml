@@ -110,9 +110,13 @@ SCHEMA_ERRORS = (
 
 def address_of(schema: SchemaInfo) -> str:
     """Get the address of a schema, and the place that names it for the file, if any."""
-    if not schema.named_by:
-        return schema.url
-    return f"{schema.url}, named by {schema.named_by}"
+    named_by = f", named by {schema.named_by}" if schema.named_by else ""
+    return f"{place_of(schema.url, schema.file)}{named_by}"
+
+
+def place_of(url: str, file: str) -> str:
+    """Get the address of a schema, and the file of the project that has it, if any."""
+    return f"{url}, in {file}" if file else url
 
 
 def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
@@ -676,6 +680,7 @@ __all__ = [
     "no_schema_message",
     "old_copies_note",
     "parse_content_for_validation",
+    "place_of",
     "read_schema",
     "read_validator",
     "several_schemas_message",

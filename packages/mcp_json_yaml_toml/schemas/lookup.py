@@ -7,6 +7,7 @@ reader that stops early reads no file and asks no repository for the rest.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from pathlib import Path
@@ -27,6 +28,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     names_folder,
     normalize_schema_url,
     parse_catalog,
+    read_own_files,
     resolve_reference,
     try_load_local_schema,
 )
@@ -131,6 +133,44 @@ def project_catalogs(folder: Path) -> Iterator[Path]:
             yield place / CATALOG_PATH
         if (place / ".git").exists():
             break
+
+
+def is_address(url: str) -> bool:
+    """Tell whether a schema can have a text as its $id, unlike a path or a Git address."""
+    # One letter and a colon begin a path on Windows
+    has_scheme = re.match(r"[a-z][a-z0-9+.-]+:", url, re.IGNORECASE)
+    return bool(has_scheme) and not url.startswith(("file:", PREFIX))
+
+
+def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:
+    """Name the project's file for each schema whose address is the $id of one.
+
+    So an address leads to the same schema, whether a catalog, a file, or a call names it.
+
+    Args:
+        schemas: The schemas.
+        folder: The folder whose project counts.
+
+    Returns:
+        The schemas. One has a problem if the file named like it cannot be read, so that
+        no other schema takes its place.
+    """
+    if not any(is_address(schema.url) for schema in schemas):
+        return schemas
+    projects = [read_own_files(catalog) for catalog in project_catalogs(folder)]
+
+    def with_own_file(schema: SchemaInfo) -> SchemaInfo:
+        if not is_address(schema.url):
+            return schema
+        for own in projects:
+            file = own.find(schema.url)
+            if problem := own.unlisted or own.unread.get(file):
+                return replace(schema, problem=f"{problem}, and could be this schema")
+            if file:
+                return replace(schema, file=str(file))
+        return schema
+
+    return [with_own_file(schema) for schema in schemas]
 
 
 def catalog_to_edit(folder: Path) -> Path | None:
