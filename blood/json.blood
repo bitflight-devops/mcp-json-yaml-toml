@@ -354,8 +354,8 @@ pub fn read(text: [u8]) -> jyt.tape.Tape fails { Broken } {
     let tape = jyt.tape.Tape.new()
     tape.text.push_bytes(text)
     let r = Reader.new(false)
-    try { run(tape.text.view_of(), mut r, true, mut tape.side, mut tape.rows)? } catch {
-        Expected { what, at } => { fail Broken { line: 1 + std.bytes.count_byte(text[0..std.num.min(at, text.len)], '\n'), what: "expected $what" } }
+    try { run(tape.text.view_of(), mut r, true, 1, mut tape.side, mut tape.rows)? } catch {
+        Expected { what, at } => { fail Broken { line: line_at(text, std.num.min(at, text.len), 1), what: "expected $what" } }
     }
     tape
 }

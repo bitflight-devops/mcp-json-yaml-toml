@@ -359,7 +359,7 @@ priv fn names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rule
     let i = at + 1
     while i < t.after(at) {
         let name = jyt.tape.Tape.new()
-        name.simple(.String, "", t.key(i))
+        name.simple(.String, "", t.key(i), 0)
         let answer = ask_inside(mut r, s, name, n, 0)
         if answer is .Breaks {
             let faults: Vec<Fault> = []
