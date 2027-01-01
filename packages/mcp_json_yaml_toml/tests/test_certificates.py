@@ -605,29 +605,19 @@ def ca_of_the_system(tmp_path: Path) -> Iterator[trustme.CA]:
             subprocess.run(command, check=True)
 
 
-def test_schema_when_the_system_trusts_the_ca_and_the_variables_do_not_then_works(
+def test_schema_when_only_the_system_trusts_the_ca_then_works(
     ca_of_the_system: trustme.CA,
     start_proxy: StartProxy,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    """One test for both files, because macOS loses a CA if two are added at once."""
     (tmp_path / "empty").mkdir()
-    monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
-    start_proxy(ca_of_the_system.issue_cert)
-
-    download_schema(tmp_path)
-
-
-def test_schema_when_only_the_system_has_the_renewed_ca_then_works(
-    ca_of_the_system: trustme.CA,
-    start_proxy: StartProxy,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Python on macOS sees only the expired one, and the keychain has the renewed one."""
+    # What the CA was before its company renewed it
     save_expired_copy(ca_of_the_system, tmp_path / "expired.pem")
-    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "expired.pem"))
     start_proxy(ca_of_the_system.issue_cert)
 
-    download_schema(tmp_path)
+    for file in (certifi.where(), tmp_path / "expired.pem"):
+        monkeypatch.setenv("SSL_CERT_FILE", str(file))
+        download_schema(tmp_path)
