@@ -170,15 +170,35 @@ def test_outline_when_the_program_is_missing_then_says_what_can_be_done(
     assert data_schema("validate", str(tmp_path / "a.json"))["parses"] is True
 
 
+@pytest.mark.parametrize(
+    ("end", "code"),
+    [
+        pytest.param("os._exit(134)", 134, id="with a code of its own"),
+        pytest.param(
+            "os.abort()",
+            -6,
+            id="by a signal",
+            marks=[
+                pytest.mark.e2e,
+                pytest.mark.skipif(
+                    sys.platform == "win32", reason="Windows has no signals"
+                ),
+            ],
+        ),
+    ],
+)
 def test_outline_when_the_program_breaks_down_then_says_so(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str, code: int
 ) -> None:
-    program = tmp_path / "crashes"
-    program.write_text("#!/bin/sh\necho 'blood trap: x' >&2\nkill -ABRT $$\n")
-    program.chmod(0o755)
-    monkeypatch.setattr(core, "CORE_PATH", program)
+    """Python is the program here. It runs the file with the name of the first argument."""
+    (tmp_path / "outline").write_text(
+        f"import os, sys\nprint('blood trap: x', file=sys.stderr, flush=True)\n{end}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(core, "CORE_PATH", Path(sys.executable))
 
-    with pytest.raises(ToolError, match="exit code -6: blood trap: x"):
+    with pytest.raises(ToolError, match=f"exit code {code}: blood trap: x"):
         outline(tmp_path / "a.json", {"a": 1})
 
 
