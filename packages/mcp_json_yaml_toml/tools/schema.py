@@ -502,5 +502,5 @@ def setup_jyt() -> str:
 
 @prompt
 def setup_schemas() -> str:
-    """Give each data file of this project its schema, once or as a refresh."""
+    """Give each data file of this project its schema, the first time or again."""
     return skill_text("setup-schemas")

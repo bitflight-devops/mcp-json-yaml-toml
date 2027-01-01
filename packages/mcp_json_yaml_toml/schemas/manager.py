@@ -877,7 +877,7 @@ class SchemaManager:
                 config.custom_cache_dirs.append(dir_str)
 
     def add_custom_catalog(self, name: str, uri: str) -> str:
-        """Add a custom schema catalog, and forget any copy that was downloaded before.
+        """Add a custom schema catalog. Its next use asks the server for it again.
 
         Args:
             name: Friendly name for the catalog. The same name replaces its URI.
@@ -908,6 +908,7 @@ class SchemaManager:
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
+        # So old that the next use asks the server, and that it still counts if this fails
         with contextlib.suppress(OSError):
-            self.catalog_cache_path(uri).unlink(missing_ok=True)
+            os.utime(self.catalog_cache_path(uri), (0, 0))
         return uri

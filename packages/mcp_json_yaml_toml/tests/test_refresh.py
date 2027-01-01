@@ -177,6 +177,24 @@ def test_refresh_when_a_list_changed_then_its_new_entry_counts(
     assert validate(shop)["schema_message"] == breaks("string")
 
 
+def test_add_catalog_when_a_saved_list_cannot_be_loaded_again_then_the_saved_one_counts(
+    shop: Path, web: Web
+) -> None:
+    web.texts |= {
+        LIST: catalog(entry("Order", ORDER, "a.json")),
+        ORDER: id_is("string"),
+    }
+    add_list()
+    validate(shop)
+    del web.texts[LIST]
+    web.asked.clear()
+
+    add_list()
+
+    assert web.asked == [LIST]
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
 def test_refresh_when_nothing_changed_then_new_is_empty(shop: Path, web: Web) -> None:
     web.texts |= {ORDER: id_is("string"), LIST: catalog()}
     in_the_file(shop, ORDER)
