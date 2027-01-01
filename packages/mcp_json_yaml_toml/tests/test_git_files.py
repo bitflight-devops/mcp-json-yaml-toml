@@ -38,7 +38,7 @@ from mcp_json_yaml_toml.tools.data import data
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from pytest_mock import MockerFixture
 
@@ -1653,13 +1653,24 @@ def test_git_when_a_hook_names_the_users_repository_then_nothing_is_written_to_i
     }
 
 
+# ``check`` with time for a slow computer
+PATIENT_CHECK = """
+import sys
+from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.schemas import manager
+
+manager.FETCH_SECONDS = 60
+sys.exit(check_files(sys.argv[2:]))
+"""
+
+
 def start_check(
-    project: Path, home: Path, *before: str, **env: str
+    project: Path, home: Path, *before: str, command: Sequence[str] = (), **env: str
 ) -> subprocess.Popen[str]:
     """Start the command ``check`` as a person or a commit hook does."""
     folders = {"HOME": str(home), "USERPROFILE": str(home)}
     return subprocess.Popen(
-        [*before, *server_command(), "check", "data/orders/a.json"],
+        [*before, *(command or server_command()), "check", "data/orders/a.json"],
         cwd=project,
         env=os.environ | {"YQ_BINARY_PATH": str(get_yq_binary_path())} | folders | env,
         stdin=subprocess.DEVNULL,
@@ -1715,8 +1726,8 @@ def test_check_when_many_start_without_a_copy_then_all_get_the_same_answer(
     # Then all of them fetch before the first one has finished
     write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
 
-    # With 6 at once, the Windows runner of GitHub needs more than the 8 seconds they have
-    started = [start_check(shop, home) for _ in range(3)]
+    patient = [sys.executable, "-c", PATIENT_CHECK]
+    started = [start_check(shop, home, command=patient) for _ in range(6)]
     printed = [process.communicate(timeout=120)[0] for process in started]
 
     assert "7 is not of type 'string'" in printed[0]
