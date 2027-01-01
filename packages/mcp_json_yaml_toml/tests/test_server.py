@@ -10,7 +10,7 @@ import os
 import sys
 import time
 import unittest.mock
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import pytest
 from fastmcp.exceptions import ToolError
@@ -91,18 +91,7 @@ class TestData:
             file_path, str(schema_path.resolve())
         )
 
-        # Mock fetch_schema to handle our local path "URL"
-        original_fetch = server.schema_manager.fetch_schema
-
-        def mock_fetch(url: str) -> dict[str, Any] | None:
-            if url == str(schema_path.resolve()):
-                return cast("dict[str, Any]", json.loads(schema_path.read_text()))
-            return original_fetch(url)
-
-        with unittest.mock.patch.object(
-            server.schema_manager, "fetch_schema", side_effect=mock_fetch
-        ):
-            result = data_fn(str(file_path), data_type="schema")
+        result = data_fn(str(file_path), data_type="schema")
 
         assert result["success"] is True
         assert result["schema"]["type"] == "object"

@@ -536,7 +536,7 @@ class SchemaManager:
         copies = find_copies(
             schema.url,
             for_everyone=for_everyone,
-            # A damaged one is of no use, and fetch_schema skips it
+            # One that holds no schema is of no use
             is_downloaded=is_cache_valid(download) and address_in(download) is not None,
         )
         left_out = None
@@ -734,20 +734,32 @@ class SchemaManager:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
     def fetch_schema_to_cache(self, url: str) -> Path:
-        """Fetch a schema and return the cache path.
+        """Get the saved copy of a schema, after a download if there is no new one.
 
-        Ensures the schema is cached locally and returns the path to the cache file.
+        Nobody reads a copy here. It was read before it was saved, and a check of one
+        file can need thousands.
 
-        Returns:
-            Path to the cached schema file.
+        A local copy does not count here. For a schema that another one links to, it can
+        belong to another project, and nothing would tell the user.
 
         Raises:
-            UnusableSchemaError: If the fetch fails and no cache exists.
+            UnusableSchemaError: If the download fails and there is no copy.
         """
+        if not is_url(url):
+            raise UnusableSchemaError("it is not a URL, and there is no such file")
         cache_path = download_path(self.cache_dir, url)
-        schema = self.fetch_schema(url)
+        if is_cache_valid(cache_path):
+            return cache_path
 
-        # A failed fetch may still leave a stale copy to use
+        try:
+            schema = download_unless_failed(url, self.failed_downloads)
+            self.write_cache(cache_path, schema)
+        except DOWNLOAD_ERRORS as e:
+            if cache_path.exists():
+                return cache_path
+            raise UnusableSchemaError(
+                f"{download_problem(e)} (the next try is a minute after a failed one)"
+            ) from e
         if cache_path.exists():
             return cache_path
 
@@ -758,48 +770,6 @@ class SchemaManager:
         session_path = Path(self.session_cache.name) / cache_path.name
         session_path.write_bytes(dump_json(schema).encode())
         return session_path
-
-    def fetch_schema(self, url: str) -> Schema:
-        """Fetch a schema from a URL, using cache if available.
-
-        A local copy does not count here. For a schema that another one links to, it can
-        belong to another project, and nothing would tell the user.
-
-        Args:
-            url: Address of the schema.
-
-        Returns:
-            Parsed schema dict.
-
-        Raises:
-            UnusableSchemaError: If the fetch fails and no cache exists.
-        """
-        if not is_url(url):
-            raise UnusableSchemaError("it is not a URL, and there is no such file")
-        cache_path = download_path(self.cache_dir, url)
-        if is_cache_valid(cache_path):
-            try:
-                cached: Schema = load_json(cache_path.read_bytes())
-            except (OSError, ValueError):
-                pass
-            else:
-                return cached
-
-        try:
-            schema = download_unless_failed(url, self.failed_downloads)
-            self.write_cache(cache_path, schema)
-        except DOWNLOAD_ERRORS as e:
-            if cache_path.exists():
-                try:
-                    stale: Schema = load_json(cache_path.read_bytes())
-                except (OSError, ValueError):
-                    pass
-                else:
-                    return stale
-            raise UnusableSchemaError(
-                f"{download_problem(e)} (the next try is a minute after a failed one)"
-            ) from e
-        return schema
 
     def scan_for_schema_dirs(
         self, search_paths: list[Path], max_depth: int = 5

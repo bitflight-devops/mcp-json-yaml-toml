@@ -611,18 +611,13 @@ def test_check_when_a_later_cache_dir_is_also_added_then_the_first_one_counts(
     assert added not in told
 
 
-def test_copy_when_the_download_is_damaged_then_it_counts_as_without_a_download(
-    people: Path,
-    manager: SchemaManager,
-    web: dict[str, str],
-    capsys: pytest.CaptureFixture[str],
+def test_copy_when_the_download_is_no_schema_then_it_counts_as_without_a_download(
+    people: Path, manager: SchemaManager
 ) -> None:
-    web.clear()
-    write(download_path(manager.cache_dir, PERSON), '{"type": ')
-    copy = copy_of_an_extension(people, age_is("array"))
+    write(download_path(manager.cache_dir, PERSON), "[]")
+    copy_of_an_extension(people, age_is("array"))
 
     assert validate(people)["schema_message"] == NOT_A_LIST
-    assert f"The check leaves out {copy}, a copy" in run_check(capsys, people)[1]
 
 
 def refuse_access(monkeypatch: pytest.MonkeyPatch, place: Path) -> None:

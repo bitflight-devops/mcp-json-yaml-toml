@@ -1263,7 +1263,7 @@ def test_validate_when_cached_schema_cannot_be_read_then_says_so(
 
     result = data_schema("validate", str(config))
 
-    assert "could not be used" in result["schema_message"]
+    assert "The schema cannot be used. " in result["schema_message"]
 
 
 DEAD_LINK_AFTER_PORT = """{
@@ -1298,25 +1298,26 @@ def test_validate_when_part_of_schema_is_unusable_then_still_reports_a_known_err
 
 
 @pytest.mark.integration
-def test_validate_when_cached_schema_is_damaged_then_downloads_it_again(
+def test_validate_when_a_saved_schema_was_damaged_then_names_it_and_checks_the_rest(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    answer_http(
-        mocker,
-        lambda _url: httpx.Response(
-            200, json={"properties": {"n": {"type": "string"}}}
-        ),
-    )
+    """Nobody reads thousands of linked schemas to find one that is damaged."""
+    answer_http(mocker, lambda _url: httpx.Response(200, json={"type": "integer"}))
+    url = "https://a.example/linked.json"
+    schema = tmp_path / "s.json"
+    properties = {"port": {"$ref": url}, "mode": {"type": "string"}}
+    schema.write_text(json.dumps({"properties": properties}), "utf-8")
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    url = "https://a.example/s.json"
-    damaged = download_path(manager.cache_dir, url)
-    damaged.parent.mkdir()
-    damaged.write_text('{"prop', encoding="utf-8")
     config = tmp_path / "app.json"
-    config.write_text(json.dumps({"$schema": url, "n": 1}), encoding="utf-8")
+    config.write_text('{"$schema": "./s.json", "port": "1", "mode": 1}', "utf-8")
+    assert '.port is "1"' in data_schema("validate", str(config))["schema_message"]
 
-    assert ".n is 1" in data_schema("validate", str(config))["schema_message"]
+    download_path(manager.cache_dir, url).write_text('{"prop', "utf-8")
+    message = data_schema("validate", str(config))["schema_message"]
+
+    assert ".mode is 1" in message
+    assert f".port was not fully checked: the schema links to {url}" in message
 
 
 @pytest.mark.integration
