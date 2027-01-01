@@ -45,6 +45,12 @@ A schema checked the data file, and something in it breaks the schema.
 No schema checked the whole data file: it cannot be parsed, it has no schema, several fit
 it equally, its schema could not be used, or only a part of it was checked.
 
+**Check after an edit**:
+A check of a data file right after an agent changed it with an edit tool. The agent hears what is wrong. A change through the shell belongs to the check before a commit.
+
+**Check before a commit**:
+A check of the data files in a commit, whichever tool or person changed them. It can stop the commit.
+
 ### The shape of a data file
 
 **Outline**:
