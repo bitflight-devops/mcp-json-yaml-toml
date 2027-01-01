@@ -464,10 +464,8 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        catalogs = Catalogs(file_path, git_lookup)
-        step = decide(
-            self.steps(file_path, schema_url, catalogs, for_everyone=for_everyone)
-        )
+        catalogs = Catalogs(file_path, git_lookup, for_everyone=for_everyone)
+        step = decide(self.steps(file_path, schema_url, catalogs))
         located = [catalogs.locate(schema) for schema in step.chosen()]
         schemas = each_once(git_lookup.at_commits(located))
         if len(schemas) == 1:
@@ -531,12 +529,7 @@ class SchemaManager:
         return replace(schema, looked_in=looked_in)
 
     def steps(
-        self,
-        file_path: Path,
-        schema_url: str | None,
-        catalogs: Catalogs,
-        *,
-        for_everyone: bool = False,
+        self, file_path: Path, schema_url: str | None, catalogs: Catalogs
     ) -> Iterator[Step]:
         """Search for the schemas of a file, starting with what counts first.
 
@@ -574,7 +567,7 @@ class SchemaManager:
             )
 
         yield from map(catalog_step, catalogs.levels())
-        if not for_everyone:
+        if not catalogs.for_everyone:
             yield from self.computer_steps(file_path)
         if stop := catalogs.find_stop():
             yield Step(stop=stop)

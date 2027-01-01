@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["distrust", "distrust_found", "is_repository"]
+__all__ = ["distrust", "distrust_found", "is_repository", "top_of"]
 
 
 def owner_of(path: Path) -> int:
@@ -73,3 +73,8 @@ def distrust_found(folder: Path, start: Path) -> str:
 def is_repository(folder: Path) -> bool:
     """Tell whether a folder is the top of a Git repository."""
     return not distrust(folder / ".git") and (folder / ".git").exists()
+
+
+def top_of(folder: Path) -> Path | None:
+    """Get the top folder of the Git repository that a folder is in, if any."""
+    return next(filter(is_repository, (folder, *folder.parents)), None)

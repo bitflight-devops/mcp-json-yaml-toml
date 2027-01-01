@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from functools import cache, partial
-from itertools import count
+from itertools import tee
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote
@@ -43,7 +43,7 @@ from mcp_json_yaml_toml.schemas.loading import (
 )
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, Stop, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.own_files import read_own_files
-from mcp_json_yaml_toml.schemas.shared_folders import distrust, is_repository
+from mcp_json_yaml_toml.schemas.shared_folders import distrust, top_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -160,21 +160,41 @@ def best_fit(
     return found
 
 
-def catalogs_above(folder: Path) -> Iterator[tuple[Path, str]]:
-    """Find the catalogs above the files of a folder, the closest first.
+class Folder(NamedTuple):
+    """A folder with a catalog, a side file, or both, that can count for a file.
+
+    Attributes:
+        catalog: The path of its catalog, or where that would be.
+        problem: Why it must not count. Empty text if it can.
+    """
+
+    catalog: Path
+    problem: str
+
+    @property
+    def place(self) -> SchemaInfo:
+        """The place of its catalog."""
+        return SchemaInfo(
+            "The project schema associations",
+            self.catalog.as_uri(),
+            "project",
+            implied=False,
+        )
+
+
+def folders_for(folder: Path) -> list[Folder]:
+    """Get the folders that can count for the files of a folder, the nearest first.
 
     A catalog applies below its project's folder, up to the top of a Git repository.
-
-    Yields:
-        The path of each catalog that exists, or where it would be if only its side file
-        does, and why it must not be used. Empty text if it can be.
     """
-    for place in (folder, *folder.parents):
-        if holds_catalog(place):
-            catalog = place / CATALOG_PATH
-            yield catalog, distrust(catalog.parent)
-        if is_repository(place):
-            break
+    above = [folder, *folder.parents]
+    top = top_of(folder)
+    end = above.index(top) + 1 if top else len(above)
+    return [
+        Folder(place / CATALOG_PATH, distrust((place / CATALOG_PATH).parent))
+        for place in above[:end]
+        if holds_catalog(place)
+    ]
 
 
 def is_address(url: str) -> bool:
@@ -223,68 +243,57 @@ class Catalogs:
         place: The file, which need not exist, or a folder. For a folder, all catalogs
             that others extend count, whatever files they are for.
         folder: The folder whose project counts.
+        for_everyone: Whether the search leaves out what only this computer has.
     """
 
-    def __init__(self, place: Path, git_lookup: GitLookup) -> None:
-        """Start a search. Nothing is read yet.
+    def __init__(
+        self, place: Path, git_lookup: GitLookup, *, for_everyone: bool = False
+    ) -> None:
+        """Start a search. No catalog is read yet.
 
         Args:
             place: The file or folder.
             git_lookup: Reads the catalogs in other repositories.
+            for_everyone: Whether to leave out what only this computer has.
         """
         self.place = place.resolve()
         self.is_folder = self.place.is_dir()
         self.folder = self.place if self.is_folder else self.place.parent
         self.git_lookup = git_lookup
+        self.for_everyone = for_everyone
         self.side_files: dict[str, SideFile] = {}
         self.own_files = cache(partial(read_own_files, git_lookup=git_lookup))
-        self.known: list[Level] = []
-        self.walk = self.find_levels()
+        self.read: set[str] = set()
+        self.walks = {
+            folder: self.read_levels(folder) for folder in folders_for(self.folder)
+        }
 
     def levels(self) -> Iterator[Level]:
         """Get the catalogs at each distance, the nearest first.
 
         Yields:
-            What another reader has already asked for, and then the rest.
+            The levels of the closest folder first. Each is read once, when the first
+            reader gets there.
         """
-        for at in count():
-            if at == len(self.known):
-                level = next(self.walk, None)
-                if level is None:
-                    return
-                self.known.append(level)
-            yield self.known[at]
-
-    def find_levels(self) -> Iterator[Level]:
-        """Read the catalogs of each folder above the file, and those that they extend.
-
-        Yields:
-            The levels of the closest folder first.
-        """
-        seen: set[str] = set()
-        for catalog, problem in catalogs_above(self.folder):
-            if problem:
+        for folder in self.walks:
+            if folder.problem:
                 # A side file can name it, and then it counts
-                if catalog.as_uri() not in seen:
+                if folder.place.url not in self.read:
                     told = self.git_lookup.told["catalogs_not_trusted"]
-                    told[str(catalog)] = problem
+                    told[str(folder.catalog)] = folder.problem
                 continue
-            top = catalog.parents[1]
-            name = None if self.is_folder else self.place.relative_to(top)
-            for level in self.levels_of(catalog, name):
-                seen |= {found.place.url for found in level.catalogs}
-                yield level
+            walk, self.walks[folder] = tee(self.walks[folder])
+            yield from walk
 
-    def levels_of(self, project_catalog: Path, name: Path | None) -> Iterator[Level]:
-        """Read a project's catalog, and then those that it extends, the nearest first.
+    def read_levels(self, folder: Folder) -> Iterator[Level]:
+        """Read the catalog of a folder, and then those that it extends, the nearest first.
 
         Yields:
             One level for each distance. A catalog counts only at its first one.
         """
-        url = project_catalog.as_uri()
-        places = [
-            SchemaInfo("The project schema associations", url, "project", implied=False)
-        ]
+        top = folder.catalog.parents[1]
+        name = None if self.is_folder else self.place.relative_to(top)
+        places = [folder.place]
         known: set[tuple[str, str]] = set()
         while places:
             # Two refs at the same commit are two catalogs, because one can move on alone
@@ -296,6 +305,7 @@ class Catalogs:
             }
             level = Level(name, [read[key] for key in read if key not in known])
             known |= read.keys()
+            self.read |= {catalog.place.url for catalog in level.catalogs}
             yield level
             places = self.next_places(level)
 
@@ -444,7 +454,7 @@ class Catalogs:
         """Say in which folders no file has an address, after a search in all of them."""
         folders = {
             folder_of(catalog.place.url): None
-            for level in self.known
+            for level in self.levels()
             for catalog in level.catalogs
             if catalog.is_there and not self.own_files(catalog.place.url).unlisted
         }
@@ -470,12 +480,14 @@ def catalog_to_edit(folder: Path) -> Path | None:
         The closest one, or the place for one at the top of the Git repository. None
         without any of the two.
     """
-    catalogs = dict(catalogs_above(folder))
-    if top := next(filter(is_repository, (folder, *folder.parents)), None):
-        place = top / CATALOG_PATH
-        problem = distrust(place.parent) if place.parent.exists() else ""
-        catalogs.setdefault(place, problem)
-    return next((catalog for catalog, problem in catalogs.items() if not problem), None)
+    for found in folders_for(folder):
+        if not found.problem:
+            return found.catalog
+    top = top_of(folder)
+    if not top:
+        return None
+    place = top / CATALOG_PATH
+    return None if place.parent.exists() and distrust(place.parent) else place
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:
