@@ -186,6 +186,7 @@ def test_view_when_a_part_ends_behind_what_is_read_at_once_then_does_not_cut_it(
     ("text", "reason"),
     [
         pytest.param('["{}"]', "It is not a schema", id="a list"),
+        pytest.param('"{}"', "It is not a schema", id="a text"),
         pytest.param('{{"a": "{}"}} 1', "Line 1 cannot be read", id="two values"),
         pytest.param('{{"a": "{}", b}}', "Line 1 cannot be read", id="broken"),
     ],
