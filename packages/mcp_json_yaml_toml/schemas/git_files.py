@@ -632,16 +632,16 @@ def fetch_contents(
     """Fetch contents by their ids, and write each to the file with its id as its name."""
     options = ("--quiet", "--no-tags", "--filter=blob:none")
     with new_objects(repository) as objects:
-        run = functools.partial(
-            git_output, repository, deadline=deadline, objects=objects
-        )
+        run = functools.partial(git_output, repository, objects=objects)
         for start in range(0, len(blobs), FILES_TOGETHER):
             together = blobs[start : start + FILES_TOGETHER]
+            end = deadline
             if len(together) > 1:
-                run("fetch", *options, "origin", *together)
-            # Without the fetch before it, this one fetches the content by itself
+                run("fetch", *options, "origin", *together, deadline=deadline)
+                end = local_deadline(deadline)
+            # A single file had no fetch before this. Git then fetches it here
             for blob in together:
-                add_file(contents / blob, run("cat-file", "blob", blob))
+                add_file(contents / blob, run("cat-file", "blob", blob, deadline=end))
 
 
 @contextlib.contextmanager
@@ -793,6 +793,11 @@ def replace_damaged(base: Path, commit: str, new: Path, deadline: float) -> None
         lock.release()
 
 
+def local_deadline(deadline: float) -> float:
+    """Get a deadline for a question about what is on this computer."""
+    return max(deadline, time.monotonic() + LOCAL_SECONDS)
+
+
 def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
     """Get the id of the content that a file has in a commit, or empty text without one.
 
@@ -803,8 +808,7 @@ def find_blob(repository: Path, address: GitAddress, deadline: float) -> str:
     if not repository.is_dir():
         raise MissingCommitError(f"commit {address.ref} is not on this computer")
     args = ("ls-tree", "-z", "--full-tree", address.ref, "--", address.path)
-    local_deadline = max(deadline, time.monotonic() + LOCAL_SECONDS)
-    done = run_git(repository, *args, deadline=local_deadline)
+    done = run_git(repository, *args, deadline=local_deadline(deadline))
     if done.returncode:
         raise MissingCommitError(git_error(done.stderr))
     listed = done.stdout
