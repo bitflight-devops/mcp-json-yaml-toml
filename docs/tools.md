@@ -103,7 +103,7 @@ The `result` is text with one line for each path:
 
 JSON cannot hold both of a repeated key, or a list as a key. If a YAML file of up to 100 kB has such keys, the `advisory` names the first five and counts the rest. They can be outside the part at the `key_path`.
 
-An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
+An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, or if its entries are alike and the `key_path` leads to it, the outline has as many of its keys as fit. Of other objects whose entries are alike, it names 10 keys.
 
 ### Key paths
 
