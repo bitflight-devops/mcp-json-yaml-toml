@@ -22,8 +22,8 @@ priv fn chain(n: u64) -> str {
 }
 
 test "no key is lost in a long chain of merge keys, and a longer one is refused" {
-    assert line(text_of("/a.yaml", chain(150), ".m149.k0")?, ".m149.k0") == "number, 1x: 1"
-    assert refused("/a.yaml", chain(400), Ask { file: "" })? == "refused: The file cannot be read: more than 200 of its mappings merge into each other with <<."
+    assert line(text_of("/a.yaml", chain(450), ".m449.k0")?, ".m449.k0") == "number, 1x: 1"
+    assert refused("/a.yaml", chain(600), Ask { file: "" })? == "refused: The file cannot be read: its aliases and merge keys make more than 500 levels."
 }
 
 test "the types of YAML values, as YAML 1.2 has them" {
@@ -182,8 +182,8 @@ test "a part of a YAML file is found however deep it is" {
     assert found.notes == []
     // Each alias adds a level to those that the library counts
     let chained = "l0: &l0 [1]\n"
-    for i in 1..1_200 { chained.push("l$i: &l$i [*l${i - 1}]\n") }
-    assert refused("/a.yaml", chained, Ask { file: "" })? == "refused: The file cannot be read: its aliases make more than 1000 levels."
+    for i in 1..600 { chained.push("l$i: &l$i [*l${i - 1}]\n") }
+    assert refused("/a.yaml", chained, Ask { file: "" })? == "refused: The file cannot be read: its aliases and merge keys make more than 500 levels."
 }
 
 test "a number in YAML is what yq takes for one" {

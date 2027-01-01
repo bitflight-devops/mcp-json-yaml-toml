@@ -209,6 +209,32 @@ def test_outline_when_names_are_hard_to_pass_to_a_program_then_finds_them(
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize("levels", [245, 300])
+def test_outline_when_aliases_add_many_levels_then_the_stack_is_large_enough(
+    tmp_path: Path, levels: int
+) -> None:
+    """The stack is smallest on Windows. Each level here is a mapping that merges another one."""
+    lines = ["l0: &l0 {end: 1}"]
+    for i in range(1, levels):
+        lines += [f"m{i}: &m{i} {{c: *l{i - 1}}}", f"l{i}: &l{i} {{<<: *m{i}}}"]
+    path = tmp_path / "chained.yaml"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    command = [str(core.CORE_PATH), "outline", str(path), "--key"]
+
+    done = subprocess.run(
+        [*command, ".c".join([f"l{levels - 1}"] + [""] * (levels - 1)) + ".end"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    if levels < 250:
+        assert "  number, 1x: 1" in done.stdout
+    else:
+        assert "make more than 500 levels" in done.stderr
+
+
+@pytest.mark.e2e
 def test_outline_when_the_file_has_windows_line_ends_then_lines_are_right(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:

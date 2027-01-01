@@ -5,10 +5,9 @@ namespace jyt.yaml
 priv const MOST_NODES: u64 = 40_000_000
 /// An alias stands for a copy, so a small file can hold very much. This many may come in that way.
 priv const MOST_COPIED: u64 = 8_000_000
-/// The library allows fewer levels, and an alias can add more. Each one needs room on the stack.
-priv const MOST_DEPTH: u64 = 1_000
-/// How many mappings can merge into each other in a chain, which needs room on the stack too
-priv const MOST_MERGED: u64 = 200
+/// Mappings and lists that stand or merge inside each other. The library allows fewer levels, and
+/// aliases add more. Each one needs about 1 KB of the stack, which has 1 MB on Windows.
+priv const MOST_AROUND: u64 = 500
 
 pub struct Read {
     /// One for each document
@@ -95,15 +94,19 @@ priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Br
     to
 }
 
+priv fn Walk.enter(mut w: Walk, id: yaml.NodeId) fails { jyt.json.Broken } {
+    if w.around.len() == MOST_AROUND { fail jyt.json.Broken { line: 0, what: "its aliases and merge keys make more than $MOST_AROUND levels" } }
+    w.around.push(id)
+}
+
 priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { jyt.json.Broken } {
     if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
     w.left -= 1
-    if depth > MOST_DEPTH { fail jyt.json.Broken { line: 0, what: "its aliases make more than $MOST_DEPTH levels" } }
     let id = w.target(at)?
     match w.doc.kind(id) {
         .Map => {
             let row = w.tape.begin(.Object, key)
-            w.around.push(id)
+            w.enter(id)?
             w.entries(id, depth, Set.new())?
             w.around.truncate(w.around.len() - 1)
             w.tape.end(row)
@@ -111,7 +114,7 @@ priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { 
         .Seq => {
             let row = w.tape.begin(.List, key)
             let item = w.doc.first_child(id)
-            w.around.push(id)
+            w.enter(id)?
             while item is .Some(child) { w.value(child, "", depth + 1)?; item = w.doc.next_child(id, child) }
             w.around.truncate(w.around.len() - 1)
             w.tape.end(row)
@@ -137,9 +140,7 @@ priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, above: Set<str>)
         let _ = names.insert(name)
     }
     for from in merged {
-        // One for each level, and one for each mapping of the chain
-        if w.around.len() > depth + MOST_MERGED { fail jyt.json.Broken { line: 0, what: "more than $MOST_MERGED of its mappings merge into each other with <<" } }
-        w.around.push(from)
+        w.enter(from)?
         names = w.entries(from, depth, names)?
         w.around.truncate(w.around.len() - 1)
     }
