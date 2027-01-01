@@ -65,8 +65,6 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     {include-group = "release"},
-    "hatch-vcs>=0.5.0",
-    "hatchling>=1.14.0",
     "opentelemetry-sdk>=1.30.0",
     "prek>=0.2.19",
     "pytest-asyncio>=1.2.0",
