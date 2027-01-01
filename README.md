@@ -67,6 +67,8 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. In 
 
 Only the plugin checks each edit. With this JSON, the agent has to ask for the check.
 
+On an Intel Mac, [set one variable](docs/clients.md#install-the-server-on-an-intel-mac) first. Without it, the installation compiles two libraries and can fail.
+
 ---
 
 ## Set up your project
