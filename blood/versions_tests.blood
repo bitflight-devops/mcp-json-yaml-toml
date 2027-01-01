@@ -78,6 +78,8 @@ test "a link to the schema itself leads to the outermost one that is open for it
     assert says(strict.replace("TREE", tree.replace("\"$$recursiveAnchor\": OPEN, ", "")), value) == "fits"
     // Also past a schema that is not open
     assert says(strict.replace("TREE", tree.replace("OPEN", "true")).replace("\"$$ref\": \"tree\", \"unev", "\"$$ref\": \"link\", \"unev"), value) == "breaks\n/0/n/n/x unknown (#/unevaluatedProperties)"
+    // Only the top of a schema can be open
+    assert says(in(NAMES[3], "\"items\": ${tree.replace("OPEN", "true")}, \"$$defs\": {\"a\": {\"$$recursiveAnchor\": true, \"type\": \"null\"}}"), r#"[{"n": {}}]"#) == "fits"
     assert says(in(NAMES[3], r##""$recursiveRef": "#/$defs/a""##), "1") == "unsure\n? /0 wants itself (#/$$recursiveRef)"
     assert says(in(NAMES[3], r##""$recursiveAnchor": "a""##), "1") == "unsure\n? /0 wants true or false (#/$$recursiveAnchor)"
 }
@@ -94,6 +96,8 @@ test "schemas of several versions keep their own rules" {
     }
     // A schema without an address has the version around it, and a file without a version that of the first one
     assert says(in(NAMES[4], r#""items": {"$schema": "http://json-schema.org/draft-04/schema#", "type": "integer"}"#), "[1.0]") == "fits"
+    // One of a version that is not known is found by the address that the version around it knows
+    assert says(in(NAMES[0], r#""items": {"$schema": "http://json-schema.org/draft-03/schema#", "id": "http://x.org/3", "type": "integer"}"#), "[1]") == "unsure\n? /0/0 version http://json-schema.org/draft-03/schema (#/items)"
     assert says_all([given("file:///a.json", in(NAMES[0], r#""items": {"$ref": "b.json"}"#)), given("file:///b.json", r#"{"type": "integer"}"#)], "[1.0]") == "breaks\n/0/0 not integer (1#/type)"
 }
 
