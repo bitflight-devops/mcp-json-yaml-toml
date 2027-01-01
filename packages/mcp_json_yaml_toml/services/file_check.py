@@ -120,7 +120,11 @@ class FileCheck:
             return (
                 several_schemas_message(self.path, schemas)
                 if schemas
-                else no_schema_message(self.path, self.found)
+                else no_schema_message(
+                    self.path,
+                    self.found,
+                    is_unread=bool(self.report and self.report.is_unread),
+                )
             )
         if self.schema and not note and self.result == "not checked":
             note = (

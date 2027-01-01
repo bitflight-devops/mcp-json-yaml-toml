@@ -648,6 +648,10 @@ def test_file_when_it_is_too_large_to_read_then_nobody_says_that_it_parses(
     for reply in (validated, with_schema):
         assert "parses" not in reply
         assert (reply["schema_check"], reply["note"]) == ("not checked", note)
+    assert validated["schema_message"].startswith(
+        "The file was not read, so it is not known whether it names a schema. "
+        "No other schema was found.\n"
+    )
     assert status == 0
     assert capsys.readouterr().out == f"{path}: {note}\n1 file: 1 not checked.\n"
 
