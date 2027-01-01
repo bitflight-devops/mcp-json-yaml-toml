@@ -61,7 +61,7 @@ The sentence on repeated IDs has to give the consequence. "Lines with the same I
 
 ### What other projects do
 
-We compared how other projects describe data without a schema, and took from each:
+We compared how other projects describe data without a schema:
 
 | Project                                                                                                                                                                                                        | What it does                                                                                                              | What we took                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
