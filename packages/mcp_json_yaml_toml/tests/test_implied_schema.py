@@ -319,6 +319,34 @@ def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
     assert found["used"]
 
 
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("file", "path", "name"),
+    [
+        (
+            "custom_components/x/manifest.json",
+            "custom_components/x/data/../manifest.json",
+            "Integration",
+        ),
+        (".schemas/config.json", ".schemas/data/../config.json", "The side file"),
+        (".schemas/config.json", "link.json", "The side file"),
+    ],
+)
+def test_report_when_the_path_is_another_one_then_find_still_lists_the_same_schema(
+    project: Path, file: str, path: str, name: str
+) -> None:
+    write(project / file, '{"extends": 3}')
+    (project / file).with_name("data").mkdir()
+    (project / "link.json").symlink_to(project / file)
+
+    told = hook_report(str(project / path))
+
+    listed = data_schema("find", str(project / path))["schemas"]
+    [used] = [schema for schema in listed if schema.get("used")]
+    assert used["name"] == name
+    assert used["url"] in told
+
+
 def test_report_when_a_file_of_the_project_becomes_the_schema_then_it_is_told(
     project: Path,
 ) -> None:

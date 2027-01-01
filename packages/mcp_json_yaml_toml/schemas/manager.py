@@ -570,6 +570,9 @@ class SchemaManager:
         Yields:
             What each place names, before the next place is read.
         """
+        if ".." in file_path.parts:
+            # A pattern for a folder fits no path with '..', but it can fit a link's name
+            file_path = file_path.parent.resolve() / file_path.name
         if schema_url:
             url = resolve_reference(schema_url, file_path)
             yield named_step(
