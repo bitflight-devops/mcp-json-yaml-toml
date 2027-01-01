@@ -24,6 +24,34 @@ test "a schema inside another one can have an address and a version of its own" 
     assert says_all([given("file:///a.json", schema), given("http://x.org/d/c", r#"{"type": "string"}"#)], "1") == "breaks\n/0 not string (1#/type)"
 }
 
+test "of two schemas with the same address, the one of the caller has it, and each keeps its own links" {
+    let main = r##"{"$id": "http://x.org/s", "properties": {"a": {"$ref": "copy"}, "b": {"$ref": "#/$defs/x"}, "c": {"$ref": "#n"}}, "$defs": {"x": {"type": "integer"}, "y": {"$anchor": "n", "type": "integer"}}}"##
+    let copy = r##"{"$id": "http://x.org/s", "properties": {"d": {"$ref": "#/$defs/x"}, "e": {"$ref": "#n"}}, "$defs": {"x": {"type": "string"}, "y": {"$anchor": "n", "type": "string"}}}"##
+    let both: Vec<jyt.rules.Document> = [given("http://x.org/a", main), given("http://x.org/copy", copy)]
+    assert says_all(both.clone(), r#"{"a": {"d": "", "e": ""}, "b": 1, "c": 1}"#) == "fits"
+    assert says_all(both, r#"{"a": {"d": 1, "e": 1}, "b": "", "c": ""}"#) == "breaks\n/0/a/d not string (1#/$$defs/x/type)\n/0/a/e not string (1#/$$defs/y/type)\n/0/b not integer (#/$$defs/x/type)\n/0/c not integer (#/$$defs/y/type)"
+    for id in ["", "http://x.org/s"] {
+        let inner = r##"{"$id": "http://x.org/s", "properties": {"a": {"$id": "ID", "type": "integer"}, "b": {"$ref": "#/definitions/x"}}, "definitions": {"x": {"type": "integer"}}}"##
+        assert says_old(inner.replace("ID", id), r#"{"a": 1, "b": 1}, {"b": ""}"#) == "fits\nbreaks\n/1/b not integer (#/definitions/x/type)"
+    }
+}
+
+test "of two parts of a schema with the same name, the first one has it" {
+    assert says(r##"{"$ref": "#n", "$defs": {"a": {"$anchor": "n", "type": "string"}, "b": {"$anchor": "n", "type": "integer"}}}"##, "1") == "breaks\n/0 not string (#/$$defs/a/type)"
+    assert says_old(r##"{"allOf": [{"$ref": "#n"}], "definitions": {"a": {"$id": "#n", "type": "string"}, "b": {"$id": "#n", "type": "integer"}}}"##, "1") == "breaks\n/0 not string (#/definitions/a/type)"
+    let schema = r##"{"$id": "http://x.org/a", "$dynamicAnchor": "n", "$ref": "b", "$defs": {
+        "other": {"$dynamicAnchor": "n", "type": "string"},
+        "b": {"$id": "b", "$dynamicAnchor": "n", "properties": {"x": {"$dynamicRef": "#n"}}}}}"##
+    assert says(schema, r#"{"x": 1}"#) == "fits"
+}
+
+test "a name beyond ASCII is found however the link spells it" {
+    for link in ["#\u{e9} b", "#%C3%A9%20b", "http://x.org/a#\u{e9} b"] {
+        assert says_all([given("http://x.org/a", "{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"allOf\": [{\"$$ref\": \"$link\"}], \"definitions\": {\"a\": {\"$$id\": \"#\u{e9} b\", \"type\": \"string\"}}}")], "1") == "breaks\n/0 not string (#/definitions/a/type)"
+        assert says_all([given("http://x.org/a", "{\"$$ref\": \"$link\", \"$$defs\": {\"a\": {\"$$anchor\": \"\u{e9} b\", \"type\": \"string\"}}}")], "1") == "breaks\n/0 not string (#/$$defs/a/type)"
+    }
+}
+
 test "a link by scope to a name that is not meant for that is a plain link" {
     let schema = r##"{"$id": "http://x.org/a", "$ref": "one", "$defs": {
         "one": {"$id": "one", "$dynamicAnchor": "n", "type": "object", "properties": {"x": {"$ref": "two"}}},

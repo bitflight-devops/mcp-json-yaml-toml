@@ -22,6 +22,13 @@ priv fn resolve(base: str, link: str) -> str {
     } }
 }
 
+/// A part of an address without percent signs, which an address needs for most characters beyond ASCII
+priv fn decoded(part: str) -> str {
+    let text = ""
+    std.url.decode_segment(part, mut text) catch { std.Malformed { .. } => { text = part.clone() } }
+    text
+}
+
 /// The address without the part behind `#`, and that part
 priv fn split(address: str) -> (str, str) {
     let at = address.find("#") catch { NotFound { .. } => { return (address.clone(), "") } }
@@ -70,23 +77,28 @@ priv fn entry(mut b: Builder, place: Place, name: str) -> Option<u64> {
     if b.entries.lookup(std.hash.xxh64(std.bytes.of_str(name), object)) is .Some(i) { .Some(i.to_u64()) } else { .None }
 }
 
-/// Note the address or the name that a schema gives itself.
+/// Give a node an address. The first one that asks for an address keeps it, and the schema of the caller is read
+/// before the files that it links to. The answer is whether the node has it.
+priv fn claim(mut b: Builder, move address: str, at: u32) -> bool {
+    if b.places.lookup_str(address) is .Some(node) { return node == at }
+    b.places.insert(move address, at)
+    true
+}
+
+/// Note the address or the name that a schema gives itself. A copy of a file often still has the address of the first
+/// one. It keeps the address that it was given by, and its links stay in it.
 priv fn name_address(mut b: Builder, at: u32, mut n: Node, hidden: bool) {
     let named = text_of(b, n, .IdOrName)
     let .Some(id) = if named.is_some() { named.clone() } else { text_of(b, n, .Id) } else { return }
     let (address, name) = split(resolve(b.bases[n.base.to_u64()].address, id))
-    if !id.starts_with("#") {
-        b.places.insert(address.clone(), at)
-        if !hidden { b.bases.push(Base { address: address.clone(), node: at }); n.base = b.bases.len().to_u32() - 1 }
-    }
-    if named.is_some() && !name.is_empty() { b.places.insert("$address#$name", at) }
+    if !id.starts_with("#") && claim(mut b, address.clone(), at) && !hidden { b.bases.push(Base { address: address.clone(), node: at }); n.base = b.bases.len().to_u32() - 1 }
+    if named.is_some() && !name.is_empty() { let _ = claim(mut b, "${b.bases[n.base.to_u64()].address}#${decoded(name)}", at) }
 }
 
 priv fn name_anchors(mut b: Builder, at: u32, n: Node) {
     for word in [Word.Anchor, .ByScope] {
         let .Some(name) = text_of(b, n, word) else { continue }
-        b.places.insert("${b.bases[n.base.to_u64()].address}#$name", at)
-        if word is .ByScope { b.by_scope.push_entry(move name, (n.base, at)) }
+        if claim(mut b, "${b.bases[n.base.to_u64()].address}#$name", at) && word is .ByScope { b.by_scope.push_entry(move name, (n.base, at)) }
     }
     if b.bases[n.base.to_u64()].node == at && has_flag(mut b, n, .Outermost) { b.by_scope.push_entry(ITSELF.clone(), (n.base, at)) }
 }
@@ -103,7 +115,7 @@ priv fn read_link(mut b: Builder, n: Node, row: u64, word: Word) {
     let base = b.bases[n.base.to_u64()].address
     // Most links stay in the same schema
     let address = if text.starts_with("#") { "$base$text" } else { resolve(base, text) }
-    let by_scope: Option<str> = match word { .LinkByScope => .Some(split(address).1), .LinkOutward => .Some(ITSELF.clone()), _ => .None }
+    let by_scope: Option<str> = match word { .LinkByScope => .Some(decoded(split(address).1)), .LinkOutward => .Some(ITSELF.clone()), _ => .None }
     b.links.push(Link { address: move address, by_scope: move by_scope })
     push(mut b, .Link(NONE), row)
 }
@@ -241,7 +253,7 @@ priv fn target(mut b: Builder, address: str, part: str) -> u32 fails { Absent, U
     build(mut b)
     if part.is_empty() { return root }
     if !part.starts_with("/") {
-        let .Some(node) = b.places.lookup_str("$address#$part") else { fail Unusable { why: .Nowhere("$address#$part") } }
+        let .Some(node) = b.places.lookup_str("$address#${decoded(part)}") else { fail Unusable { why: .Nowhere("$address#$part") } }
         return node
     }
     let n = b.schema.nodes[root.to_u64()]
@@ -260,8 +272,7 @@ priv fn target(mut b: Builder, address: str, part: str) -> u32 fails { Absent, U
 
 /// The row of a part of an address, which is a name or the number of an item
 priv fn inside(mut b: Builder, place: Place, step: str) -> Option<u64> {
-    let text = ""
-    std.url.decode_segment(step, mut text) catch { std.Malformed { .. } => { text = step.clone() } }
+    let text = decoded(step)
     let t = b.schema.tape_of(place)
     let row = place.row.to_u64()
     if !(t.rows[row].type is .List) { return entry(mut b, place, text.replace("~1", "/").replace("~0", "~")) }
