@@ -13,6 +13,7 @@ import pytest
 
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
+from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.tests.test_change_check import patch
 from mcp_json_yaml_toml.tests.test_git_files import associate, catalog, entry
@@ -204,7 +205,7 @@ def test_report_when_it_is_cut_then_still_says_what_the_schema_is_and_how_to_fin
     long = entry("long", f"{STORE}/{'x' * 200}.json", "data.json")
     write(manager.catalog_path, catalog(long | {"description": "about " * 1000}))
     schema = json.dumps({"additionalProperties": {"pattern": "y" * 400}})
-    write(manager.get_cache_path_for_url(long["url"]), schema)
+    write(download_path(manager.cache_dir, long["url"]), schema)
     for n in range(9):
         data_schema("add_catalog", name=f"{n}", uri=f"https://team{n}.example/c.json")
     values = {f"k{n}": "x" * 500 for n in range(30)}

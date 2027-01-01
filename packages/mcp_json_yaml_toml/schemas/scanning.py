@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -11,7 +12,7 @@ from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
 
 from mcp_json_yaml_toml.json_utils import load_json
-from mcp_json_yaml_toml.schemas.config_file import load_config
+from mcp_json_yaml_toml.schemas.config_file import folder_exists, load_config
 from mcp_json_yaml_toml.schemas.models import DefaultSchemaStores, UnusableSchemaError
 
 SCHEMA_STORE_CATALOG_URL = "https://www.schemastore.org/api/json/catalog.json"
@@ -69,13 +70,13 @@ def expand_ide_patterns() -> list[Path]:
         if "*" in expanded_pattern:
             parent = pattern_path.parent
             glob_pattern = pattern_path.name
-            if parent.exists():
+            if folder_exists(parent):
                 locations.extend(
                     matched_path
                     for matched_path in parent.glob(glob_pattern)
-                    if matched_path.is_dir()
+                    if folder_exists(matched_path)
                 )
-        elif pattern_path.exists() and pattern_path.is_dir():
+        elif folder_exists(pattern_path):
             locations.append(pattern_path)
 
     # Of two versions of an extension, the first one counts
@@ -91,23 +92,25 @@ def get_saved_schema_dirs(config_key: str) -> list[Path]:
     return [
         dir_path
         for dir_path in map(Path, getattr(config, config_key))
-        if dir_path.is_dir()
+        if folder_exists(dir_path)
     ]
 
 
-def get_user_schema_dirs() -> list[Path]:
-    """Get the directories that the user named as schema directories.
+def get_variable_schema_dirs() -> list[Path]:
+    """Get the existing directories that MCP_SCHEMA_CACHE_DIRS names."""
+    names = os.getenv("MCP_SCHEMA_CACHE_DIRS")
+    if not names:
+        return []
+    folders = []
+    for name in names.split(os.pathsep):
+        with contextlib.suppress(RuntimeError):  # For ~name, if there is no such user
+            folders.append(Path(name.strip()).expanduser())
+    return [folder for folder in folders if folder_exists(folder)]
 
-    They come from the add_dir action and from MCP_SCHEMA_CACHE_DIRS.
-    """
-    locations = get_saved_schema_dirs("custom_cache_dirs")
-    env_dirs = os.getenv("MCP_SCHEMA_CACHE_DIRS")
-    if env_dirs:
-        for dir_str in env_dirs.split(os.pathsep):
-            dir_path = Path(dir_str.strip()).expanduser()
-            if dir_path.exists() and dir_path.is_dir():
-                locations.append(dir_path)
-    return locations
+
+def get_user_schema_dirs() -> list[Path]:
+    """Get the directories that the user named, those from the add_dir action first."""
+    return [*get_saved_schema_dirs("custom_cache_dirs"), *get_variable_schema_dirs()]
 
 
 def get_ide_schema_locations() -> list[Path]:

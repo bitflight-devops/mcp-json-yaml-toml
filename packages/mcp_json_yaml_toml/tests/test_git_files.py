@@ -34,6 +34,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
     replace_damaged,
     run_git,
 )
+from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.schemas.own_files import read_address
 from mcp_json_yaml_toml.server import data_schema
@@ -3201,7 +3202,7 @@ def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still
     extend(shop, {"catalog": "../shared/catalog.json", "files": ["x/**"]})
     url = "https://example.com/own.json"
     write(shop / file, json.dumps({"$id": url}))
-    write(manager.get_cache_path_for_url(url), id_is("string"))
+    write(download_path(manager.cache_dir, url), id_is("string"))
     associate(shop, entry("Own", url, "data/**"))
 
     assert validate(shop)["schema_check"] == "invalid"
