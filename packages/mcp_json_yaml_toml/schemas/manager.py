@@ -545,13 +545,11 @@ class SchemaManager:
         if git_deadline is None:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
-        # Every reader gets the same schema for a link, whichever path it asks for
-        file_path = file_path.resolve()
         step = decide(self.steps(file_path, schema_url, git_lookup))
         found = git_lookup.at_commits(step.chosen())
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
-        schemas = with_own_files(schemas, file_path.parent, git_lookup)
+        schemas = with_own_files(schemas, file_path.resolve().parent, git_lookup)
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)

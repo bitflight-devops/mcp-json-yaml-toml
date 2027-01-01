@@ -304,12 +304,13 @@ def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
         assert text.count("https://team.example/file?...: no route") == 2
 
 
+@pytest.mark.e2e
 def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
     project: Path,
 ) -> None:
-    target = write(project / "data/version.json", "{}")
-    link = project / "link.json"
-    link.symlink_to(target)
+    link = project / "data/version.json"
+    link.parent.mkdir()
+    link.symlink_to(write(project / "without-an-ending", "{}"))
 
     told = hook_report(str(link))
 
