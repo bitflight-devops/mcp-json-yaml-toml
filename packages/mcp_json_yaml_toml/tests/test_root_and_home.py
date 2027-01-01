@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from fastmcp.exceptions import ToolError
+from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import git_files, lookup
@@ -31,6 +32,7 @@ from mcp_json_yaml_toml.tests.test_git_files import (
 )
 from mcp_json_yaml_toml.tests.test_schema_choice import write
 from mcp_json_yaml_toml.tests.test_schema_identity import link
+from mcp_json_yaml_toml.tools.data import data
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,11 +45,18 @@ pytestmark = pytest.mark.integration
 
 NAME = "data/orders/a.json"
 LEFT_OUT = (
-    "Only this computer assigns a schema to this file, and the check leaves that out: "
+    "What assigns a schema to this file is not in its project, and the check leaves that "
+    "out: "
 )
 ONLY_HERE = (
-    "Only this computer assigns this schema to the file, and the commit check leaves "
-    "that out: "
+    "What assigns this schema to the file is not in its project, and the commit check "
+    "leaves that out: "
+)
+
+
+FILE_AS_URL = (
+    "A call does not look for an address in the folders outside the project. For a schema "
+    "with a file and the source computer, user, or added, pass that file as schema_url"
 )
 
 
@@ -521,6 +530,20 @@ def test_home_when_a_pattern_has_folders_then_they_start_in_the_repository(
     assert (validate(shop)["schema_check"] == "invalid") == fits
 
 
+def test_find_when_only_the_home_folder_has_a_catalog_then_no_project_is_known(
+    shop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (shop / ".git").rmdir()
+    add(live_in(shop.parent, monkeypatch), "string")
+
+    steps = data_schema("find", str(shop / NAME))["next"]
+
+    assert steps["assign_for_everyone"].endswith(
+        "apart from the home folder, no folder above this file has a .git or such a "
+        "catalog that can be used"
+    )
+
+
 @pytest.mark.parametrize("starts_in", ["home", "disk"])
 def test_home_when_a_file_is_in_no_repository_then_check_leaves_the_catalog_out(
     shop: Path,
@@ -755,6 +778,55 @@ def test_address_when_this_computer_names_it_then_the_project_and_then_outside_h
     assert from_the_project["schema_info"]["file"] == own
 
 
+@pytest.mark.parametrize("name_it", [in_the_catalog_outside, saved, added])
+@HAVE_IT
+def test_view_when_the_file_of_a_schema_is_outside_then_says_to_pass_it(
+    shop: Path,
+    outside: Path,
+    mocker: MockerFixture,
+    have_it: Callable[[Path], str],
+    name_it: Callable[[Path, Path], None],
+) -> None:
+    serve(mocker, "")
+    file = have_it(outside)
+    name_it(shop, outside)
+
+    found = data_schema("find", str(shop / NAME))
+
+    assert found["schemas"][0]["file"] == file
+    assert FILE_AS_URL in found["next"]["view"]
+    viewed = data(str(shop / NAME), data_type="schema", schema_url=file)
+    assert "boolean" in str(to_jsonable_python(viewed))
+
+
+def test_view_when_the_project_has_the_file_of_a_schema_then_its_url_is_enough(
+    shop: Path, mocker: MockerFixture
+) -> None:
+    serve(mocker, "")
+    file = have_by_source(shop)
+    associate(shop, entry("Order", ADDRESS, "data/**"))
+
+    found = data_schema("find", str(shop / NAME))
+
+    assert found["schemas"][0]["file"] == file
+    assert FILE_AS_URL not in found["next"]["view"]
+    viewed = data(str(shop / NAME), data_type="schema", schema_url=ADDRESS)
+    assert "boolean" in str(to_jsonable_python(viewed))
+
+
+def test_view_when_a_search_has_no_file_then_says_to_pass_the_file_of_a_schema_too(
+    home: Path, mocker: MockerFixture
+) -> None:
+    serve(mocker, "")
+    have_by_source(home)
+    associate(home, entry("Order", ADDRESS, "**/a.json"))
+
+    found = data_schema("find", schema_name="order")
+
+    assert "file" in found["schemas"][0]
+    assert FILE_AS_URL in found["next"]["view"]
+
+
 def test_address_when_no_folder_has_it_then_the_reply_names_those_outside_too(
     shop: Path, outside: Path, mocker: MockerFixture
 ) -> None:
@@ -806,7 +878,7 @@ def test_check_when_a_catalog_outside_is_in_git_then_no_server_is_asked_for_it(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     for_others = run_check(capsys, shop / NAME)
-    side_file(outside, extends=[ORDERS], future=1)
+    extended_by = side_file(outside, extends=[ORDERS], future=1)
 
     unknown = run_check(capsys, shop / NAME)
     asked_by_check = host.was_asked_for("orders")
@@ -821,10 +893,10 @@ def test_check_when_a_catalog_outside_is_in_git_then_no_server_is_asked_for_it(
     assert checked["schema_info"]["source"] == "computer"
     url = checked["schema_info"]["url"]
     assert url.endswith(":.schemas/order.json")
-    assert known[0] == 0
-    assert known[1].startswith(f"{LEFT_OUT}{shop / NAME}: {url}, named by ")
-    assert known[1].endswith(f"\n{for_others[1]}")
-    assert known[1].count("\n") == 2
+    place = f"{checked['schema_info']['named_by']}, extended by {extended_by}"
+    assert checked["only_on_this_computer"] == {url: f"named by {place}"}
+    named = left_out(shop, f"{url}, named by {place}")
+    assert known == (0, named + for_others[1])
     assert host.was_asked_for("orders") == asked
 
 

@@ -179,7 +179,13 @@ def shown_place(schema: SchemaInfo) -> str:
     """Say which schema is meant, without a secret: a log can keep what ``check`` prints."""
     # The one of a Git repository can hold no login here, and its "#" begins no secret
     url = schema.url if schema.url.startswith(PREFIX) else shown_address(schema.url)
-    return f"{url}, named by {schema.named_by}" if schema.named_by else url
+    return ", ".join(filter(None, (url, catalog_of(schema))))
+
+
+def catalog_of(schema: SchemaInfo) -> str:
+    """Say which catalog names a schema, and which side file leads to it, if any does."""
+    places = {"named by": schema.named_by, "extended by": schema.extended_by}
+    return ", ".join(f"{how} {place}" for how, place in places.items() if place)
 
 
 def known_problem(schema: SchemaInfo) -> str:
@@ -495,7 +501,7 @@ class SchemaManager:
         if len(schemas) == 1 and schemas[0].only_here and not step.unread:
             [used] = schemas
             git_lookup.told["only_on_this_computer"][used.url] = (
-                f"named by {used.named_by}" if used.named_by else "saved for this file"
+                catalog_of(used) or "saved for this file"
             )
         if for_everyone and not step.is_assigned():
             left_out = assigned_by_this_computer(self, file_path)

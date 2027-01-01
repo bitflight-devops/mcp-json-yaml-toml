@@ -236,11 +236,12 @@ SEARCH_NOTES = {
     "catalogs_not_trusted": "Catalogs that are not trusted",
     "catalogs_not_read": "Places that could have the schema, and could not be read",
     "left_out": (
-        "Only this computer assigns a schema to this file, and the check leaves that out"
+        "What assigns a schema to this file is not in its project, and the check leaves "
+        "that out"
     ),
     "only_on_this_computer": (
-        "Only this computer assigns this schema to the file, and the commit check leaves "
-        "that out"
+        "What assigns this schema to the file is not in its project, and the commit check "
+        "leaves that out"
     ),
     "copies_only_on_this_computer": (
         "Only this computer has the copy that gives a schema its content, and the commit "

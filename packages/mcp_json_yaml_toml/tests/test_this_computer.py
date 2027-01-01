@@ -137,7 +137,10 @@ def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_name
 
     exit_code, told = run_check(capsys, shop, other, NAME)
 
-    left_out = "Only this computer assigns a schema to this file, and the check leaves that out:"
+    left_out = (
+        "What assigns a schema to this file is not in its project, and the check leaves "
+        "that out:"
+    )
     url = address(shop, "boolean")
     assert told.splitlines() == [
         f"{left_out} {shop / other}: {url}",
@@ -261,8 +264,8 @@ def test_validate_when_only_this_computer_names_the_schema_then_says_so(
 ) -> None:
     url = address(shop, "boolean")
     words = (
-        "Only this computer assigns this schema to the file, and the commit check leaves "
-        "that out: "
+        "What assigns this schema to the file is not in its project, and the commit check "
+        "leaves that out: "
         f"{url}: "
     )
     added = add(shop)

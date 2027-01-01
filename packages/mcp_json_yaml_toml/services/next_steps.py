@@ -25,8 +25,9 @@ NEW_CATALOG = (
 )
 NO_PROJECT = (
     "An entry in .schemas/catalog.json counts for the folder that holds .schemas, and for "
-    "all folders in it. Which folder that is for this project is not known: no folder "
-    "above this file has a .git or such a catalog that can be used"
+    "all folders in it. Which folder that is for this project is not known: apart from "
+    "the home folder, no folder above this file has a .git or such a catalog that can be "
+    "used"
 )
 EDIT_SHARED = (
     "named_by of a schema with the source shared is a catalog in another repository. An "
@@ -36,6 +37,10 @@ EDIT_SHARED = (
 WRONG_ONES_FIT = (
     "A file can also fit the schema of another tool, so validate cannot say which one is "
     "right"
+)
+FILE_AS_URL = (
+    "A call does not look for an address in the folders outside the project. For a schema "
+    "with a file and the source computer, user, or added, pass that file as schema_url"
 )
 FOLLOW_A_TAG = (
     "A url with a commit ID stays at that commit. To follow its tag or branch, write the "
@@ -57,10 +62,12 @@ def next_steps(
     search = {} if searched else SEARCH
     follows = any(schema.follows for schema in schemas)
     version = {"version": FOLLOW_A_TAG} if follows else {}
+    is_outside = any(schema.only_here and schema.file for schema in schemas)
+    how_to_view = f"{FILE_AS_URL}. {WRONG_ONES_FIT}" if is_outside else WRONG_ONES_FIT
     if file is None:
         return {
             "view": 'data with data_type="schema", the url of a schema as schema_url, '
-            f"and the file that needs a schema as file_path. {WRONG_ONES_FIT}",
+            f"and the file that needs a schema as file_path. {how_to_view}",
             **search,
             "assign": "This action with the file that needs a schema as file_path has "
             "the steps",
@@ -74,7 +81,7 @@ def next_steps(
     if "server" in survey.sources:
         # No association counts before the schema that the server has for a side file
         return {"view": view, "check": check}
-    steps: dict[str, Any] = {"view": f"{view}. {WRONG_ONES_FIT}", **search}
+    steps: dict[str, Any] = {"view": f"{view}. {how_to_view}", **search}
     if catalog := catalog_to_edit(file.parent):
         steps["list"] = (
             f"This action with {catalog.parents[1]} as file_path and no schema_name "
