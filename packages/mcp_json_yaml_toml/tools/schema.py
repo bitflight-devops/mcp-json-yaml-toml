@@ -316,11 +316,13 @@ def url_of(name: str, file: Path, schema_manager: SchemaManager) -> str:
     Raises:
         ToolError: If no schema has the name, several do, or it cannot be used.
     """
-    survey = take_survey(schema_manager, file, everywhere=True)
+    # Of the folder, because the file can name the same schema at another version
+    folder = file.resolve().parent
+    survey = take_survey(schema_manager, folder, everywhere=True)
     named = {
         normalize_schema_url(known.schema.url): known.schema
         for known in survey.known
-        if known.schema.name == name and known.fit != Fit.NAMED
+        if known.schema.name == name
     }
     if not named:
         missed = not_searched(file, survey, schema_manager)

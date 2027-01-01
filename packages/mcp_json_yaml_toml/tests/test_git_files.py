@@ -2030,6 +2030,20 @@ def test_associate_when_a_shared_schema_is_named_then_it_follows_new_versions(
     assert validate(shop)["schema_info"]["follows"] == "v3"
 
 
+@pytest.mark.parametrize("pin", [in_the_file, by_the_user])
+def test_associate_when_the_file_is_pinned_to_a_commit_then_the_name_still_follows(
+    host: GitHost, shop: Path, pin: Callable[[Path, str], dict[str, Any]]
+) -> None:
+    commit = lead_to_two(host, shop)
+    path = "contracts/order.schema.json"
+    pin(shop, f"git+{HOST}/orders.git#{commit}:{path}")
+
+    file = str(shop / "data/orders/a.json")
+    saved = data_schema("associate", file, schema_name="Order")
+
+    assert saved["schema_url"] == f"git+{HOST}/orders.git#v1:{path}"
+
+
 def test_find_when_the_user_assigned_a_shared_schema_then_the_user_is_its_source(
     host: GitHost, shop: Path
 ) -> None:
