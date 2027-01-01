@@ -30,10 +30,12 @@ pub struct Tape {
     pub base: u64
     /// The number of the line that `text` starts in
     pub line: u64
+    /// The line of each value, if the file has one value on each line
+    pub lines: Vec<u64>
 }
 
 pub fn Tape.new() -> Tape {
-    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), base: 0, line: 1 }
+    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), base: 0, line: 1, lines: [] }
 }
 
 @inline

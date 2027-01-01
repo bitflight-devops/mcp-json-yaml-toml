@@ -1,0 +1,51 @@
+/// Texts that are alike except for their digits, such as the IDs of one sort. A field with a few such
+/// forms is known by an example of each.
+namespace jyt.shapes
+
+priv const MOST: u64 = 3
+priv const LONGEST: u64 = 60
+
+priv struct Shape { hash: u64, text: str }
+
+pub struct Shapes { priv all: Vec<Shape>, pub many: bool }
+
+pub fn Shapes.new() -> Shapes { Shapes { all: [], many: false } }
+
+/// The same number for texts that differ only in their digits, and whether there are any.
+@overflow(wrap)
+priv fn hash_of(text: [u8]) -> (u64, bool) {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    let digits = false
+    let inside = false
+    for c in text {
+        let digit = c >= '0' && c <= '9'
+        if digit && inside { continue }
+        inside = digit
+        digits = digits || digit
+        h = (h ^ (if digit { '#' } else { c }).to_u64()) * 0x0000_0100_0000_01b3
+    }
+    (h, digits)
+}
+
+/// How many forms some texts have, if the digits do not count
+pub fn count(texts: Vec<str>) -> u64 {
+    let seen: Set<u64> = Set.new()
+    for t in texts { let _ = seen.insert(hash_of(std.bytes.of_str(t)).0) }
+    seen.len()
+}
+
+pub fn Shapes.note(mut s: Shapes, text: [u8]) {
+    if s.many { return }
+    let (hash, digits) = hash_of(text)
+    for x in s.all { if x.hash == hash { return } }
+    if !digits || text.len > LONGEST || s.all.len() == MOST { s.many = true; s.all = []; return }
+    s.all.push(Shape { hash, text: std.text.from_utf8_lossy(text) })
+}
+
+pub fn Shapes.join(mut s: Shapes, other: Shapes) {
+    if other.many { s.many = true; s.all = []; return }
+    for x in other.all { s.note(x.text) }
+}
+
+/// An example of each form, or nothing if the texts have no such forms.
+pub fn Shapes.show(s: Shapes) -> str { std.text.join(["\"${x.text}\"" for x in s.all], " or ") }

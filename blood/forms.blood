@@ -1,0 +1,113 @@
+/// The forms that the objects of one place take: which fields they have, and whether each is an
+/// object, a list, or a simple value.
+namespace jyt.forms
+
+priv const MOST: u64 = 64
+/// Forms that lack at most this many fields of a larger one are described with it
+priv const OPTIONAL: u64 = 2
+/// Objects that are looked at to find an example in which each field holds something
+priv const TRIES: u64 = 256
+pub const NONE: u32 = 0xffff_ffff
+
+/// A field with what it holds, as one number
+@inline
+pub fn field(node: u32, type: jyt.tape.Type) -> u32 { node * 3 + (match type { .Object => 1, .List => 2, _ => 0 }) }
+
+pub fn node_of(field: u32) -> u32 { field / 3 }
+
+pub struct Form {
+    priv hash: u64
+    /// In the order of the numbers
+    pub fields: Vec<u32>
+    pub count: u64
+    /// Lines
+    pub first: u64
+    pub last: u64
+    /// A record, as in `jyt.example`, and how many of its values say nothing
+    pub example: u32
+    pub gaps: u64
+    priv tries: u64
+    /// Fields that are missing or null in some of these objects
+    pub not_always: Vec<u32>
+}
+
+pub struct Forms {
+    pub all: Vec<Form>
+    /// Objects of further forms
+    pub more: u64
+    priv recent: u64
+}
+
+pub fn Forms.new() -> Forms { Forms { all: [], more: 0, recent: 0 } }
+
+@overflow(wrap)
+priv fn hash_of(fields: [u32]) -> u64 {
+    // The order of the fields does not count
+    let h: u64 = 1
+    for f in fields { h += jyt.tape.mix(f.to_u64() + 1, 0x51_7c_c1_b7) }
+    h
+}
+
+/// Count an object. The answer is its form if that could use the object as its example.
+pub fn Forms.add(mut f: Forms, fields: [u32], line: u64) -> Option<u64> {
+    let .Some(i) = f.find(hash_of(fields), fields, line) else { f.more += 1; return .None }
+    f.all[i].count += 1
+    f.all[i].last = line
+    if f.all[i].gaps == 0 || f.all[i].tries == TRIES { return .None }
+    f.all[i].tries += 1
+    .Some(i)
+}
+
+priv fn Forms.find(mut f: Forms, hash: u64, fields: [u32], line: u64) -> Option<u64> {
+    if f.recent < f.all.len() && f.all[f.recent].hash == hash { return .Some(f.recent) }
+    for i in 0..f.all.len() { if f.all[i].hash == hash { f.recent = i; return .Some(i) } }
+    if f.all.len() == MOST { return .None }
+    let sorted = fields.to_vec()
+    sorted.sort()
+    f.recent = f.all.len()
+    f.all.push(Form { hash, fields: move sorted, count: 0, first: line, last: line, example: NONE, gaps: std.u64.MAX, tries: 0, not_always: [] })
+    .Some(f.recent)
+}
+
+/// Add the forms of later lines. `names` has this side's node for each of the other side's, or `NONE`.
+pub fn Forms.join(mut f: Forms, other: Forms, before: u64, names: Vec<u32>, from: jyt.tape.Tape, mut into: jyt.tape.Tape) {
+    f.more += other.more
+    for o in other.all {
+        let fields: Vec<u32> = []
+        for x in o.fields { if names[node_of(x).to_u64()] != NONE { fields.push(names[node_of(x).to_u64()] * 3 + x % 3) } }
+        let .Some(i) = f.find(hash_of(fields), fields, before + o.first) else { f.more += o.count; continue }
+        f.all[i].count += o.count
+        f.all[i].last = before + o.last
+        if o.example != NONE && o.gaps < f.all[i].gaps && jyt.example.room(into) { f.all[i].example = jyt.example.move_to(from, o.example, mut into); f.all[i].gaps = o.gaps }
+    }
+}
+
+/// How many fields of `all` are not in `some`, or nothing if `some` has others.
+priv fn lacks(some: Vec<u32>, all: Vec<u32>) -> Option<Vec<u32>> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    for f in all { if i < some.len() && some[i] == f { i += 1 } else { out.push(f) } }
+    if i == some.len() { .Some(move out) } else { .None }
+}
+
+/// The forms, with those that lack only a few fields counted in the larger one, in the order of the file
+pub fn Forms.groups(f: Forms) -> Vec<Form> {
+    let order = [i for i in 0..f.all.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => if f.all[a].fields.len() == f.all[b].fields.len() { a.cmp(b) } else { f.all[b].fields.len().cmp(f.all[a].fields.len()) } })
+    let out: Vec<Form> = []
+    for i in order {
+        let form = f.all[i]
+        let found = for g in 0..out.len() {
+            let .Some(left) = lacks(form.fields, out[g].fields) else { continue }
+            if left.len() > OPTIONAL { continue }
+            out[g].count += form.count
+            out[g].first = std.num.min(out[g].first, form.first)
+            out[g].last = std.num.max(out[g].last, form.last)
+            for x in left { if !out[g].not_always.contains(x) { out[g].not_always.push(x) } }
+            break true
+        } else { false }
+        if !found { out.push(Form { hash: form.hash, fields: form.fields.clone(), count: form.count, first: form.first, last: form.last, example: form.example, gaps: form.gaps, tries: 0, not_always: [] }) }
+    }
+    out.sort_by({ (a: Form, b: Form) -> std.Ordering => a.first.cmp(b.first) })
+    out
+}

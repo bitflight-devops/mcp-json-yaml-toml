@@ -1,7 +1,7 @@
 namespace jyt.outline
 
 /// The answer about a file that holds `text`
-priv fn told(name: str, text: str, move ask: Ask) -> Answer fails { Refused, std.sys.IoError } {
+priv fn told(name: str, text: str, move ask: Ask) -> Answer needs { std.tasks.Tasks } fails { Refused, std.sys.IoError } {
     provide { std.sys.MemFs } {
         std.sys.Fs.write(name, std.bytes.of_str(text))?
         ask.file = name.clone()
@@ -9,13 +9,19 @@ priv fn told(name: str, text: str, move ask: Ask) -> Answer fails { Refused, std
     }
 }
 
-priv fn refused(name: str, text: str, move ask: Ask) -> str fails { std.sys.IoError } {
+priv fn refused(name: str, text: str, move ask: Ask) -> str needs { std.tasks.Tasks } fails { std.sys.IoError } {
     try { told(name, text, move ask)?.text } catch { Refused { text, .. } => "refused: $text", _ => ? }
 }
 
 priv fn line(text: str, path: str) -> str {
     for l in text.split("\n") { if l.starts_with("$path  ") { return l[path.len() + 2..l.len()].clone() } }
     "no line"
+}
+
+/// What the page about a log says of one kind of its records, or of all of them if `path` is `.`
+priv fn block(text: str, path: str) -> str {
+    for b in text.split("\n\n") { if b.starts_with("$path  ") { return b.trim_end().clone() } }
+    "no block"
 }
 
 /// Records of two kinds, `most` in number. At each place in `rare` stands one of a third kind, and only
@@ -29,19 +35,21 @@ priv fn log(most: u64, rare: Vec<u64>) -> str {
     out
 }
 
-test "eight records of a rare kind are found, with the kinds that only they hold" {
+test "eight records of a rare kind are found, with the kinds that only they hold" { provide { std.tasks.PoolTasks } {
     let a = told("/a.jsonl", log(200_000, [151_001, 151_002, 151_003, 151_007, 151_011, 151_013, 151_017, 199_999]), Ask { file: "" })?
-    assert line(a.text, "select(.type == \"audit\")") == "8x; holds: .steps"
-    assert line(a.text, "select(.type == \"audit\").steps[]") == "object, 16x; 2 kinds by .op, which is a guess"
-    assert line(a.text, "select(.type == \"audit\").steps[] | select(.op == \"move\")") == "8x; holds: .from .to"
-}
+    assert block(a.text, "select(.type == \"audit\")") == r#"select(.type == "audit")  8x
+  8x in lines 151002 to 200000: {"type":"audit","id":151001,"steps":[{"op":"set","path":"/a151001","value":151001},{"op":"move","from":"/b151001","to":"/c"}]}
+  .steps[] holds:
+    8x in lines 151002 to 200000: {"op":"set","path":"/a151001","value":151001}
+    8x in lines 151002 to 200000: {"op":"move","from":"/b151001","to":"/c"}"#
+} }
 
-test "the caller's field counts, and is no guess" {
+test "the caller's field counts, and is no guess" { provide { std.tasks.PoolTasks } {
     let a = told("/a.jsonl", log(30, []), Ask { file: "", by: ".page" })?
-    assert line(a.text, ".") == "object, 30x; 2 kinds by .page, as asked; described for all kinds together: .type .id"
-    assert line(a.text, "select(.page == \"/p\")").starts_with("20x")
-    assert line(a.text, "select(.page == null)").starts_with("10x")
-}
+    assert a.text.contains(" by .page. ") && !a.text.contains("guess")
+    assert block(a.text, "select(.page == \"/p\")") == "select(.page == \"/p\")  20x\n  20x in lines 2 to 30: {\"type\":\"click\",\"id\":1,\"x\":1,\"page\":\"/p\"}"
+    assert block(a.text, "select(.page == null)") == "select(.page == null)  10x\n  10x in lines 1 to 28: {\"type\":\"order\",\"id\":0,\"price\":1.50}"
+} }
 
 /// Three records for each of `ids` messages, far apart. The last one has other numbers if `odd`.
 priv fn answers(ids: u64, odd: bool) -> str {
@@ -50,22 +58,22 @@ priv fn answers(ids: u64, odd: bool) -> str {
     out
 }
 
-test "ids that come again far apart are found" {
-    assert line(told("/a.jsonl", answers(20_000, false), Ask { file: "" })?.text, ".") == "object, 60000x, which share 20000 different .msg.id. All with the same .msg.id repeat the same .msg.cost, so a sum over these records counts them more than once; holds: .part .msg"
-}
+test "ids that come again far apart are found" { provide { std.tasks.PoolTasks } {
+    assert line(told("/a.jsonl", answers(20_000, false), Ask { file: "" })?.text, ".") == "60000x, which share 20000 different .msg.id. All with the same .msg.id repeat the same .msg.cost, so a sum over these records counts them more than once"
+} }
 
-test "one record with another number, and the whole object is not said to repeat" {
+test "one record with another number, and the whole object is not said to repeat" { provide { std.tasks.PoolTasks } {
     // Of the larger file, the first look takes only parts, and the record is in none of them
     for ids in [40u64, 20_000] { for odd in [false, true] {
         assert told("/a.jsonl", answers(ids, odd), Ask { file: "" })?.text.contains(" repeat the same .msg.cost, so a sum ") == !odd
     } }
-}
+} }
 
-test "records that share an id and no number are said to repeat nothing" {
+test "records that share an id and no number are said to repeat nothing" { provide { std.tasks.PoolTasks } {
     let text = ""
     for i in 0..3_000u64 { text.push("{\"id\": \"m${i % 1_000}\", \"cost\": $i}\n") }
-    assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".") == "object, 3000x; holds: .id .cost"
-}
+    assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".") == "3000x"
+} }
 
 priv const RICH: str = r#"{
   // a comment
@@ -82,7 +90,7 @@ priv fn how_often(text: str) -> str {
     "none"
 }
 
-test "each path of an outline is a key path that finds the same" {
+test "each path of an outline is a key path that finds the same" { provide { std.tasks.PoolTasks } {
     let whole = told("/a.jsonc", RICH, Ask { file: "" })?
     assert whole.pages == 1
     let count: u64 = 0
@@ -96,24 +104,24 @@ test "each path of an outline is a key path that finds the same" {
         count += 1
     }
     assert count > 15
-}
+} }
 
-test "numbers stand as in the file" {
+test "numbers stand as in the file" { provide { std.tasks.PoolTasks } {
     assert line(told("/a.jsonc", RICH, Ask { file: "" })?.text, ".[\"a.b\"][\"c d\"][]") == "number, 4x: 1.0 1x, 1e5 1x, 2.50 1x, -0 1x"
-}
+} }
 
-test "what is wrong in a file is named with its line" {
+test "what is wrong in a file is named with its line" { provide { std.tasks.PoolTasks } {
     let twice = told("/a.json", "{\"a\": 1,\n \"b\": {\"c\": 1,\n \"c\": 2},\n\"a\": 3}", Ask { file: "" })?
     assert twice.notes[0] == ".b.c is there twice in one object: see line 3."
     assert twice.notes[1] == ".a is there twice in one object: see line 4."
     let broken = told("/a.jsonl", "{\"a\":1}\n{\"a\":\n{\"a\":2}\n", Ask { file: "" })?
-    assert line(broken.text, ".a") == "number, 2x: 1 1x, 2 1x"
+    assert broken.text.contains("  .a: 1 1x in line 1, 2 1x in line 3\n")
     assert broken.notes[0].starts_with("Line 2 is left out")
     assert refused("/a.json", "{\"a\": 1,\n\"b\": tru}", Ask { file: "" })?.starts_with("refused: Line 2 cannot be read")
     assert refused("/a.json", "", Ask { file: "" })?.starts_with("refused: ")
-}
+} }
 
-test "a key path to names that are data lists every name, over as many pages as it needs" {
+test "a key path to names that are data lists every name, over as many pages as it needs" { provide { std.tasks.PoolTasks } {
     for count in [130u64, 1_000] {
         let text = "{\"settings\": {"
         for i in 0..count { if i > 0 { text.push(", ") }; text.push("\"option_$i\": {\"type\": \"string\"}") }
@@ -125,9 +133,9 @@ test "a key path to names that are data lists every name, over as many pages as 
         for i in 0..count { assert named.any(|n| n == ".option_$i") }
         assert (pages > 1) == (count == 1_000)
     }
-}
+} }
 
-test "a page is never too long, and no name is lost" {
+test "a page is never too long, and no name is lost" { provide { std.tasks.PoolTasks } {
     // Objects with other names each. If they had the same ones, one line would describe them all
     let text = "{"
     for i in 0..12 { text.push("\"part $i\": {"); for j in 0..40 { text.push("\"name $i $j\": ${if j % 2 == 0 { "$j" } else { "\"$j\"" }}, ") }; text.push("\"last $i\": [$i]}, ") }
@@ -143,9 +151,9 @@ test "a page is never too long, and no name is lost" {
     assert line(all, ".end") == "number, 1x: 1"
     for i in 0..12 { for j in 0..40 { assert line(all, ".[\"part $i\"][\"name $i $j\"]") == if j % 2 == 0 { "number, 1x: $j" } else { "string, 1x: \"$j\"" } } }
     assert refused("/a.json", text, Ask { file: "", page: first.pages + 1 })?.starts_with("refused: There is no page")
-}
+} }
 
-test "deep and wide files end well" {
+test "deep and wide files end well" { provide { std.tasks.PoolTasks } {
     for (levels, zeros) in [(65u64, 2u64), (65, 1_200_000), (66, 2), (66, 1_200_000), (9_000, 2)] {
         // A long list makes the file longer than a piece, so the levels around it stay open
         let text = "${std.text.repeat("[", levels)}0${std.text.repeat(",0", zeros - 1)}${std.text.repeat("]", levels)}"
@@ -163,21 +171,21 @@ test "deep and wide files end well" {
     for i in 1..100_000 { wide.push(",\"k$i\":$i") }
     wide.push("}")
     assert line(told("/a.json", wide, Ask { file: "" })?.text, ".") == "object, 1x; its names are data: 100000 different, such as .k0 .k1 .k2"
-}
+} }
 
-test "a byte order mark and line ends of Windows are no fault" {
-    for name in ["/a.jsonl", "/a.jsonc"] {
+test "a byte order mark and line ends of Windows are no fault" { provide { std.tasks.PoolTasks } {
+    for (name, says) in [("/a.jsonl", "\n  1x in line 1: {\"a\":1.0}\n"), ("/a.jsonc", "\n.a  number, 1x: 1.0\n")] {
         let a = told(name, "\u{feff}{\"a\": 1.0}\r\n", Ask { file: "" })?
-        assert line(a.text, ".a") == "number, 1x: 1.0"
+        assert a.text.contains(says)
         assert a.notes.is_empty()
     }
-}
+} }
 
-test "a path that gives more in jq than is counted says so" {
+test "a path that gives more in jq than is counted says so" { provide { std.tasks.PoolTasks } {
     let a = told("/a.json", "{\"a\": [{\"x\": [1, 2]}, {\"x\": {\"p\": 3}}], \"b\": [[4]]}", Ask { file: "" })?
     assert line(a.text, ".a[].x[]") == "number, 2x: 1 1x, 2 1x. In jq, this path also gives the named fields of .a[].x, which are not counted here"
     assert line(a.text, ".b[][]") == "number, 1x: 4"
-}
+} }
 
 /// A list that needs more than one piece of the file
 priv fn long_list(head: str, last: str) -> str {
@@ -187,23 +195,23 @@ priv fn long_list(head: str, last: str) -> str {
     text
 }
 
-test "an item can be counted from the end, however long the list is" {
+test "an item can be counted from the end, however long the list is" { provide { std.tasks.PoolTasks } {
     let text = long_list("", "{\"end\": [1, 2]}")
     assert line(told("/a.json", text, Ask { file: "", key_path: "[-1]" })?.text, ".[-1]") == "object, 1x; holds: .end"
     assert line(told("/a.json", text, Ask { file: "", key_path: "[-2].id" })?.text, ".[-2].id") == "number, 1x: 59999"
     // A long list at the end of a long list, so the program has to count twice
     assert line(told("/a.json", long_list("", long_list("", "7")), Ask { file: "", key_path: "[-1][-1]" })?.text, ".[-1][-1]") == "number, 1x: 7"
-}
+} }
 
-test "an object that is too large to see its kind in time is named, and not only left out" {
+test "an object that is too large to see its kind in time is named, and not only left out" { provide { std.tasks.PoolTasks } {
     let text = "[${long_list("{\"pad\": ", "0")}, \"type\": \"a\", \"z\": 1}, {\"type\": \"a\", \"z\": 2}]"
     let found = told("/a.json", text, Ask { file: "", key_path: ".[] | select(.type == \"a\").z" })?
     assert line(found.text, ".[] | select(.type == \"a\").z") == "number, 1x: 2"
     assert found.notes == ["Objects that are so large that their kind was not clear in time: 1. They are left out."]
     assert refused("/a.json", text, Ask { file: "", key_path: ".[] | select(.type == \"b\").z" })?.contains("Objects that are so large that their kind was not clear in time: 1.")
-}
+} }
 
-test "a field that the caller names is no guess, also for the items of a list, and may have long texts" {
+test "a field that the caller names is no guess, also for the items of a list, and may have long texts" { provide { std.tasks.PoolTasks } {
     let long = "https://example.com/a/path/that/is/longer/than/the/sample/keeps/for/any/other/field/"
     let text = "["
     for i in 0..200 { text.push("{\"url\": \"$long${i % 2}\", \"ids\": {\"a${i * 7}\": 1, \"b${i * 11}\": 2, \"c${i * 13}\": 3}}, ") }
@@ -211,9 +219,9 @@ test "a field that the caller names is no guess, also for the items of a list, a
     let whole = told("/a.json", text, Ask { file: "", by: ".url" })?.text
     assert line(whole, ".[]").contains("3 kinds by .url, as asked")
     assert line(whole, ".[] | select(.url == \"${long}1\").ids").contains("its names are data")
-}
+} }
 
-test "no page is longer than 10,000 characters, however long the names are" {
+test "no page is longer than 10,000 characters, however long the names are" { provide { std.tasks.PoolTasks } {
     let head = "h".repeat(1900)
     let text = "{\"$head\": {"
     for i in 0..3000 { text.push("\"name number $i\": $i, ") }
@@ -226,33 +234,39 @@ test "no page is longer than 10,000 characters, however long the names are" {
         assert pages > 1
         for page in 1..=pages { assert std.text.char_count(told("/a.json", content, Ask { file: "", key_path: key.clone(), page })?.text) < 10_000 }
     }
-}
+} }
 
-test "the list of names says where it ends if there are too many to know" {
+test "the list of names says where it ends if there are too many to know" { provide { std.tasks.PoolTasks } {
     let text = "{\"m\": {"
     for i in 0..5_300_000u64 { text.push("\"${(i * 7919) % 5_300_000}\":1,") }
     text.push("\"last\": 0}}")
     let a = told("/a.json", text, Ask { file: "", key_path: "m", page: 2 })?
     assert a.notes.len() == 1 && a.notes[0].starts_with("Only the first ") && a.notes[0].ends_with(" names are listed.")
-}
+} }
 
-test "records that come late in a list tell kinds apart like the lines of a log do" {
+test "records that come late in a list tell kinds apart like the lines of a log do" { provide { std.tasks.PoolTasks } {
     let records: Vec<str> = []
     for i in 0..64 { records.push("{\"type\": \"start\", \"host\": \"h$i\", \"port\": $i}") }
     for i in 0..1500 { records.push(if i % 2 == 0 { "{\"type\": \"order\", \"total\": $i, \"customer\": {\"id\": ${i % 9}}}" } else { "{\"type\": \"error\", \"message\": \"m$i\"}" }) }
     let log = told("/a.jsonl", std.text.join(records, "\n"), Ask { file: "" })?.text
     let list = told("/a.json", "[${std.text.join(records, ", ")}]", Ask { file: "" })?.text
-    for (kind, holds) in [("start", "64x; holds: .host .port"), ("order", "750x; holds: .total .customer"), ("error", "750x; holds: .message")] {
-        assert line(log, "select(.type == \"$kind\")") == holds
+    for (kind, holds, record) in [
+        ("start", "64x; holds: .host .port", "  64x in lines 1 to 64: {\"type\":\"start\",\"host\":\"h0\",\"port\":0}\n")
+        ("order", "750x; holds: .total .customer", "  750x in lines 65 to 1563: {\"type\":\"order\",\"total\":0,\"customer\":{\"id\":0}}\n")
+        ("error", "750x; holds: .message", "  750x in lines 66 to 1564: {\"type\":\"error\",\"message\":\"m1\"}\n")
+    ] {
+        assert block(log, "select(.type == \"$kind\")").contains(record)
         assert line(list, ".[] | select(.type == \"$kind\")") == holds
     }
-}
+} }
 
-test "no name is taken for another whose path ends like it" {
-    assert line(told("/a.jsonl", "{\"x.foo\": 1}\n{\"foo\\\"]\": \"q\"}\n", Ask { file: "" })?.text, ".[\"foo\\\"]\"]") == "string, 1x (of 2): \"q\""
-}
+test "no name is taken for another whose path ends like it" { provide { std.tasks.PoolTasks } {
+    let text = "{\"x.foo\": 1}\n{\"foo\\\"]\": \"q\"}\n"
+    assert line(told("/a.json", "[${text.replace("\n", ",")}{}]", Ask { file: "" })?.text, ".[][\"foo\\\"]\"]") == "string, 1x (of 3): \"q\""
+    assert block(told("/a.jsonl", text, Ask { file: "" })?.text, ".") == ".  2x\n  1x in line 1: {\"x.foo\":1}\n  1x in line 2: {\"foo\\\"]\":\"q\"}"
+} }
 
-test "a large list that comes first takes no kinds from a later one" {
+test "a large list that comes first takes no kinds from a later one" { provide { std.tasks.PoolTasks } {
     // 2,000 objects with 210 fields, and then 60 records
     let text = "{\"big\": ["
     for i in 0..2_000u64 { text.push(if i == 0 { "{" } else { ", {" }); for f in 0..210u64 { text.push(if f == 0 { "\"f0\": 1" } else { ", \"f$f\": 1" }) }; text.push("}") }
@@ -263,67 +277,75 @@ test "a large list that comes first takes no kinds from a later one" {
     for name in ["/a.yaml", "/a.json"] {
         assert line(told(name, text, Ask { file: "" })?.text, ".events[] | select(.type == \"error\")") == "30x; holds: .message"
     }
-}
+} }
 
-test "kinds are found at any length of a list, also if they take turns" {
+test "kinds are found at any length of a list, also if they take turns" { provide { std.tasks.PoolTasks } {
     for count in [8_718u64, 13_395, 19_925, 30_000] {
         let text = "{\"r\": [\"head\""
         for i in 1..count { text.push(if i >= 16 && i % 4 == 2 { ", {\"type\": \"error\", \"message\": \"m$i\"}" } else { ", {\"type\": \"order\", \"total\": $i, \"c\": 1}" }) }
         text.push("]}")
         assert line(told("/a.yaml", text, Ask { file: "" })?.text, ".r[] | select(.type == \"error\")").ends_with("x; holds: .message")
     }
-}
+} }
 
-test "a text names a kind up to 256 bytes, and the objects with a longer one are counted" {
-    for (size, kinds, more) in [(256u64, "3", ""), (257u64, "2", ". 3 objects are not described, because their .type takes more than 256 bytes in the file")] {
+test "a text names a kind up to 256 bytes, and the objects with a longer one are counted" { provide { std.tasks.PoolTasks } {
+    for (size, kinds, more) in [(256u64, "3", ""), (257u64, "2", "\n3 records are not described, because the name of their kind is too long.\n")] {
         let long = std.text.repeat("x", size)
         let text = ""
         for i in 0..60u64 { text.push(if i % 20 == 0 { "{\"type\": \"$long\", \"more\": 1}\n" } else if i % 2 == 0 { "{\"type\": \"tool\", \"ms\": $i}\n" } else { "{\"type\": \"user\", \"text\": \"t$i\"}\n" }) }
         for by in ["", ".type"] {
             let whole = told("/a.jsonl", text, Ask { file: "", by: by.clone() })?.text
-            assert line(whole, ".").contains("$kinds kinds by .type")
-            assert line(whole, ".").ends_with("${if by.is_empty() { "which is a guess" } else { "as asked" }}$more")
-            assert line(whole, "select(.type == \"user\")") == "30x; holds: .text"
+            assert whole.contains(" of $kinds kinds by .type${if by.is_empty() { ", which is a guess. " } else { ". " }}")
+            assert whole.contains(more) && whole.contains(" not described") == !more.is_empty()
+            assert line(whole, "select(.type == \"user\")") == "30x"
         }
     }
-}
+} }
 
-test "two spellings of a long text are never two kinds" {
-    for (size, described, left_out) in [(200u64, "2x; holds: .x", "0"), (254, "2x; holds: .x", "0"), (255, "1x; holds: .x", "1"), (256, "no line", "2"), (999, "no line", "2")] {
+test "two spellings of a long text are never two kinds" { provide { std.tasks.PoolTasks } {
+    for (size, described, left_out) in [(200u64, "2x", "0"), (254, "2x", "0"), (255, "1x", "1"), (256, "no line", "2"), (999, "no line", "2")] {
         let a = std.text.repeat("a", size)
         let text = told("/a.jsonl", "{\"type\": \"$a/\", \"x\": 1}\n{\"type\": \"$a\\/\", \"x\": 2}\n{\"type\": \"b\", \"y\": 2}\n", Ask { file: "", by: ".type" })?.text
         assert line(text, "select(.type == \"$a/\")") == described
         assert line(text, "select(.type == \"$a\\/\")") == "no line"
-        assert line(text, ".").contains(". $left_out objects are not described") == (left_out != "0")
+        assert text.contains("\n$left_out records are not described") == (left_out != "0")
     }
-}
+} }
 
-test "a key that no outline can show is refused, with its line" {
+test "a key that no outline can show is refused, with its line" { provide { std.tasks.PoolTasks } {
     let long = std.text.repeat("k", 70_000)
     let a = told("/a.jsonl", "{\"a\": 1}\n{\"$long\": 1}\n{\"a\": 2}\n", Ask { file: "" })?
-    assert line(a.text, ".a") == "number, 2x: 1 1x, 2 1x"
+    assert block(a.text, ".") == ".  2x\n  2x in lines 1 to 3: {\"a\":1}"
     assert a.notes[0].starts_with("Line 2 is left out, because it cannot be read: expected a key of at most 65536 bytes")
-}
+} }
 
-/// `n` different values of a field, in no order, and each of them `times` times
-priv fn mixed(name: str, n: u64, times: u64 = 2) -> str {
+/// `n` different numbers of `.v` and texts of `.t`, in no order, each of them twice, and not together
+priv fn mixed(n: u64) -> str {
     let out = ""
-    for _ in 0..times { for i in 0..n { out.push("{\"$name\": ${(i * 7919) % n}}\n") } }
+    for again in 0..2u64 { for i in 0..n { out.push("{\"v\": ${(i * 7919 + again) % n}, \"t\": \"m${(i * 7919) % n}\"}\n") } }
     out
 }
 
-test "different values are counted exactly while they are few, and nearly when they are many" {
-    for n in [1_000u64, 65_000] { assert line(told("/a.jsonl", mixed("v", n), Ask { file: "" })?.text, ".v") == "number, ${2 * n}x, $n different, such as 0" }
-    let many = line(told("/a.jsonl", mixed("v", 200_003), Ask { file: "" })?.text, ".v")
-    let about = many.find("about ")? + 6
-    let number = std.num.parse_u64(many[about..about + 6])?
-    assert number >= 190_000 && number <= 210_000
-}
+test "different values are counted exactly while they are few, and nearly when they are many" { provide { std.tasks.PoolTasks } {
+    for n in [1_000u64, 65_000] {
+        assert line(told("/a.jsonl", mixed(n), Ask { file: "", key_path: ".v" })?.text, ".v") == "number, ${2 * n}x, $n different, such as 0"
+        assert block(told("/a.jsonl", mixed(n), Ask { file: "" })?.text, ".") == ".  ${2 * n}x\n  ${2 * n}x in lines 1 to ${2 * n}: {\"v\":0,\"t\":\"m0\"}\n  values: .v 0 to ${n - 1}; .t $n different like \"m0\""
+    }
+    // A whole log is counted in parts that are joined, and a field of it in one go
+    for path in ["", ".t"] {
+        let many = told("/a.jsonl", mixed(200_003), Ask { file: "", key_path: path.clone() })?.text
+        let about = many.find("about ")? + 6
+        let number = std.num.parse_u64(many[about..about + 6])?
+        assert number >= 190_000 && number <= 210_000
+    }
+} }
 
-test "values that rise are all different, however many they are, until one comes again" {
+test "values that rise are all different, however many they are, until one comes again" { provide { std.tasks.PoolTasks } {
     let text = ""
     for i in 0..200_000u64 { text.push("{\"id\": $i}\n") }
-    assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".id") == "number, 200000x, all different, such as 0"
+    assert line(told("/a.jsonl", text, Ask { file: "", key_path: ".id" })?.text, ".id") == "number, 200000x, all different, such as 0"
+    assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("\n  .id: rises with the lines from 0 to 199999, and never goes back\n")
     text.push("{\"id\": 7}\n")
-    assert line(told("/a.jsonl", text, Ask { file: "" })?.text, ".id").starts_with("number, 200001x, about ")
-}
+    assert line(told("/a.jsonl", text, Ask { file: "", key_path: ".id" })?.text, ".id").starts_with("number, 200001x, about ")
+    assert told("/a.jsonl", text, Ask { file: "" })?.text.contains("\n  .id: rises with the lines from 0 to 199999, and goes back once\n")
+} }

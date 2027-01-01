@@ -1,0 +1,159 @@
+/// What a field does over the lines of a log, whatever kind its records are of: whether it rises, and
+/// in which lines each of its values stands. How that is counted, joined, and said.
+namespace jyt.across
+
+priv const MOST: u64 = 12
+/// A longer text is no time and no version
+priv const LONGEST: u64 = 64
+
+/// A value, and the lines in which it stands
+priv struct Stretch { hash: u64, text: str, type: jyt.tape.Type, count: u64, first: u64, last: u64 }
+
+priv fn Stretch.show(s: Stretch) -> str { if s.type is .String { "\"${s.text}\"" } else { s.text.clone() } }
+
+/// The order of the numbers, or of the texts, that a field has
+priv struct Order {
+    number: bool
+    count: u64
+    /// Lines
+    first: u64
+    last: u64
+    /// The value at the start, the highest one, and the latest one
+    start: jyt.numbers.Kept
+    top: jyt.numbers.Kept
+    end: jyt.numbers.Kept
+    /// How often a value is below the one before it
+    back: u64
+    /// Whether it is certain that the values do not rise, or whether a text is so long that an order says
+    /// nothing
+    none: bool
+}
+
+priv fn Order.new(number: bool) -> Order {
+    Order { number, count: 0, first: 0, last: 0, start: jyt.numbers.Kept.new(), top: jyt.numbers.Kept.new(), end: jyt.numbers.Kept.new(), back: 0, none: false }
+}
+
+priv fn Order.compare(o: Order, text: [u8], worth: Option<f64>, with: jyt.numbers.Kept) -> std.Ordering { if o.number { with.against(text, worth) } else { std.bytes.cmp(text, with.text) } }
+
+/// Steps back in a part of a log after which its values are known not to rise
+priv const FALLS: u64 = 1000
+
+priv fn Order.note(mut o: Order, text: [u8], worth: Option<f64>, line: u64) {
+    if o.count == 0 { o.first = line }
+    o.count += 1
+    o.last = line
+    if o.none { return }
+    if text.len > LONGEST { o.none = true; return }
+    if o.count == 1 { o.start.set(text, worth); o.top.set(text, worth); o.end.set(text, worth); return }
+    let step = o.compare(text, worth, o.end)
+    if step is .Equal { return }
+    if step is .Less { o.back += 1; if o.back == FALLS && o.back * 5 > o.count { o.none = true } } else if o.compare(text, worth, o.top) is .Greater { o.top.set(text, worth) }
+    o.end.set(text, worth)
+}
+
+priv fn Order.join(mut o: Order, other: Order, before: u64) {
+    if other.count == 0 { return }
+    if o.count == 0 { o.first = before + other.first }
+    o.last = before + other.last
+    o.none = o.none || other.none
+    if !o.none {
+        if o.count == 0 { o.start = other.start.clone(); o.top = other.top.clone() } else {
+            if o.compare(other.start.text, other.start.worth, o.end) is .Less { o.back += 1 }
+            if o.compare(other.top.text, other.top.worth, o.top) is .Greater { o.top = other.top.clone() }
+        }
+        o.end = other.end.clone()
+    }
+    o.count += other.count
+    o.back += other.back
+}
+
+/// Whether the values rise, apart from a few steps back
+priv fn Order.rises(o: Order) -> bool { !o.none && o.back * 50 <= o.count && !(o.compare(o.start.text, o.start.worth, o.top) is .Equal) }
+
+priv fn Order.quote(o: Order, k: jyt.numbers.Kept) -> str { let t = std.text.from_utf8_lossy(k.text.view_of()); if o.number { t } else { "\"$t\"" } }
+
+priv fn Order.from_to(o: Order) -> str { "from ${o.quote(o.start)} to ${o.quote(o.top)}" }
+
+pub struct Across {
+    /// The node whose kinds have the field
+    pub family: u32
+    pub path: str
+    pub count: u64
+    priv numbers: Order
+    priv texts: Order
+    /// The values, if they are few
+    priv values: Vec<Stretch>
+    priv many: bool
+    priv recent: u64
+}
+
+pub fn Across.new(family: u32, move path: str) -> Across { Across { family, path, count: 0, numbers: Order.new(true), texts: Order.new(false), values: [], many: false, recent: 0 } }
+
+pub fn Across.note(mut a: Across, text: [u8], type: jyt.tape.Type, mark: jyt.field.Mark, line: u64) {
+    a.count += 1
+    if !a.many { a.list(text, type, mark.hash, line) }
+    if type is .Number { a.numbers.note(text, mark.worth, line) }
+    if type is .String { a.texts.note(text, .None, line) }
+}
+
+priv fn Across.list(mut a: Across, text: [u8], type: jyt.tape.Type, hash: u64, line: u64) {
+    if !(a.recent < a.values.len() && a.values[a.recent].hash == hash) {
+        a.recent = a.values.len()
+        for i in 0..a.values.len() { if a.values[i].hash == hash { a.recent = i; break } }
+        if a.recent == a.values.len() {
+            if a.recent == MOST || text.len > LONGEST { a.many = true; a.values = []; return }
+            a.values.push(Stretch { hash, text: std.text.from_utf8_lossy(text), type, count: 0, first: line, last: line })
+        }
+    }
+    a.values[a.recent].count += 1
+    a.values[a.recent].last = line
+}
+
+/// Add what the same field does in later lines.
+pub fn Across.join(mut a: Across, other: Across, before: u64) {
+    a.count += other.count
+    a.numbers.join(other.numbers, before)
+    a.texts.join(other.texts, before)
+    if other.many { a.many = true }
+    for v in other.values {
+        if a.many { break }
+        let found = false
+        for i in 0..a.values.len() { if a.values[i].hash == v.hash { a.values[i].count += v.count; a.values[i].last = before + v.last; found = true } }
+        if found { continue }
+        if a.values.len() == MOST { a.many = true; break }
+        a.values.push(Stretch { hash: v.hash, text: v.text.clone(), type: v.type, count: v.count, first: before + v.first, last: before + v.last })
+    }
+    if a.many { a.values = [] }
+}
+
+pub fn lines_of(first: u64, last: u64) -> str { if first == last { "line $first" } else { "lines $first to $last" } }
+
+/// What the field does over the `lines` of the file, or nothing if that is not worth a line. `alone` says
+/// that all records are of one kind: then its page has the values anyway.
+pub fn Across.show(a: Across, lines: u64, alone: bool) -> str {
+    if !a.many && a.values.len() > 1 {
+        let order = [i for i in 0..a.values.len()]
+        order.sort_by({ (x: u64, y: u64) -> std.Ordering => a.values[x].first.cmp(a.values[y].first) })
+        let moves = false
+        for v in a.values { if (v.last - v.first) * 4 < lines * 3 { moves = true } }
+        if moves { return std.text.join(["${a.values[i].show()} ${a.values[i].count}x in ${lines_of(a.values[i].first, a.values[i].last)}" for i in order], ", ") }
+        return if alone { "" } else { std.text.join(["${a.values[i].show()}:${a.values[i].count}" for i in order], " ") }
+    }
+    if !a.many { return "" }
+    // A field that was a number once and is a text now has an order for each
+    if a.numbers.count == 0 { return a.texts.show() }
+    if a.texts.count == 0 { return a.numbers.show() }
+    let first = a.numbers.of_type("a number")
+    let second = a.texts.of_type("a text")
+    if a.numbers.first < a.texts.first { "$first; $second" } else { "$second; $first" }
+}
+
+priv fn Order.show(o: Order) -> str {
+    if !o.rises() { return "" }
+    "rises with the lines ${o.from_to()}, and ${if o.back == 0 { "never goes back" } else if o.back == 1 { "goes back once" } else { "goes back ${o.back} times" }}"
+}
+
+priv fn Order.of_type(o: Order, name: str) -> str {
+    let order = o.show()
+    "$name ${o.count}x in ${lines_of(o.first, o.last)}${if order.is_empty() { "" } else { ", which $order" }}"
+}

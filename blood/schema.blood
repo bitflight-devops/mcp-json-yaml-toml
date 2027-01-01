@@ -25,7 +25,7 @@ priv const MOST_SHOWN: u64 = 33_554_432
 /// FastMCP fails to write a reply of about 250 levels
 priv const MOST_LEVELS: u64 = 200
 
-pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable, jyt.outline.Refused } {
+pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs, std.tasks.Tasks } fails { Unusable, jyt.outline.Refused } {
     try {
         jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document, schema: true }) { mut s =>
             try { .Ok(of(mut s, ask)?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
@@ -33,7 +33,7 @@ pub fn show(ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { Unusable
     } catch { jyt.source.Fault { text } => { fail Unusable { text } }, _ => ? }
 }
 
-priv fn of(mut s: jyt.source.Source, ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs } fails { jyt.source.Fault, Unusable, jyt.outline.Refused } {
+priv fn of(mut s: jyt.source.Source, ask: jyt.outline.Ask) -> Shown needs { std.sys.Fs, std.tasks.Tasks } fails { jyt.source.Fault, Unusable, jyt.outline.Refused } {
     let shown = Shown {}
     if whole(mut s)? && one(s.tape, ask.key_path) is .Some(at) {
         if ask.page <= 1 && json(s.tape, at) is .Some(text) { shown.value = move text; return shown }

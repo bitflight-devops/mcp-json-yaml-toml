@@ -1,9 +1,9 @@
 /// The same questions to files of each format
 namespace jyt.outline
 
-priv fn text_of(name: str, text: str, key_path: str = "") -> str fails { Refused, std.sys.IoError } { told(name, text, Ask { file: "", key_path: key_path.clone() })?.text }
+priv fn text_of(name: str, text: str, key_path: str = "") -> str needs { std.tasks.Tasks } fails { Refused, std.sys.IoError } { told(name, text, Ask { file: "", key_path: key_path.clone() })?.text }
 
-test "a merge key gives what the mapping has not itself, and the first source goes before the others" {
+test "a merge key gives what the mapping has not itself, and the first source goes before the others" { provide { std.tasks.PoolTasks } {
     let text = "one: &one {a: 1, b: 1}\ntwo: &two {b: 2, c: 2}\nboth:\n  a: 0\n  <<: [*one, *two]\nalias: *one\nnone:\n  <<: 5\n"
     let whole = text_of("/a.yaml", text)?
     assert line(whole, ".both") == "object, 1x; holds: .a .b .c"
@@ -12,7 +12,7 @@ test "a merge key gives what the mapping has not itself, and the first source go
     assert line(whole, ".both.c") == "number, 1x: 2"
     assert line(whole, ".alias") == "object, 1x; holds: .a .b"
     assert line(whole, ".none[\"<<\"]") == "number, 1x: 5"
-}
+} }
 
 /// Mappings that each merge the one before
 priv fn chain(n: u64) -> str {
@@ -21,66 +21,66 @@ priv fn chain(n: u64) -> str {
     text
 }
 
-test "no key is lost in a long chain of merge keys, and a longer one is refused" {
+test "no key is lost in a long chain of merge keys, and a longer one is refused" { provide { std.tasks.PoolTasks } {
     assert line(text_of("/a.yaml", chain(450), ".m449.k0")?, ".m449.k0") == "number, 1x: 1"
     assert refused("/a.yaml", chain(600), Ask { file: "" })? == "refused: The file cannot be read: its aliases and merge keys make more than 500 levels."
-}
+} }
 
-test "the types of YAML values, as YAML 1.2 has them" {
+test "the types of YAML values, as YAML 1.2 has them" { provide { std.tasks.PoolTasks } {
     let whole = text_of("/a.yml", "a: yes\nb: true\nc: ~\nd: 0x1F\ne: .inf\nf: 123456789012345678901234567890\ng: '5'\nh: 2001-01-01\ni: !Ref name\n5: five\n")?
     for (path, want) in [(".a", "string, 1x: \"yes\""), (".b", "boolean, 1x: true"), (".c", "null, 1x: null"), (".d", "number, 1x: 0x1F"), (".e", "number, 1x: .inf"), (".f", "number, 1x: 123456789012345678901234567890"), (".g", "string, 1x: \"5\""), (".h", "string, 1x: \"2001-01-01\""), (".i", "string, 1x: \"name\""), (".[\"5\"]", "string, 1x: \"five\"")] {
         assert line(whole, path) == want
     }
-}
+} }
 
-test "the documents of a YAML file are like the lines of a log, and one can be asked for" {
+test "the documents of a YAML file are like the lines of a log, and one can be asked for" { provide { std.tasks.PoolTasks } {
     let text = "---\nkind: A\nx: 1\n---\nkind: B\ny: [1]\n---\nkind: A\nx: 2\n---\nkind: B\ny: [2]\n"
     assert line(text_of("/a.yaml", text)?, "select(.kind == \"B\")") == "2x; holds: .y"
     assert line(told("/a.yaml", text, Ask { file: "", document: .Some(1) })?.text, ".") == "object, 1x; holds: .kind .y"
     assert refused("/a.yaml", text, Ask { file: "", document: .Some(4) })? == "refused: The file cannot be read: it has 4 documents, and they count from 0."
     assert refused("/a.json", "{}", Ask { file: "", document: .Some(0) })? == "refused: Only a YAML file has documents."
-}
+} }
 
-test "aliases that stand for very much are refused" {
+test "aliases that stand for very much are refused" { provide { std.tasks.PoolTasks } {
     let text = "l0: &l0 [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n"
     for i in 1..10 { text.push("l$i: &l$i [*l${i - 1}, *l${i - 1}, *l${i - 1}, *l${i - 1}, *l${i - 1}, *l${i - 1}, *l${i - 1}, *l${i - 1}, *l${i - 1}, *l${i - 1}]\n") }
     assert refused("/a.yaml", text, Ask { file: "" })?.contains("aliases stand for more than")
-}
+} }
 
-test "a line that is not indented enough is read, and named" {
+test "a line that is not indented enough is read, and named" { provide { std.tasks.PoolTasks } {
     let a = told("/a.yaml", "x:\n  a: \"one\ntwo\"\n  b: [1,\n2\n]\n", Ask { file: "" })?
     assert line(a.text, ".x.a") == "string, 1x: \"one two\""
     assert line(a.text, ".x.b[]") == "number, 2x: 1 1x, 2 1x"
     assert a.notes.len() == 1 && a.notes[0].contains(": line 3, 5, 6. It is read here as yq reads it")
     assert refused("/a.yaml", "a: 1\n b: 2\n", Ask { file: "" })?.starts_with("refused: Line 2 cannot be read")
-}
+} }
 
-test "a key that is twice in YAML is named with its line, if it is the only one" {
+test "a key that is twice in YAML is named with its line, if it is the only one" { provide { std.tasks.PoolTasks } {
     assert told("/a.yaml", "a: 1\nb: 2\na: 3\n", Ask { file: "" })?.notes == [".a is there twice in one object: see line 3."]
     assert told("/a.yaml", "a: 1\na: 2\nb: 1\nb: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b is there twice in one object.", "The first of these keys is in line 2."]
-}
+} }
 
-test "a line says how many could have a value only where some lack it, and not where a key is twice" {
+test "a line says how many could have a value only where some lack it, and not where a key is twice" { provide { std.tasks.PoolTasks } {
     assert line(text_of("/a.json", "{\"a\": 1, \"a\": 2}")?, ".a") == "number, 2x: 1 1x, 2 1x"
     assert line(text_of("/b.json", "[{\"a\": 1, \"b\": 1}, {\"b\": 2}]")?, ".[].a") == "number, 1x (of 2): 1"
-}
+} }
 
-test "the tables of TOML can stand in any order" {
+test "the tables of TOML can stand in any order" { provide { std.tasks.PoolTasks } {
     let text = "title = \"t\"\n[a.b]\nx = 1\n[[list]]\nname = \"one\"\n[list.sub]\ny = 1.50\n[c]\nd.e = true\nf = {g = 1979-05-27, h = [1_000, 0xFF]}\n[a]\nq = '''p'''\nz = \"\"\"\nq\\\n  r\"\"\"\n[[list]]\nname = 'C:\\x'\n"
     let whole = text_of("/a.toml", text)?
     for (path, want) in [(".a", "object, 1x; holds: .b .q .z"), (".a.q", "string, 1x: \"p\""), (".a.b.x", "number, 1x: 1"), (".a.z", "string, 1x: \"qr\""), (".list[]", "object, 2x; holds: .name .sub"), (".list[].name", "string, 2x: \"one\" 1x, \"C:\\\\x\" 1x"), (".list[].sub.y", "number, 1x: 1.50"), (".c.d.e", "boolean, 1x: true"), (".c.f.g", "string, 1x: \"1979-05-27\""), (".c.f.h[]", "number, 2x: 1_000 1x, 0xFF 1x")] {
         assert line(whole, path) == want
     }
     assert refused("/a.toml", "a = 1\na = 2\n", Ask { file: "" })?.starts_with("refused: Line 2 cannot be read")
-}
+} }
 
-test "a file without data is no fault, unless its format wants data" {
+test "a file without data is no fault, unless its format wants data" { provide { std.tasks.PoolTasks } {
     for (name, text) in [("/a.yaml", "# nothing\n"), ("/a.yml", ""), ("/a.jsonl", "")] { assert text_of(name, text)? == "There is no data here.\n" }
     assert refused("/a.json", "", Ask { file: "" })? == "refused: The file is empty."
     assert refused("/a.txt", "a", Ask { file: "" })?.contains("has no extension that this program reads")
-}
+} }
 
-test "a key path can be written short, and from the end" {
+test "a key path can be written short, and from the end" { provide { std.tasks.PoolTasks } {
     let text = "{\"a-b\": [{\"c d\": 1}, {\"c d\": 2}], \"é\": {\"x\": 3}}"
     for path in ["a-b[0][\"c d\"]", ".a-b[0]['c d']", ".[\"a-b\"][0].\"c d\"", "a-b[-2].'c d'"] {
         assert text_of("/a.json", text, path)? == ".[\"a-b\"][${if path.contains("-2") { "-2" } else { "0" }}][\"c d\"]  number, 1x: 1\n"
@@ -89,44 +89,44 @@ test "a key path can be written short, and from the end" {
     for (path, at) in [(".a b", 4u64), ("a[", 3), ("a[x]", 3), ("a['b]", 3), (".a | ", 6), ("a*", 2), ("keys | length", 8)] {
         assert refused("/a.json", text, Ask { file: "", key_path: path.clone() })?.ends_with("at character $at.")
     }
-}
+} }
 
 priv fn many(line_of: fn(u64) -> str) -> str { let out = ""; for i in 0..40u64 { out.push(line_of(i)); out.push("\n") }; out }
 
-test "a number, a boolean, or a field inside tells kinds apart if no text does" {
+test "a number, a boolean, or a field inside tells kinds apart if no text does" { provide { std.tasks.PoolTasks } {
     let number = many({ i => if i % 2 == 0 { "{\"op\": 1, \"a\": $i}" } else { "{\"op\": 2, \"b\": $i}" } })
-    assert line(text_of("/a.jsonl", number)?, ".").starts_with("object, 40x; 2 kinds by .op")
+    assert text_of("/a.jsonl", number)?.starts_with("40 records, one on each line, of 2 kinds by .op, which is a guess.")
     let inside = many({ i => if i % 2 == 0 { "{\"h\": {\"is\": \"q\"}, \"a\": $i}" } else { "{\"h\": {\"is\": \"r\"}, \"b\": $i}" } })
-    assert line(text_of("/a.jsonl", inside)?, ".").starts_with("object, 40x; 2 kinds by .h.is")
+    assert text_of("/a.jsonl", inside)?.contains(" of 2 kinds by .h.is, which is a guess.")
     let text = many({ i => if i % 2 == 0 { "{\"op\": 1, \"is\": \"q\", \"a\": $i}" } else { "{\"op\": 2, \"is\": \"r\", \"b\": $i}" } })
-    assert line(text_of("/a.jsonl", text)?, ".").starts_with("object, 40x; 2 kinds by .is")
+    assert text_of("/a.jsonl", text)?.contains(" of 2 kinds by .is, which is a guess.")
     let missing = many({ i => if i % 20 > 0 { "{\"code\": ${i % 2}, \"n\": $i${if i % 2 == 0 { ", \"a\": 1" } else { "" }}}" } else { "{\"b\": $i}" } })
-    assert line(text_of("/a.jsonl", missing)?, ".") == "object, 40x; holds: .b .code .n .a"
-}
+    assert text_of("/a.jsonl", missing)?.contains(" No field tells kinds apart.")
+} }
 
-test "a number behind a point is a key, or an item of a list if there is no such key" {
+test "a number behind a point is a key, or an item of a list if there is no such key" { provide { std.tasks.PoolTasks } {
     let text = "{\"list\": [[{\"a\": 1}]], \"object\": {\"0\": {\"a\": 2}}}"
     for (path, want) in [("list.0.0.a", ".list[0][0].a  number, 1x: 1\n"), ("object.0.a", ".object[\"0\"].a  number, 1x: 2\n")] { assert text_of("/a.json", text, path)? == want }
     for path in ["list[\"0\"]", "list.1", "other.0"] { assert refused("/a.json", text, Ask { file: "", key_path: path.clone() })?.starts_with("refused: The file has nothing at $path.") }
-}
+} }
 
-test "the names of an object that was asked for are listed once more only if its line leaves some out" {
+test "the names of an object that was asked for are listed once more only if its line leaves some out" { provide { std.tasks.PoolTasks } {
     let wide = "{\"o\": {"
     for i in 0..90 { wide.push("\"the_name_$i\": ${if i % 3 == 0 { "1" } else { "\"a\"" }}, ") }
     wide.push("\"last\": [1]}}")
     let whole = text_of("/a.json", wide, ".o")?
     assert line(whole, ".o").ends_with(" more") && whole.contains("its names: .the_name_0 ") && whole.contains(" .last\n")
     assert !text_of("/a.json", "{\"o\": {\"a\": 1}}", ".o")?.contains("its names")
-}
+} }
 
-test "an alias that stands for nothing, or for what it stands in, is refused by its name" {
+test "an alias that stands for nothing, or for what it stands in, is refused by its name" { provide { std.tasks.PoolTasks } {
     for (text, want) in [("one: &a 1\n---\ntwo: *a\n", "the alias *a has no anchor above it in its document"), ("? *b\n: 1\n", "the alias *b has no anchor above it in its document"), ("a: &x\n  b: [*x]\n", "the alias *x stands inside the value that it stands for"), ("a:\n  <<: &x\n    b: 1\n    <<: *x\n", "the alias *x stands inside the value that it stands for")] {
         assert refused("/a.yaml", text, Ask { file: "" })? == "refused: The file cannot be read: $want."
     }
     assert told("/a.yaml", "a: &x {c: 1}\nb: &y {c: 2}\nm:\n  <<: *x\n  <<: *y\n", Ask { file: "" })?.notes == ["Line 5 has a key, or a second <<, that its object has already."]
-}
+} }
 
-test "a text in JSON has faults of its own" {
+test "a text in JSON has faults of its own" { provide { std.tasks.PoolTasks } {
     let long = std.bytes.of_str("{\"a\": \"caf")
     long.push_byte(0xe9)
     long.push_str("\"}\n")
@@ -137,18 +137,18 @@ test "a text in JSON has faults of its own" {
     for (text, want) in [("{\"a\": \"x\\qy\"}", "one of \" \\ / b f n r t u after \\"), ("{\"a\": \"x\n\"}", "a second \" in the same line"), ("{\"a\": \"x\r\n\"}", "a second \" in the same line"), ("{\"a\": \"x", "a second \""), ("{\"a\": \"x\ty\"}", "an escape such as \\t instead of a control character"), ("{a: 1}", "a key in quotes"), ("{\"a\": NaN}", "a value")] {
         assert refused("/a.json", text, Ask { file: "" })? == "refused: Line 1 cannot be read: expected $want."
     }
-}
+} }
 
-test "a line of a log that ends inside a text says so, also with the line ends of Windows" {
+test "a line of a log that ends inside a text says so, also with the line ends of Windows" { provide { std.tasks.PoolTasks } {
     assert told("/a.jsonl", "{\"a\": 1}\r\n{\"a\": \"us\r\n", Ask { file: "" })?.notes == ["Line 2 is left out, because it cannot be read: expected a second \" in the same line, at column 10."]
-}
+} }
 
-test "a number behind a point can be an item in one step and a name in the next" {
+test "a number behind a point can be an item in one step and a name in the next" { provide { std.tasks.PoolTasks } {
     let text = "{\"items\": [{\"responses\": {\"200\": {\"d\": \"x\"}}}]}"
     assert line(text_of("/a.json", text, "items.0.responses.200")?, ".items[0].responses[\"200\"].d") == "string, 1x: \"x\""
-}
+} }
 
-test "a number in a key path that fits items and names is about the first kind, and says so" {
+test "a number in a key path that fits items and names is about the first kind, and says so" { provide { std.tasks.PoolTasks } {
     let found = told("/a.json", "[[\"b\", \"c\"], {\"0\": \"a\"}, {\"0\": \"d\"}]", Ask { file: "", key_path: ".[].0" })?
     assert found.text == ".[][0]  string, 1x: \"b\"\n"
     assert found.notes == ["A number behind a point in this key path fits items of lists and names of objects. This outline is about the items. For the names, write [\"0\"] there."]
@@ -156,15 +156,15 @@ test "a number in a key path that fits items and names is about the first kind, 
     assert names.text == ".[][\"0\"]  string, 2x: \"a\" 1x, \"d\" 1x\n"
     assert names.notes[0].ends_with("This outline is about the names. For the items, write [0] there.")
     assert told("/a.json", "[[1], [2]]", Ask { file: "", key_path: ".[].0" })?.notes == []
-}
+} }
 
-test "a value in select(...) fits however the file writes it" {
+test "a value in select(...) fits however the file writes it" { provide { std.tasks.PoolTasks } {
     assert line(text_of("/a.jsonl", "{\"t\": \"\\u00e9\", \"k\": 1}\n{\"t\": \"e\", \"k\": 2}\n", "select(.t == \"é\").k")?, "select(.t == \"é\").k") == "number, 1x: 1"
     assert line(text_of("/a.jsonl", "{\"t\": 1.0, \"k\": 1}\n{\"t\": 2, \"k\": 2}\n", "select(.t == 1).k")?, "select(.t == 1).k") == "number, 1x: 1"
     assert refused("/a.jsonl", "{\"t\": \"1\", \"k\": 1}\n", Ask { file: "", key_path: "select(.t == 1).k" })?.contains("has nothing at")
-}
+} }
 
-test "every path of a kind is a key path, also for numbers and types that JSON does not write that way" {
+test "every path of a kind is a key path, also for numbers and types that JSON does not write that way" { provide { std.tasks.PoolTasks } {
     let text = ""
     for i in 0..30 { text.push("- {mode: 0o644, a$i: 1, b: 1}\n- {mode: 0o755, c: 1}\n- {mode: +.inf, d: 1}\n- {mode: {x: 1}, e: 1}\n- {mode: [1], f: 1}\n") }
     let whole = told("/a.yaml", text, Ask { file: "", by: ".mode" })?.text
@@ -173,33 +173,33 @@ test "every path of a kind is a key path, also for numbers and types that JSON d
         assert line(whole, path).starts_with("30x; holds: .")
         assert line(text_of("/a.yaml", text, path)?, path).starts_with("object, 30x")
     }
-}
+} }
 
-test "many mappings can merge the same one" {
+test "many mappings can merge the same one" { provide { std.tasks.PoolTasks } {
     let shared = "base: &base {"
     for i in 0..200 { shared.push(if i == 0 { "k0: 0" } else { ", k$i: $i" }) }
     shared.push("}\n")
     for i in 0..5_000 { shared.push("m$i: {<<: *base, own: $i}\n") }
     assert line(text_of("/a.yaml", shared, ".m4999.k199")?, ".m4999.k199") == "number, 1x: 199"
-}
+} }
 
-test "a key << with a tag of its own merges nothing, and an alias behind a merge key needs an anchor" {
+test "a key << with a tag of its own merges nothing, and an alias behind a merge key needs an anchor" { provide { std.tasks.PoolTasks } {
     for tag in ["!!str", "!own", "!"] { assert line(text_of("/a.yaml", "a: {$tag <<: {x: 1}}\n")?, ".a") == "object, 1x; holds: .[\"<<\"]" }
     assert line(text_of("/a.yaml", "a: {!!merge <<: {x: 1}}\n")?, ".a") == "object, 1x; holds: .x"
     for value in ["*gone", "{b: [*gone]}"] {
         assert refused("/a.yaml", "a: 1\n<<: {a: $value}\n", Ask { file: "" })?.contains("the alias *gone has no anchor above it")
     }
-}
+} }
 
-test "a number is one kind however it is written" {
+test "a number is one kind however it is written" { provide { std.tasks.PoolTasks } {
     let text = ""
     for i in 0..10 { text.push("{\"t\": 1, \"a\": $i}\n{\"t\": 1.0, \"b\": $i}\n{\"t\": 2, \"c\": $i}\n") }
     let whole = told("/a.jsonl", text, Ask { file: "", by: ".t" })?.text
-    assert line(whole, "select(.t == 1)") == "20x; holds: .a .b"
+    assert block(whole, "select(.t == 1)") == "select(.t == 1)  20x\n  10x in lines 1 to 28: {\"t\":1,\"a\":0}\n  10x in lines 2 to 29: {\"t\":1.0,\"b\":0}"
     assert line(text_of("/a.jsonl", text, "select(.t == 1)")?, "select(.t == 1)").starts_with("object, 20x")
-}
+} }
 
-test "a part of a YAML file is found however deep it is" {
+test "a part of a YAML file is found however deep it is" { provide { std.tasks.PoolTasks } {
     let text = "${std.text.repeat("[", 100)}1${std.text.repeat("]", 100)}\n"
     let found = told("/a.yaml", text, Ask { file: "", key_path: std.text.repeat("[0]", 99) })?
     assert found.text.ends_with("[]  number, 1x: 1\n")
@@ -208,64 +208,65 @@ test "a part of a YAML file is found however deep it is" {
     let chained = "l0: &l0 [1]\n"
     for i in 1..600 { chained.push("l$i: &l$i [*l${i - 1}]\n") }
     assert refused("/a.yaml", chained, Ask { file: "" })? == "refused: The file cannot be read: its aliases and merge keys make more than 500 levels."
-}
+} }
 
-test "a number in YAML is what yq takes for one" {
+test "a number in YAML is what yq takes for one" { provide { std.tasks.PoolTasks } {
     for text in ["1_000", "1_0.5", "-0x1F", "0X1F", "+0x1", "0b11", "-0b11", "017", "0o17", "0O17", "0xffffffffffffffff", "-0x8000000000000000", "1_", ".5", "1.", "1e+3", "1.e3", "+.5", "1e3", "0x_1", "089", "99999999999999999999999", "-0", ".inf", "-.INF", ".nan"] {
         assert line(text_of("/a.yaml", "v: $text\n")?, ".v") == "number, 1x: $text"
     }
     for text in ["0x1234567890abcdef1234", "-0x8000000000000001", "_1", "._5", "0x", "1:30", "12e", "0b12", "1.5.2", "1,000", "inf", "0x1p4", "1e400", "0x+7", "-0o+7", "1-2", "-a", "2001-01-01"] {
         assert line(text_of("/a.yaml", "v: $text\n")?, ".v") == "string, 1x: \"$text\""
     }
-}
+} }
 
-test "a text that is written in two ways is one value" {
+test "a text that is written in two ways is one value" { provide { std.tasks.PoolTasks } {
     let text = ""
     for _ in 0..30 { text.push("{\"type\": \"a/\u{e9}\", \"x\": 1}\n{\"type\": \"a\\/\\u00e9\", \"y\": 1}\n{\"type\": \"b\\n\", \"z\": 1}\n") }
     let whole = told("/a.jsonl", text, Ask { file: "", by: ".type" })?.text
-    assert line(whole, ".type") == "string, 90x: \"a/\u{e9}\" 60x, \"b\\n\" 30x"
-    assert line(whole, "select(.type == \"a/\u{e9}\")").starts_with("60x")
+    assert whole.contains(" of 2 kinds by .type.")
+    assert block(whole, "select(.type == \"a/\u{e9}\")") == "select(.type == \"a/\u{e9}\")  60x\n  30x in lines 1 to 88: {\"type\":\"a/\u{e9}\",\"x\":1}\n  30x in lines 2 to 89: {\"type\":\"a/\u{e9}\",\"y\":1}"
+    assert line(told("/a.jsonl", text, Ask { file: "", key_path: ".type" })?.text, ".type") == "string, 90x: \"a/\u{e9}\" 60x, \"b\\n\" 30x"
     // Half a character is none, so it stays as the file has it
     assert line(text_of("/a.json", "{\"a\": \"x\\ud800\"}")?, ".a") == "string, 1x: \"x\\ud800\""
-}
+} }
 
-test "the line of a repeated key is given only for the whole file, because it may stand in another part" {
+test "the line of a repeated key is given only for the whole file, because it may stand in another part" { provide { std.tasks.PoolTasks } {
     let text = "a:\n  c: 1\n  c: 2\nb:\n  d: 1\n  d: 2\n"
     assert told("/a.yaml", text, Ask { file: "", key_path: "b" })?.notes == [".b.d is there twice in one object."]
     assert told("/a.yaml", "ok: 9\n---\na: 1\na: 2\n", Ask { file: "", document: .Some(0) })?.notes == []
-}
+} }
 
-test "a text of many lines at the left edge is read as a whole" {
+test "a text of many lines at the left edge is read as a whole" { provide { std.tasks.PoolTasks } {
     let text = "k: \"a"
     for i in 0..150 { text.push("\nline$i") }
     text.push("\"\nb: 2\n")
     assert line(text_of("/a.yaml", text)?, ".b") == "number, 1x: 2"
-}
+} }
 
-test "the first lines without JSON are named, and the others counted" {
+test "the first lines without JSON are named, and the others counted" { provide { std.tasks.PoolTasks } {
     let notes = told("/a.jsonl", "${"x\n".repeat(1000)}{\"a\": 1}\n", Ask { file: "" })?.notes
     assert notes.len() == 6
     assert notes[4].starts_with("Line 5 is left out")
     assert notes[5] == "995 further lines are left out for such reasons."
-}
+} }
 
-test "a key path that escapes a point with a backslash is refused, and not read as a name" {
+test "a key path that escapes a point with a backslash is refused, and not read as a name" { provide { std.tasks.PoolTasks } {
     assert refused("/a.json", "{\"a.b\": 1}", Ask { file: "", key_path: "a\\.b" })?.contains("at character 2")
-}
+} }
 
-test "a part that is not found says which lines could not be read" {
+test "a part that is not found says which lines could not be read" { provide { std.tasks.PoolTasks } {
     assert refused("/a.jsonl", "x\ny\n", Ask { file: "", key_path: "a" })?.ends_with(" 2 lines cannot be read, the first is line 1: expected a value, at column 1.")
-}
+} }
 
-test "a mapping or a list as a key is named as what it is" {
+test "a mapping or a list as a key is named as what it is" { provide { std.tasks.PoolTasks } {
     let a = told("/a.yaml", "name: {{ .Values.name }}\n? [1]\n: 2\n", Ask { file: "" })?
     assert line(a.text, ".name") == "object, 1x; holds: .[\"{...}\"]"
     assert line(a.text, ".[\"[...]\"]") == "number, 1x: 2"
     assert a.notes.len() == 1 && a.notes[0].starts_with("A key {...} or [...] is itself")
     assert told("/a.yaml", "'{...}': 1\n", Ask { file: "" })?.notes.is_empty()
-}
+} }
 
-test "names that are data have examples, and all of them stand in the answer about their object" {
+test "names that are data have examples, and all of them stand in the answer about their object" { provide { std.tasks.PoolTasks } {
     let options = "{\"all\": {"
     let servers = "{\"$$schema\": \"a\""
     for i in 0..30 { options.push("${if i > 0 { ", " } else { "" }}\"option$i\": ${i % 3 == 0}"); servers.push(", \"s $i\": {\"port\": $i}") }
@@ -276,37 +277,36 @@ test "names that are data have examples, and all of them stand in the answer abo
     let whole = text_of("/a.json", servers)?
     assert line(whole, ".") == "object, 1x; holds: .[\"$$schema\"], and 30 names that are data, such as .[\"s 0\"] .[\"s 1\"] .[\"s 2\"], described as .[]"
     assert line(whole, ".[]").starts_with("object, 30x; holds: .port")
-}
+} }
 
-test "a file named .json with a value on each line is read as lines, and no other is" {
+test "a file named .json with a value on each line is read as lines, and no other is" { provide { std.tasks.PoolTasks } {
     let a = told("/a.json", "{\"a\": 1}\n\n{\"a\": 2}\n{\"a\"\n", Ask { file: "" })?
-    assert line(a.text, ".a") == "number, 2x: 1 1x, 2 1x"
+    assert block(a.text, ".") == ".  2x\n  2x in lines 1 to 3: {\"a\":1}"
     assert a.notes.len() == 2 && a.notes[0].starts_with("Line 4 is left out") && a.notes[1].contains("read as JSON Lines")
     for (text, at) in [("{\"a\": 1} {\"a\": 2}\n", 1u64), ("{\n\"a\": 1\n}\n{\n\"a\": 2\n}\n", 4), ("{\"a\": 1}}", 1), ("[1]\n]\n", 2)] {
         assert refused("/a.json", text, Ask { file: "" })? == "refused: Line $at cannot be read: expected the end of the file after its first value."
     }
-}
+} }
 
-test "a file named .json is read as lines also if its first line is longer than a piece" {
+test "a file named .json is read as lines also if its first line is longer than a piece" { provide { std.tasks.PoolTasks } {
     // The second value comes after pieces of the first one were counted, and none of them may count twice
     let a = told("/a.json", "${long_list("{\"a\": ", "0")}}\n{\"b\": 1}\n{\"b\": 2}\n", Ask { file: "" })?
-    assert line(a.text, ".") == "object, 3x; holds: .a .b"
-    assert line(a.text, ".a[].id").starts_with("number, 60000x")
-    assert line(a.text, ".b") == "number, 2x (of 3): 1 1x, 2 1x"
+    assert a.text.starts_with("3 records, one on each line.")
+    assert block(a.text, ".").contains("\n  1x in line 1: {\"a\":[") && block(a.text, ".").ends_with("\n  2x in lines 2 to 3: {\"b\":1}")
     assert a.notes.len() == 1 && a.notes[0].contains("read as JSON Lines")
-}
+} }
 
-test "what no format allows is refused with its line" {
+test "what no format allows is refused with its line" { provide { std.tasks.PoolTasks } {
     for (name, text, why) in [
         ("/a.toml", "[a]\nb = 18446744073709551616\n", "Line 2 cannot be read: integer out of range"), ("/a.toml", "a=1\rb=2\n", "Line 1 cannot be read: ")
         ("/a.yaml", "name: AT&T\nbad: [\n", "Line 3 cannot be read: "), ("/a.json", "{\"a\": // why\n}", "Line 2 cannot be read: expected a value.")
         ("/a.jsonl", "x\ny\n", "Line 1 cannot be read: expected a value")
     ] { assert refused(name, text, Ask { file: "" })?.starts_with("refused: $why") }
-}
+} }
 /// The schema that a file names itself
-priv fn named(name: str, text: str, move ask: Ask) -> str fails { Refused, std.sys.IoError } { told(name, text, move ask)?.names ?? "nothing" }
+priv fn named(name: str, text: str, move ask: Ask) -> str needs { std.tasks.Tasks } fails { Refused, std.sys.IoError } { told(name, text, move ask)?.names ?? "nothing" }
 
-test "a file names its schema with a key at its top level, or with a comment at its top" {
+test "a file names its schema with a key at its top level, or with a comment at its top" { provide { std.tasks.PoolTasks } {
     for (name, text) in [
         ("/a.json", "{\"rows\": [1, 2], \"$$schema\": \"./a b.json\"}"), ("/a.jsonc", "// one\n{\"$$schema\": \"./a b.json\",}"), ("/a.json", "\u{feff}{\"\\u0024s\\u0063hema\": \"./a\\u0020b.json\"}")
         ("/a.toml", "rows = [1, 2]\n\"$$schema\" = \"./a b.json\"\n"), ("/a.toml", "\"$$schem\\U00000061\" = './a b.json'\n")
@@ -319,38 +319,38 @@ test "a file names its schema with a key at its top level, or with a comment at 
         ("/a.yml", "%YAML 1.2\n--- ## YAML-language-server : $$Schema: none\na: 1\n"), ("/a.yaml", "# $$schema: none"), ("/a.yaml", "#\t$$SCHEMA:none\n# $$schema: other\na: 1\n")
         ("/a.yaml", "#\u{a0}$$schema:\u{a0}none\u{a0}\na: 1\n"), ("/a.toml", "#:schema\u{a0}none\u{3000}two\n")
     ] { assert named(name, text, Ask { file: "" })? == "none" }
-}
+} }
 
-test "what stands elsewhere in a file names no schema for it" {
+test "what stands elsewhere in a file names no schema for it" { provide { std.tasks.PoolTasks } {
     for (name, text) in [
         ("/a.json", "{\"rows\": [{\"$$schema\": \"x\"}], \"$$schemas\": \"x\", \"a\": {\"$$schema\": \"x\"}}"), ("/a.json", "[{\"$$schema\": \"x\"}]"), ("/a.json", "{\"$$schema\": {\"$$schema\": \"x\"}}"), ("/a.json", "{\"$$schema\": 1}")
         ("/a.jsonl", "{\"$$schema\": \"x\"}\n"), ("/a.json", "{\"$$schema\": \"x\"}\n{\"$$schema\": \"x\"}\n")
         ("/a.toml", "[a]\n\"$$schema\" = 'x'\n"), ("/a.toml", "a = 1\n#:schema x\n"), ("/a.toml", "#:schemas x\n#:schema\n# $$schema: x\n"), ("/a.toml", "a = '''\n#:schema x\n'''\n"), ("/a.toml", "\"$$schema\" = 1979-05-27\n"), ("/a.toml", "##:schema x\n# #:schema x\n")
         ("/a.yaml", "a: |\n  # yaml-language-server: $$schema=x\n"), ("/a.yaml", "a: 1\n# $$schema: x\n"), ("/a.yaml", "# see $$schema: x\n#$$schema: x\n# yaml-language-server $$schema=x\n# yaml-language-server: $$schema=\na: 1\n"), ("/a.yaml", "a: 1\n---\n$$schema: x\n"), ("/a.yaml", "[$$schema: x]\n"), ("/a.yaml", "---\nnull\n---\n$$schema: x\n"), ("/a.yaml", "--- \"\"\n---\n$$schema: x\n"), ("/a.yaml", "--- !!null\n---\n$$schema: x\n")
     ] { assert named(name, text, Ask { file: "" })? == "nothing" }
-}
+} }
 
-test "a text that is too long for the address of a schema names none" {
+test "a text that is too long for the address of a schema names none" { provide { std.tasks.PoolTasks } {
     let long = "x".repeat(70_000)
     for (name, text) in [("/a.json", "{\"$$schema\": \"$long\"}"), ("/a.yaml", "$$schema: $long\n"), ("/a.yaml", "# $$schema: $long\na: 1\n"), ("/a.toml", "#:schema $long\n"), ("/a.yaml", "# $$schema: $long$$schema=x\na: 1\n")] { assert named(name, text, Ask { file: "" })? == "nothing" }
-}
+} }
 
-test "of several keys that name a schema, the last one counts" {
+test "of several keys that name a schema, the last one counts" { provide { std.tasks.PoolTasks } {
     for (name, text) in [("/a.json", "{\"$$schema\": \"a\", \"$$schema\": \"b\"}"), ("/a.yaml", "$$schema: a\n$$schema: b\n")] { assert named(name, text, Ask { file: "" })? == "b" }
     for (name, text) in [("/a.json", "{\"$$schema\": \"a\", \"$$schema\": 1}"), ("/a.yaml", "$$schema: a\n$$schema: 1\n")] { assert named(name, text, Ask { file: "" })? == "nothing" }
-}
+} }
 
-test "a part of a file, a later page, and another document name the schema of the whole file" {
+test "a part of a file, a later page, and another document name the schema of the whole file" { provide { std.tasks.PoolTasks } {
     let long = ""
     for i in 0..300 { long.push("\"a long name of a key $i\": ${if i % 2 == 0 { "1" } else { "[true]" }}, ") }
     assert named("/a.json", "{$long\"$$schema\": \"x\"}", Ask { file: "", page: 2 })? == "x"
     for (name, text) in [("/a.json", "{\"$$schema\": \"x\", \"a\": 1}"), ("/a.yaml", "$$schema: x\na: 1\n"), ("/a.toml", "'$$schema' = 'x'\na = 1\n")] { assert named(name, text, Ask { file: "", key_path: "a" })? == "x" }
     assert named("/a.yaml", "$$schema: x\n---\na: 1\n", Ask { file: "", document: .Some(1) })? == "x"
-}
+} }
 
-test "a name is found wherever it stands in a file of several pieces" {
+test "a name is found wherever it stands in a file of several pieces" { provide { std.tasks.PoolTasks } {
     assert named("/a.json", "${long_list("{\"$$schema\": \"x\", \"a\": ", "{\"$$schema\": \"y\"}")}}", Ask { file: "" })? == "x"
     assert named("/a.json", "${long_list("{\"a\": ", "{\"$$schema\": \"y\"}")}, \"$$schema\": \"x\"}", Ask { file: "" })? == "x"
     // The second value shows only after the first pieces that this is JSON Lines
     assert named("/a.json", "${long_list("{\"$$schema\": \"x\", \"a\": ", "0")}}\n{\"b\": 1}\n", Ask { file: "" })? == "nothing"
-}
+} }

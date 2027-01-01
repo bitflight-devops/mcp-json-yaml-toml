@@ -1,7 +1,7 @@
 namespace jyt.schema
 
 /// What is shown of a schema that holds `text`: the part itself, the outline, or why there is neither
-priv fn seen(name: str, text: str, key_path: str = "", page: u64 = 1) -> str fails { std.sys.IoError } {
+priv fn seen(name: str, text: str, key_path: str = "", page: u64 = 1) -> str needs { std.tasks.Tasks } fails { std.sys.IoError } {
     provide { std.sys.MemFs } {
         std.sys.Fs.write(name, std.bytes.of_str(text))?
         try {
@@ -14,7 +14,7 @@ priv fn seen(name: str, text: str, key_path: str = "", page: u64 = 1) -> str fai
     }
 }
 
-test "a short schema is shown as JSON, whatever its format" {
+test "a short schema is shown as JSON, whatever its format" { provide { std.tasks.PoolTasks } {
     assert seen("a.json", "{\"type\": \"object\", // why\n \"x\": [1.50, null, {}, [], true]}")? == "{\"type\":\"object\",\"x\":[1.50,null,{},[],true]}"
     assert seen("a.yaml", "type: object\nrequired: [a, 'b\"']\n")? == "{\"type\":\"object\",\"required\":[\"a\",\"b\\\"\"]}"
     assert seen("a.toml", "type = \"object\"\n[properties.a]\nminimum = 3\n")? == "{\"type\":\"object\",\"properties\":{\"a\":{\"minimum\":3}}}"
@@ -22,9 +22,9 @@ test "a short schema is shown as JSON, whatever its format" {
     assert seen("a.schema", "{\"type\": \"object\" // why\n}")? == "{\"type\":\"object\"}"
     assert seen("a.jsonl", "{\"type\": \"object\"}\n")? == "{\"type\":\"object\"}"
     assert seen("a.json", "false")? == "false"
-}
+} }
 
-test "a key path leads to one part" {
+test "a key path leads to one part" { provide { std.tasks.PoolTasks } {
     let text = "{\"a\": {\"b c\": [10, 20, 30], \"0\": \"zero\"}, \"s\": \"text\"}"
     assert seen("a.json", text, ".a[\"b c\"][1]")? == "20"
     assert seen("a.json", text, "a['b c'][-1]")? == "30"
@@ -38,9 +38,9 @@ test "a key path leads to one part" {
     assert seen("a.json", text, ".a b")?.starts_with("refused: The key path .a b cannot be read: ")
     // Each path of an outline is a key path, also one that fits several parts
     assert seen("a.json", text, ".a[\"b c\"][]")?.contains(".a[\"b c\"][]  number, 3x")
-}
+} }
 
-test "a long part has an outline, and what it says about itself" {
+test "a long part has an outline, and what it says about itself" { provide { std.tasks.PoolTasks } {
     let long = std.text.repeat("é", 1_200)
     let names = std.text.join(["\"name $i\"" for i in 0..1_000], ", ")
     let text = "{\"a\": {\"title\": \"A\", \"description\": \"<$long>\", \"enum\": [$names]}, \"b\": 1}"
@@ -50,23 +50,23 @@ test "a long part has an outline, and what it says about itself" {
     assert seen("a.json", text, ".b")? == "1"
     assert seen("a.json", text, ".b", 2)? == "refused: There is no page 2. The last one is 1."
     assert seen("a.json", text, ".a", 9)? == "refused: There is no page 9. The last one is 1."
-}
+} }
 
-test "the limit counts characters and not bytes" {
+test "the limit counts characters and not bytes" { provide { std.tasks.PoolTasks } {
     let quoted = std.text.repeat("é", 9_500 - 2)
     assert seen("a.json", "{\"a\": \"$quoted\"}", ".a")? == "\"$quoted\""
     assert seen("a.json", "{\"a\": \"${quoted}e\"}", ".a")?.starts_with("outline: ")
-}
+} }
 
-test "a part with more levels than a reply can have has an outline" {
+test "a part with more levels than a reply can have has an outline" { provide { std.tasks.PoolTasks } {
     for (levels, shown) in [(200u64, true), (201, false)] {
         let value = "${std.text.repeat("[", levels)}${std.text.repeat("]", levels)}"
         let whole = seen("a.json", "{\"a\": $value}", ".a")?
         assert if shown { whole == value } else { whole.starts_with("outline: ||.a  list, 1x") }
     }
-}
+} }
 
-test "what JSON would hide has an outline" {
+test "what JSON would hide has an outline" { provide { std.tasks.PoolTasks } {
     assert seen("a.json", "{\"x\": {\"a\": 1, \"\\u0061\": 2}}")?.contains(".x.a is there twice in one object")
     assert seen("a.json", "{\"x\": {\"a\": 1}, \"y\": {\"a\": 2}}")? == "{\"x\":{\"a\":1},\"y\":{\"a\":2}}"
     assert seen("a.json", "{\"a\": {\"b\": 1}, \"a\": {\"b\": 2}}", ".a.b")?.contains(".a.b  number, 2x")
@@ -75,9 +75,9 @@ test "what JSON would hide has an outline" {
     assert seen("a.json", "{\"maximum\": -1e400}")?.contains(".maximum  number, 1x: -1e400")
     // A reply cannot have half of a surrogate pair
     assert seen("a.json", "{\"x\": \"\\ud800\"}")? == "{\"x\":\"\u{fffd}\"}"
-}
+} }
 
-test "a file without a schema is not the fault of the key path" {
+test "a file without a schema is not the fault of the key path" { provide { std.tasks.PoolTasks } {
     for (name, text, why) in [
         ("a.json", "[1]", "It is not a schema: "), ("a.json", "\"object\"", "It is not a schema: "), ("a.json", "", "The schema is empty."),
         ("a.json", "{\"a\":\n x", "Line 2 cannot be read: "), ("a.json", "{}\n{}", "Line 2 cannot be read: "), ("a.jsonl", "{}\n{}\n", "Line 2 cannot be read: "),
@@ -87,4 +87,4 @@ test "a file without a schema is not the fault of the key path" {
         let why = try { show(jyt.outline.Ask { file: "none.json" })?.value } catch { Unusable { text } => text, jyt.outline.Refused { text, .. } => "refused: $text" }
         assert why == "none.json cannot be opened or read."
     }
-}
+} }

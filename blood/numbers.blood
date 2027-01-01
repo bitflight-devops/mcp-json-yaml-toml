@@ -1,0 +1,99 @@
+/// Which of two numbers is larger, as they stand in a file. None is parsed, so a long ID stays exact.
+namespace jyt.numbers
+
+/// Where the whole part of a number ends, or `EXPONENT` if it has an exponent
+priv const EXPONENT: u64 = 0xffff_ffff
+
+@inline
+priv fn whole(t: [u8]) -> u64 {
+    let point = t.len
+    for i in 0..t.len {
+        if t[i] == '.' { point = i } else if t[i] > '9' { return EXPONENT }
+    }
+    point
+}
+
+priv fn fraction(t: [u8], point: u64) -> [u8] from { t } {
+    let end = t.len
+    while end > point + 1 && t[end - 1] == '0' { end -= 1 }
+    t[std.num.min(point + 1, end)..end]
+}
+
+pub fn compare(a: [u8], b: [u8]) -> std.Ordering {
+    let below = a[0] == '-'
+    if below != (b[0] == '-') { return if below { .Less } else { .Greater } }
+    if below { return compare(b[1..], a[1..]) }
+    let x = whole(a)
+    let y = whole(b)
+    if x == EXPONENT || y == EXPONENT {
+        let p = std.num.parse_f64(std.text.from_utf8_lossy(a)) ?? 0.0
+        let q = std.num.parse_f64(std.text.from_utf8_lossy(b)) ?? 0.0
+        return if p < q { .Less } else if p > q { .Greater } else { .Equal }
+    }
+    if x != y { return if x < y { .Less } else { .Greater } }
+    let first = std.bytes.cmp(a[0..x], b[0..x])
+    if first is .Equal { std.bytes.cmp(fraction(a, x), fraction(b, y)) } else { first }
+}
+
+/// What a number is worth, if an `f64` can tell it from each other number of at most 15 digits.
+/// Comparing these takes a small part of the time that comparing the texts does.
+pub fn worth(t: [u8]) -> Option<f64> {
+    let digits: u64 = 0
+    let below: u64 = 0
+    let point = false
+    let start: u64 = if t[0] == '-' { 1 } else { 0 }
+    if t.len > 16 + start { return .None }
+    for i in start..t.len {
+        let c = t[i]
+        if c == '.' { point = true; continue }
+        if c > '9' { return .None }
+        digits = digits * 10 + (c - '0').to_u64()
+        if point { below += 1 }
+    }
+    if digits >= 1_000_000_000_000_000 { return .None }
+    let value = digits.to_f64() / TENS[below]
+    .Some(if start == 1 { -value } else { value })
+}
+
+priv const TENS: [f64; 17] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16]
+
+/// A number with what it is worth, as far as that is known
+pub struct Kept { pub text: std.bytes.Bytes, pub worth: Option<f64> }
+
+pub fn Kept.new() -> Kept { Kept { text: std.bytes.Bytes.new(), worth: .None } }
+
+pub fn Kept.set(mut k: Kept, text: [u8], worth: Option<f64>) { k.text.clear(); k.text.push_bytes(text); k.worth = worth }
+
+/// How another number compares with this one
+pub fn Kept.against(k: Kept, text: [u8], worth: Option<f64>) -> std.Ordering {
+    if worth is .Some(x) { if k.worth is .Some(y) { return if x < y { .Less } else if x > y { .Greater } else { .Equal } } }
+    compare(text, k.text)
+}
+
+/// The smallest and the largest number so far, as they stand in the file
+pub struct Range { pub low: Kept, pub high: Kept }
+
+pub fn Range.new() -> Range { Range { low: Kept.new(), high: Kept.new() } }
+
+pub fn Range.note(mut r: Range, text: [u8], worth: Option<f64>) {
+    if r.low.text.is_empty() { r.low.set(text, worth); r.high.set(text, worth); return }
+    if r.low.against(text, worth) is .Less { r.low.set(text, worth) } else if r.high.against(text, worth) is .Greater { r.high.set(text, worth) }
+}
+
+pub fn Range.join(mut r: Range, other: Range) { if !other.low.text.is_empty() { r.note(other.low.text, other.low.worth); r.note(other.high.text, other.high.worth) } }
+
+pub fn Range.show(r: Range) -> str {
+    let low = std.text.from_utf8_lossy(r.low.text.view_of())
+    if compare(r.low.text, r.high.text) is .Equal { low } else { "$low to ${std.text.from_utf8_lossy(r.high.text.view_of())}" }
+}
+
+test "numbers are compared by what they are worth" {
+    for (low, high) in [("9", "10"), ("-10", "-9"), ("-1", "0"), ("1.45", "1.5"), ("1", "1.01"), ("9007199254740993", "9007199254740994"), ("2e1", "21"), ("19", "2E1")] {
+        assert compare(low, high) is .Less
+        assert compare(high, low) is .Greater
+        if worth(low) is .Some(x) { if worth(high) is .Some(y) { assert x < y } }
+    }
+    for (a, b) in [("1", "1.0"), ("1.50", "1.5"), ("10", "1e1")] { assert compare(a, b) is .Equal }
+    for t in ["9007199254740993", "2e1", "0.1234567890123456"] { assert worth(t) is .None }
+    assert (worth("-12.50") ?? 0.0) == -12.5
+}

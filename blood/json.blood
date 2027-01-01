@@ -32,6 +32,8 @@ pub struct Reader {
     /// The first lines that cannot be read, and how many there are in all
     pub broken: Vec<Broken>
     pub broken_count: u64
+    /// How many lines began in the part that was read, if the file has one value on each line
+    pub count: u64
     /// The same as in `jyt.source.Source`
     pub names: Option<str>
     priv open: Vec<Open>
@@ -44,7 +46,7 @@ pub struct Reader {
 }
 
 pub fn Reader.new(lines: bool) -> Reader {
-    Reader { lines, broken: [], broken_count: 0, names: .None, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
+    Reader { lines, broken: [], broken_count: 0, count: 0, names: .None, open: [], ended: false, comma: false, at: 0, until: std.u64.MAX, end_of_file: false, skip_line: false }
 }
 
 /// Go to a part of a file with one value on each line. The line that holds `from` is left out,
@@ -273,6 +275,7 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
         let end = std.bytes.find_byte(tape.text.view_of(), start, size, '\n')
         if end == size && !r.end_of_file { break }
         if r.skip_line { r.skip_line = false } else {
+            r.count += 1
             let mark = tape.rows.len()
             try { run(tape.text.view_of()[0..end], mut r, true, mut tape.side, mut tape.rows)? } catch {
                 Expected { what, at } => {
@@ -281,6 +284,7 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
                     r.leave_out(line, "expected $what, at column ${at - start + 1}")
                 }
             }
+            if tape.rows.len() > mark { tape.lines.push(line) }
             r.ended = false
             r.comma = false
         }
@@ -289,6 +293,12 @@ priv fn Reader.read_lines(mut r: Reader, mut tape: jyt.tape.Tape) -> u64 {
         read += 1
     }
     read
+}
+
+/// Add what another reader left out. Its line numbers count from `before`.
+pub fn Reader.add_broken(mut r: Reader, other: Reader, before: u64) {
+    r.broken_count += other.broken_count - other.broken.len()
+    for b in other.broken { r.leave_out(before + b.line, b.what.clone()) }
 }
 
 /// Whether nothing comes behind this piece
@@ -303,6 +313,7 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.
     tape.base += done
     tape.rows.clear()
     tape.side.clear()
+    tape.lines.clear()
     r.at = 0
     let want = piece
     loop {
@@ -315,7 +326,17 @@ pub fn Reader.next(mut r: Reader, fd: std.os.Fd, piece: u64, mut tape: jyt.tape.
         if r.lines {
             if r.read_lines(mut tape) > 0 { return true }
             if r.end_of_file || tape.base + r.at >= r.until { return false }
+            if r.skip_line {
+                // The line does not end here, and nothing of it is used
+                if tape.base + size >= r.until { return false }
+                tape.base += size
+                tape.text.clear()
+                r.at = 0
+                want = piece
+                continue
+            }
             if want >= MOST_VALUE {
+                r.count += 1
                 r.leave_out(tape.line, "is longer than ${MOST_VALUE} bytes")
                 r.skip_line = true
                 r.at = size
