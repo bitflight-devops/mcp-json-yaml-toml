@@ -119,6 +119,28 @@ test "one sentence over all forms that the value can be meant as" {
     ] { assert of(rule, value)? == want }
 }
 
+test "a form for another type is named too, if the value itself is wrong, and not a part of it" {
+    let text = "{\"type\": \"string\"}"
+    let object = "{\"type\": \"object\", \"required\": [\"b\"], \"properties\": {\"c\": {\"type\": \"null\"}}}"
+    for (rule, value, want) in [
+        ("{\"anyOf\": [{\"type\": \"integer\"}, {\"type\": \"string\", \"pattern\": \"^[0-9]+$\"}]}", "\"abc\"", ".a is \"abc\", and the schema takes a whole number or a string that matches ^[0-9]+$."),
+        ("{\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"integer\"}, {\"const\": \"all\"}, {\"const\": \"one\"}]}", "\"4\"", ".a is \"4\", and the schema takes \"all\", \"one\", a whole number, or null."),
+        ("{\"anyOf\": [$text, {\"anyOf\": [{\"type\": \"boolean\"}, {\"maximum\": 0}]}]}", "30", ".a is 30, and the schema takes a string, true or false, or a number of at most 0."),
+        // 70 forms for objects say one thing
+        ("{\"anyOf\": [{\"type\": \"string\", \"minLength\": 1}, ${std.text.join(["{\"type\": \"object\", \"minProperties\": $i}" for i in 0..70], ", ")}]}", "\"\"", ".a is \"\", and the schema takes an object or a string with at least 1 character."),
+        ("{\"anyOf\": [$text, $object]}", "{}", ".a is an object, and the schema takes a string or an object with \"b\"."),
+        ("{\"anyOf\": [$text, {\"type\": \"array\", \"minItems\": 1}]}", "[]", ".a is a list, and the schema takes a string or a list with at least 1 item."),
+        ("{\"anyOf\": [$text, {\"contains\": {\"const\": 1}, \"type\": \"array\"}]}", "[2]", ".a is a list, and the schema takes a string or a list with an item that is 1."),
+        ("{\"anyOf\": [$text, ${kind("x")}, ${kind("y")}]}", "{}", ".a is an object, and the schema takes a string or an object with \"kind\" that is \"x\" or \"y\"."),
+        // what can be there instead of the whole value does not help with a part of it
+        ("{\"anyOf\": [$text, $object]}", "{\"b\": 1, \"c\": 2}", ".a.c is 2, and the schema takes null."),
+        ("{\"anyOf\": [$text, {\"type\": \"array\", \"uniqueItems\": true}]}", "[2, 2]", ".a[1] is 2, the same as .a[0], and the schema takes each item once."),
+        // a form that takes nothing is none
+        ("{\"anyOf\": [false, {\"maxLength\": 1}]}", "\"ab\"", ".a is \"ab\", and the schema takes a string with at most 1 character."),
+    ] { assert of(rule, value)? == want }
+    assert said("{\"properties\": {\"a\": {\"anyOf\": [$text, $object]}}}", "{\"a\": {\"c\": 1}}")? == ["Line 1: .a does not have \"b\", which the closest of 2 forms in the schema requires.", "Line 1: .a.c is 1, and the schema takes null."]
+}
+
 test "a name that no form takes is said before what else is wrong" {
     let schema = "{\"properties\": {\"jobs\": {\"additionalProperties\": {\"oneOf\": [${job("runs-on")}, ${job("uses")}]}}}}"
     assert said(schema, "{\"jobs\": {\n\"t\": {\n\"run-on\": 1}}}")? == [
@@ -251,13 +273,13 @@ test "what is undecided is named with the reason" {
         (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which could not be used: no answer."),
         (old_rule("{\"$$ref\": \"#/definitions/z\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema links to http://x.y/s.json#/definitions/z, and nothing is there."),
         (old_rule("{\"$$ref\": \"#/properties/a\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema leads back to itself without an end."),
-        (old_rule("{\"$$ref\": \"l.json\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: .minimum in the schema at http://x.y/l.json is \"1\", and JSON Schema takes a number there."),
+        (old_rule("{\"$$ref\": \"l.json\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: .x.minimum in the schema at http://x.y/l.json is \"1\", and JSON Schema takes a number there."),
         (old_rule("{\"type\": \"string\"}"), "a = 2020-01-01\n", "/a.toml", "Line 1: .a was not fully checked: it is a date or time without quotes, and JSON has no type for that."),
         (old_rule("{\"type\": \"string\"}"), "a: !env X\n", "/a.yaml", "Line 1: .a was not fully checked: it has the tag !env, and only the program that reads the file knows what that makes of it."),
         (old_rule("{\"minimum\": 1}"), "a: .nan\n", "/a.yaml", "Line 1: .a was not fully checked: .nan is a number that cannot be compared exactly here."),
         (old_rule("{\"pattern\": \"\\\\y\"}"), "{\"a\": \"b\"}", "/a.json", "Line 1: .a was not fully checked: the schema has the pattern \\y, and \\y means nothing in the patterns of JSON Schema."),
     ] {
-        let all = said(schema, data, name, "{\"minimum\": \"1\"}")?
+        let all = said(schema, data, name, "{\"$$ref\": \"#/x\", \"x\": {\"minimum\": \"1\"}}")?
         assert all == [want.clone()]
     }
 }

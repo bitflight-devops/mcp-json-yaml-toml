@@ -12,7 +12,7 @@ test "a link leads into the same file, another file, or a schema that this progr
     assert says(r##"{"$ref": "#/$defs/a~01b", "$defs": {"a/b": {"type": "string"}, "a~1b": {"type": "null"}}}"##, "1") == "breaks\n/0 not null (#/$$defs/a~1b/type)"
     // A link without a host is meant from the address of the file that it stands in
     assert says_all([given("http://x.org/d/a.json", r##"{"$ref": "../b.json#/$defs/c"}"##), given("http://x.org/b.json", other)], "null") == "fits"
-    assert says(r#"{"$ref": "http://json-schema.org/draft-07/schema#"}"#, r#"{"type": "strin"}, {"type": "string"}"#) == "breaks\nfits\n/0/type enum (1#/definitions/simpleTypes/enum, the only one of 2)"
+    assert says(r#"{"$ref": "http://json-schema.org/draft-07/schema#"}"#, r#"{"type": "strin"}, {"type": "string"}"#) == "breaks\nfits\n/0/type none of 2 [0: /0/type enum (1#/definitions/simpleTypes/enum); other 1: /0/type not array (1#/properties/type/anyOf/1/type)] (1#/properties/type/anyOf)"
     assert says(r#"{"$ref": "https://json-schema.org/draft/2020-12/schema"}"#, r#"{"properties": {"a": {"minLength": -1}}}"#).starts_with("breaks\n/0/properties/a/minLength minimum (")
 }
 

@@ -108,7 +108,7 @@ priv fn worse(mut worst: Answer, a: Answer) { if a is .Breaks || (a is .Unsure &
 priv fn fault(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, place: jyt.rules.Place, move broken: Broken) -> Answer {
     match r.mode {
         .Ask | .Doubt => {},
-        .Weigh => { if broken is .Type(_) | .Never { r.look.refuses = true } },
+        .Weigh => { if broken is .Type(_) { r.look.refuses = true } else if broken is .Never { r.look.never = true } },
         .Tell => { add_fault(mut r.found, s, t, Fault { at, place, broken: move broken, chosen: r.chosen, times: 1 }) },
     }
     .Breaks
@@ -415,7 +415,11 @@ priv fn put_at(mut faults: Vec<Fault>, at: u64) {
     for f in mut faults {
         f.at = at
         f.broken = match std.mem.replace(mut f.broken, .Never) {
-            .NoForm { forms, tied, only } => { for form in mut forms { put_at(mut form.faults, at) }; .NoForm { forms: move forms, tied, only } },
+            .NoForm { forms, others, more, only } => {
+                for form in mut forms { put_at(mut form.faults, at) }
+                for form in mut others { put_at(mut form.faults, at) }
+                .NoForm { forms: move forms, others: move others, more, only }
+            },
             other => move other,
         }
     }

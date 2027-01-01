@@ -38,11 +38,16 @@ priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
         .Name(faults) => "its name [${std.text.join([fault_text(s, t, g) for g in faults], "; ")}]",
         .Contains { found, least, most } => "contains $found, not $least to ${if most is .Some(n) { "$n" } else { "any" }}",
         .Not => "not that",
-        .NoForm { forms, tied } => "none of $tied [${std.text.join(["${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}" for g in forms], "; ")}]",
+        .NoForm { forms, others, more } => {
+            let all: Vec<str> = []
+            for g in forms { all.push("${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}") }
+            for g in others { all.push("other ${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}") }
+            "none of ${all.len() + more.to_u64()} [${std.text.join(all, "; ")}]"
+        },
         .Several(forms) => "fits ${std.text.join(["$i" for i in forms], " ")}",
         .Values { values, missing } => "${if missing is .Some(p) { "misses ${place_text(s, p)}, which is" } else { "not" }} ${std.text.join([own_text(s, v.file, v.row) for v in values], " ")}",
     }
-    let chosen = if f.chosen is .Some(c) { if c.only { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }
+    let chosen = if f.chosen is .Some(c) { if f.guessed().is_none() { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }
     "${path(t, f.at)} $what (${place_text(s, f.place)}$chosen)${if f.times > 1 { " x${f.times}" } else { "" }}"
 }
 
