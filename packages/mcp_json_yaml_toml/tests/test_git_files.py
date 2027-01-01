@@ -1935,6 +1935,19 @@ def test_find_when_repositories_have_other_schemas_then_only_a_search_asks_them(
     assert bill["follows"] == "HEAD"
 
 
+def test_find_when_an_entry_names_a_schema_by_its_tag_then_a_folder_lists_the_tag(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    address = f"git+{HOST}/orders.git#v1:contracts/order.schema.json"
+    associate(shop, entry("Order", address, "data/orders/*"))
+
+    [order] = data_schema("find", str(shop))["schemas"]
+
+    assert order["url"] == address
+    assert not host.was_asked_for("orders")
+
+
 def test_search_when_a_repository_does_not_answer_then_the_others_are_searched(
     host: GitHost, shop: Path
 ) -> None:
