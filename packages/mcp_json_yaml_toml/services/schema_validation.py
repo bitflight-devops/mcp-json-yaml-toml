@@ -428,10 +428,17 @@ class LineErrors:
         return "; ".join(shown)
 
 
-def check_lines(data: JsonLines, schema_path: Path) -> SchemaCheck:
-    """Check each JSON line against the same schema."""
+def check_lines(data: JsonLines, schema_path: Path, started: float) -> SchemaCheck:
+    """Check each JSON line against the same schema.
+
+    Args:
+        data: The lines.
+        schema_path: The schema.
+        started: When the call started, by ``time.monotonic``. The search for the schema
+            can have used up a part of the time.
+    """
     stopped = ""
-    deadline = time.monotonic() + CHECK_SECONDS
+    deadline = started + CHECK_SECONDS
     try:
         validator = read_validator(schema_path)
     except UnusableSchemaError as e:

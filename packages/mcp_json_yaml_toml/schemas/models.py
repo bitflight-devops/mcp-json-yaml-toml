@@ -51,7 +51,8 @@ class FoundSchemas:
         unknown_keys: The keys that this server does not know, for each side file that
             the search read and that has some. They have no effect.
         unread: The catalogs that the file itself names and that cannot be read, each
-            with its problem. Only a side file names some.
+            with its problem. Only if the search was asked for them, and only a side file
+            names some.
     """
 
     schemas: list[SchemaInfo]

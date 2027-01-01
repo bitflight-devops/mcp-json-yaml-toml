@@ -316,7 +316,9 @@ def schemas_of(
 ) -> FoundSchemas:
     """Find the schemas that a file could have. None if the search does not work."""
     try:
-        return schema_manager.find_schemas(path, git_deadline=git_deadline)
+        return schema_manager.find_schemas(
+            path, git_deadline=git_deadline, looks_for_catalogs=True
+        )
     except (OSError, UnicodeDecodeError):
         return FoundSchemas([], {}, {})
 

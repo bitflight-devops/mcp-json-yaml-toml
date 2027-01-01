@@ -299,6 +299,9 @@ def without_login(url: str) -> str:
         scheme, login = "", before
     host = url.partition("://")[2].partition("/")[0]
     has_name = "@" in host and not scheme.endswith("ssh")
+    if "?" in before:
+        # The last "@" can be in a query, and then what follows it is a part of it too
+        place = "...{1}{2}".format(*place.partition("#"))
     # A password can hold the marks that end a host, so all before the last "@" goes
     shown = f"{scheme}{mark}...@{place}" if ":" in login or has_name else url
     repository, hash_mark, version = shown.partition("#")
@@ -339,16 +342,12 @@ class GitFiles:
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failures: dict[str, Failure] = {}
 
-    def read(
-        self, address: GitAddress, deadline: float, refresh_deadline: float = math.inf
-    ) -> GitCopy:
+    def read(self, address: GitAddress, deadline: float) -> GitCopy:
         """Get a file, from the cache if it is there and not too old.
 
         Args:
             address: The file.
             deadline: When ``time.monotonic`` reaches this, Git is stopped.
-            refresh_deadline: An earlier one for the search for a new commit, if there is
-                an old one.
 
         Raises:
             UnusableSchemaError: If its repository cannot be read, and there is no old
@@ -356,19 +355,13 @@ class GitFiles:
         """
         try:
             base = self.folder_for(address.repository)
-            return self.copy_in(
-                base, address, deadline, min(deadline, refresh_deadline)
-            )
+            return self.copy_in(base, address, deadline)
         except OSError as e:
             raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
 
-    def copy_in(
-        self, base: Path, address: GitAddress, deadline: float, refresh_deadline: float
-    ) -> GitCopy:
+    def copy_in(self, base: Path, address: GitAddress, deadline: float) -> GitCopy:
         """Get a file from the folder of its repository, and fetch what is missing."""
-        commit, refresh_problem = self.find_commit(
-            base, address, deadline, refresh_deadline
-        )
+        commit, refresh_problem = self.find_commit(base, address, deadline)
         found = replace(address, ref=commit)
         try:
             return GitCopy(
@@ -404,7 +397,7 @@ class GitFiles:
             return folder
 
     def find_commit(
-        self, base: Path, address: GitAddress, deadline: float, refresh_deadline: float
+        self, base: Path, address: GitAddress, deadline: float
     ) -> tuple[str, str]:
         """Find the commit that a ref leads to, and ask for a new one if it is old.
 
@@ -419,8 +412,10 @@ class GitFiles:
             return self.refresh(base, address, known, deadline), ""
         if is_recent(asked):
             return known, ""
+        # From now on, because a first copy of another repository can have taken longer
+        soon = min(deadline, time.monotonic() + QUICK_FETCH_SECONDS)
         try:
-            return self.refresh(base, address, known, refresh_deadline), ""
+            return self.refresh(base, address, known, soon), ""
         except UnusableSchemaError as e:
             return known, str(e)
 
@@ -500,7 +495,6 @@ class GitLookup:
 
     Attributes:
         deadline: When ``time.monotonic`` reaches this, no repository is asked any more.
-        refresh_deadline: The same for a repository with an old copy here.
         old_copies: Why an old commit was used, for each repository that could not be
             refreshed.
         unknown_keys: The keys that this server does not know, for each side file that
@@ -511,7 +505,6 @@ class GitLookup:
         """Start a search."""
         self.files = files
         self.deadline = deadline
-        self.refresh_deadline = time.monotonic() + QUICK_FETCH_SECONDS
         self.old_copies: dict[str, str] = {}
         self.unknown_keys: dict[str, str] = {}
 
@@ -531,7 +524,7 @@ class GitLookup:
         Raises:
             UnusableSchemaError: If its repository cannot be read.
         """
-        copy = self.files.read(address, self.deadline, self.refresh_deadline)
+        copy = self.files.read(address, self.deadline)
         if copy.refresh_problem:
             why = f"commit {copy.address.ref}, {copy.refresh_problem}"
             self.old_copies[address.source] = why
