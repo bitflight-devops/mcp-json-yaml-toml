@@ -96,12 +96,8 @@ pub fn Number.compare(a: Number, b: Number) -> std.Ordering {
 priv fn Number.compare_size(a: Number, b: Number) -> std.Ordering {
     if a.top != b.top { return a.top.cmp(b.top) }
     if a.lead != b.lead { return a.lead.cmp(b.lead) }
-    for i in 0..std.num.max(a.tail.len(), b.tail.len()) {
-        let x = a.tail.get_cloned(i) ?? 0
-        let y = b.tail.get_cloned(i) ?? 0
-        if x != y { return x.cmp(y) }
-    }
-    .Equal
+    // The last digit is no zero, so the longer one of two that start alike is larger
+    std.bytes.cmp(a.tail.view_of(), b.tail.view_of())
 }
 
 /// Whether nothing stands behind the point, as in 1.0 and 1e2.
@@ -152,4 +148,4 @@ pub fn Number.multiple_of(a: Number, b: Number) -> Option<bool> {
 }
 
 /// A number that equal numbers share.
-pub fn Number.likeness(n: Number) -> u64 { jyt.tape.mix(jyt.tape.mix(n.lead, n.top.to_u64()), if n.minus { 1 } else { 2 }) }
+pub fn Number.likeness(n: Number) -> u64 { jyt.tape.mix(jyt.tape.mix(n.lead, n.top.to_u64()), std.hash.xxh64(n.tail.view_of(), if n.minus { 1 } else { 2 })) }

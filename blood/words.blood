@@ -22,6 +22,8 @@ priv const LONG_PATH: u64 = 400
 /// Values or names that are all listed. Of more, only the ones most like the one in the file
 priv const MOST_LISTED: u64 = 10
 priv const LIKELY: u64 = 5
+/// Names of the schema that are read for one sentence
+priv const MOST_READ: u64 = 10_000
 /// Forms that are described in one sentence
 priv const MOST_FORMS: u64 = 4
 /// Of the forms inside of these, fewer
@@ -105,9 +107,9 @@ priv fn alike(a: [u8], b: [u8]) -> u64 {
 /// The items that are most like `name`, if there are too many for all of them
 priv fn likely(move items: Vec<str>, name: str) -> Vec<str> {
     if items.len() <= MOST_LISTED { return items }
-    items.sort_by({ (a: str, b: str) -> std.Ordering => alike(b, name).cmp(alike(a, name)) })
-    items.truncate(LIKELY)
-    items
+    let order = [(1000 - alike(items[i], name), i) for i in 0..items.len()]
+    order.sort()
+    [items[i].clone() for (_, i) in order[0..LIKELY]]
 }
 
 priv fn types(bits: u8) -> Vec<str> {
@@ -143,7 +145,7 @@ priv fn limit(own: jyt.tape.Tape, row: u64, what: str, open: bool = false) -> st
 /// What a schema takes at one place
 priv struct Takes {
     /// Single values, with the type of each
-    values: Vec<(u8, str)>
+    values: Map<str, u8>
     /// A set of types
     types: u8
     others: Vec<str>
@@ -151,7 +153,7 @@ priv struct Takes {
     more: u64
 }
 
-priv fn Takes.new() -> Takes { Takes { values: [], types: 0, others: [], more: 0 } }
+priv fn Takes.new() -> Takes { Takes { values: Map.new(), types: 0, others: [], more: 0 } }
 
 priv fn Takes.add(mut k: Takes, move text: str) { if !k.others.contains(text) { k.others.push(move text) } }
 
@@ -159,8 +161,7 @@ priv fn Takes.add(mut k: Takes, move text: str) { if !k.others.contains(text) { 
 priv fn Takes.value(mut k: Takes, own: jyt.tape.Tape, row: u64, list: bool) {
     let (i, end) = if list { (row + 1, own.after(row)) } else { (row, row + 1) }
     while i < end {
-        let v = (jyt.check.type_of(own, i), literal(own, i))
-        if !k.values.contains(v) { k.values.push(move v) }
+        k.values.insert(literal(own, i), jyt.check.type_of(own, i))
         i = own.after(i)
     }
 }
@@ -168,7 +169,7 @@ priv fn Takes.value(mut k: Takes, own: jyt.tape.Tape, row: u64, list: bool) {
 /// All of it, joined by "or". `is` is the value in the file.
 priv fn Takes.text(k: Takes, is: str) -> str {
     // A value says nothing beside its own type
-    let values = [v.1.clone() for v in k.values if v.0 & k.types == 0]
+    let values = [v.clone() for (v, type) in k.values.entries() if type & k.types == 0]
     let few = likely(values.clone(), is)
     let out = few.clone()
     if values.len() > few.len() { out.push("one of ${values.len() - few.len()} more values") }
@@ -563,24 +564,24 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
 
 /// The names that an object may have, in the words behind one that it may not have
 priv fn allowed(s: jyt.rules.Schema, name: str, others: Vec<(jyt.rules.Place, bool)>) -> str {
-    let all: Vec<str> = []
-    let patterns: Vec<str> = []
+    let all: Set<str> = Set.new()
+    let patterns: Set<str> = Set.new()
     for (place, by_pattern) in others {
         let own = s.tape_of(place)
         let i = place.row.to_u64() + 1
         while i < own.after(place.row.to_u64()) {
-            let text = if by_pattern { "names that match ${pattern(std.text.from_utf8_lossy(own.key(i)))}" } else { key_at(own, i) }
-            if by_pattern { if !patterns.contains(text) { patterns.push(move text) } } else if !all.contains(text) { all.push(move text) }
+            if all.len() + patterns.len() == MOST_READ { break }
+            if by_pattern { let _ = patterns.insert("names that match ${pattern(std.text.from_utf8_lossy(own.key(i)))}") } else { let _ = all.insert(key_at(own, i)) }
             i = own.after(i)
         }
     }
     if all.is_empty() && patterns.is_empty() { return if others.is_empty() { "" } else { ", which takes no names here" } }
-    let count = all.len()
-    let few = likely(move all, name)
-    let text = if few.len() < count { "$count other names, such as ${listed(few, "and")}" } else { "" }
-    if patterns.len() > MOST_FORMS { let more = patterns.len() - MOST_FORMS; patterns.truncate(MOST_FORMS); patterns.push("names that match ${counted(more, "more pattern")}") }
-    if text.is_empty() { few.append_move(move patterns); return ", which takes only ${listed(few, "and")}" }
-    for i in 0..patterns.len() { text.push(", ${if i + 1 == patterns.len() { "and " } else { "" }}${patterns[i]}") }
+    let few = likely(all.items_view().to_vec(), name)
+    let text = if few.len() < all.len() { "${if all.len() + patterns.len() == MOST_READ { "at least " } else { "" }}${all.len()} other names, such as ${listed(few, "and")}" } else { "" }
+    let shown = patterns.items_view()[0..std.num.min(patterns.len(), MOST_FORMS)].to_vec()
+    if patterns.len() > MOST_FORMS { shown.push("names that match ${counted(patterns.len() - MOST_FORMS, "more pattern")}") }
+    if text.is_empty() { few.append_move(move shown); return ", which takes only ${listed(few, "and")}" }
+    for i in 0..shown.len() { text.push(", ${if i + 1 == shown.len() { "and " } else { "" }}${shown[i]}") }
     ", which takes $text"
 }
 

@@ -25,8 +25,8 @@ priv struct Builder {
     sources: Map<str, Source>
     /// The nodes of addresses, and of names behind them
     places: Map<str, u32>
-    /// For a name that links can find by scope: the schemas that have it, with its node
-    by_scope: Map<str, Vec<(u32, u32)>>
+    /// Names that links can find by scope, each with its schema and its node, until `follow` has looked at them
+    by_scope: Vec<(str, u32, u32)>
     /// The entries of the objects that links lead through
     entries: Map<u64, u32>
     entered: Set<u64>
@@ -376,7 +376,7 @@ pub struct Needed { pub addresses: Vec<str> }
 pub fn prepare(move documents: Vec<Document>) -> Schema fails { Needed } {
     let b = Builder {
         schema: Schema { files: [], nodes: [], steps: [], lists: [], members: [], by_pattern: [], patterns: [], numbers: [], whys: [], by_scope: false, named: [], table: Vec.filled(64, NONE), scopes: Map.new() },
-        found: Vec.filled(WORDS, 0), at: [], bases: [], dialects: [], dialect_of: Map.new(), links: [], links_from: [], pattern_of: Map.new(), sources: Map.new(), places: Map.new(), by_scope: Map.new(), entries: Map.new(), entered: Set.new(), built: 0,
+        found: Vec.filled(WORDS, 0), at: [], bases: [], dialects: [], dialect_of: Map.new(), links: [], links_from: [], pattern_of: Map.new(), sources: Map.new(), places: Map.new(), by_scope: [], entries: Map.new(), entered: Set.new(), built: 0,
     }
     documents[0].address = split(resolve(documents[0].address, "")).0
     for d in move documents { add_source(mut b, move d) }

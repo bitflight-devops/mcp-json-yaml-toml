@@ -210,6 +210,9 @@ test "the first item that is there twice is said with the one that it repeats" {
     let long = "a".repeat(300)
     assert says(schema, "[\"$long\\n\", \"$long\\u000a\"]") == "breaks\n/0/1 the same as /0/0 (#/uniqueItems)"
     assert says("{\"const\": \"$long\\n\"}", "\"$long\\u000a\"") == "fits"
+    // Two numbers can differ behind more digits than a number of the computer has
+    assert says(schema, "[12345678901234567890123, 12345678901234567890124]") == "fits"
+    assert says(schema, "[12345678901234567890123, 12345678901234567890123.0]") == "breaks\n/0/1 the same as /0/0 (#/uniqueItems)"
     assert says(r#"{"uniqueItems": false}"#, "[1, 1]") == "fits"
 }
 

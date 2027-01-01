@@ -54,10 +54,19 @@ test "a name beyond ASCII is found however the link spells it" {
 
 test "a link by scope to a name that is not meant for that is a plain link" {
     let schema = r##"{"$id": "http://x.org/a", "$ref": "one", "$defs": {
-        "one": {"$id": "one", "$dynamicAnchor": "n", "type": "object", "properties": {"x": {"$ref": "two"}}},
+        "one": {"$id": "one", "$dynamicAnchor": "n", "type": "object", "properties": {"x": {"$ref": "two"}, "y": {"$dynamicRef": "#n"}}},
         "two": {"$id": "two", "$dynamicRef": "#n", "$defs": {"n": {"$anchor": "n", "type": "string"}}},
         "three": {"$id": "three", "$dynamicAnchor": "n"}}}"##
-    assert says(schema, r#"{"x": ""}"#) == "fits"
+    assert says(schema, r#"{"x": "", "y": {}}"#) == "fits"
+}
+
+test "a link by scope finds a name in a schema that only another link by scope leads to" {
+    let main = r##"{"properties": {"l": {"$ref": "http://x.org/l"}, "k": {"$ref": "http://x.org/k"}}, "$defs": {"n": {"$dynamicAnchor": "n", "properties": {"o": {"$ref": "http://x.org/o"}}}}}"##
+    let l = r##"{"$id": "http://x.org/l", "properties": {"i": {"$dynamicRef": "#n"}}, "$defs": {"n": {"$dynamicAnchor": "n"}}}"##
+    let k = r##"{"$id": "http://x.org/k", "properties": {"j": {"$dynamicRef": "#m"}}, "$defs": {"m": {"$dynamicAnchor": "m"}}}"##
+    let o = r##"{"$id": "http://x.org/o", "properties": {"y": {"$ref": "k"}}, "$defs": {"m": {"$dynamicAnchor": "m", "$ref": "#/$defs/t"}, "t": {"type": "string"}}}"##
+    let all: Vec<jyt.rules.Document> = [given("file:///a.json", main), given("http://x.org/l", l), given("http://x.org/k", k), given("http://x.org/o", o)]
+    assert says_all(move all, r#"{"k": {"j": 5}}, {"l": {"i": {"o": {"y": {"j": 5}}}}}"#) == "fits\nbreaks\n/1/l/i/o/y/j not string (3#/$$defs/t/type)"
 }
 
 test "a link that leads nowhere is open, and the findings say why" {
