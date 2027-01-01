@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
     from pathlib import Path
 
-LONGER_THAN_ONE_ARGUMENT = "v" * 200_000
 TOO_DEEP = 1_000_000
 
 

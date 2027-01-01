@@ -248,11 +248,12 @@ def learn(
     # needs no more. One that cannot be fetched, or not in time, leaves open what it says
     while True:
         report = ask(known, deadline)
-        missing = [url for url in report.needs if url not in known.linked]
-        if not missing:
+        if not report.needs:
             known.report = report
             return
-        known.linked |= fetch_links(missing, schema_manager, deadline - ANSWER_SECONDS)
+        known.linked |= fetch_links(
+            report.needs, schema_manager, deadline - ANSWER_SECONDS
+        )
 
 
 def leave_out_older(known: FileCheck, older: Path, deadline: float) -> None:
