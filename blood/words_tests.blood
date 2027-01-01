@@ -219,6 +219,8 @@ test "what the schema forbids is named as it stands in the file" {
 test "a long value, pattern, path, or list of names is cut" {
     let long = "é".repeat(60)
     assert of("{\"type\": \"number\"}", "\"$long\"")? == ".a is \"${"é".repeat(40)}...\" (60 characters), and the schema takes a number."
+    assert of("{\"type\": \"number\"}", "\"${"\\\\".repeat(41)}\"")? == ".a is \"${"\\\\".repeat(40)}...\" (41 characters), and the schema takes a number."
+    assert of("{\"type\": \"number\"}", "\"${"b".repeat(78)}\\u0001b\"")? == ".a is \"${"b".repeat(78)}...\" (80 characters), and the schema takes a number."
     assert of("{\"pattern\": \"${"b".repeat(500)}\"}", "\"x\"")? == ".a is \"x\", and the schema takes a string that matches ${"b".repeat(160)}... (500 characters)."
     let deep = "{\"n\":".repeat(250)
     let all = said("{\"additionalProperties\": {\"$$ref\": \"#\"}, \"items\": false}", "$deep[1]${"}".repeat(250)}")?

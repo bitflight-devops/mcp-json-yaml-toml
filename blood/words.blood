@@ -57,8 +57,14 @@ priv fn subject(t: jyt.tape.Tape, root: u64, at: u64, part: Part) -> str {
 /// A text as JSON, in quotes
 priv fn quoted(text: [u8]) -> str {
     if text.len <= LONG { return "\"${std.text.from_utf8_lossy(text)}\"" }
-    let end = LONG
-    while text[end] & 0xc0 == 0x80 || text[end - 1] == '\\' { end -= 1 }
+    let end: u64 = 0
+    let next: u64 = 0
+    // A character and an escape stay whole
+    while next <= LONG {
+        end = next
+        next += if text[end] != '\\' { 1 } else if text[end + 1] == 'u' { 6 } else { 2 }
+        while next < text.len && text[next] & 0xc0 == 0x80 { next += 1 }
+    }
     let room = ""
     "\"${std.text.from_utf8_lossy(text[0..end])}...\" (${jyt.check.characters(jyt.same.plain(text, mut room))} characters)"
 }
