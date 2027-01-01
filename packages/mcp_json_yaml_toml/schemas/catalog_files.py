@@ -132,8 +132,9 @@ def local_catalogs(project_catalog: Path, git_lookup: GitLookup) -> list[Path]:
     while places:
         catalog = places.pop(0)
         file = local_path(catalog.url)
+        is_there = file_exists(file) or holds_catalog(file.parent.parent)
         # A missing one matters only to the files that no entry before it fits
-        if catalog.url in found or not file.parent.is_dir():
+        if catalog.url in found or not is_there:
             continue
         found[catalog.url] = file
         places += [

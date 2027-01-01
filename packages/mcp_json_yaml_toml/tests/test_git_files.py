@@ -2943,6 +2943,26 @@ def test_associate_when_two_catalogs_name_two_versions_then_the_refusal_names_bo
     assert url.format("v2") in str(refused.value)
 
 
+def test_find_when_two_of_the_equal_entries_lead_to_one_commit_then_all_are_counted(
+    host: GitHost, shop: Path
+) -> None:
+    host.publish("orders", ORDERS, "v1")
+    orders = f"git+{HOST}/orders.git"
+    path = "contracts/order.schema.json"
+    associate(
+        shop,
+        entry("By tag", f"{orders}#v1:{path}", "**"),
+        entry("By branch", f"{orders}#main:{path}", "**"),
+        entry("Another", "another.json", "**"),
+    )
+
+    found = find(shop)
+
+    names = [row["name"] for row in found["schemas"]]
+    assert names[:3] == ["By tag", "By branch", "Another"]
+    assert "The first 3 schemas fit the file equally" in found["message"]
+
+
 def test_find_when_a_schema_is_shared_then_a_step_says_where_an_edit_counts_for_all(
     host: GitHost, shop: Path
 ) -> None:
