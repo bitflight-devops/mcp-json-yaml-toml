@@ -336,7 +336,7 @@ def why_none_is_used(survey: Survey, found: list[KnownSchema]) -> str:
 
 def handle_schema_refresh(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle refresh action: fetch new versions of everything that is saved."""
-    answers = refresh_saved(schema_manager)
+    answers = refresh_saved(schema_manager, CALL_SECONDS)
     not_fetched = by_address(answers, "not fetched")
     return {
         "success": not not_fetched,

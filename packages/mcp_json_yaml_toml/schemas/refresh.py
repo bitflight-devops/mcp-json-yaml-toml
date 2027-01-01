@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Literal, NoReturn
@@ -36,6 +37,13 @@ if TYPE_CHECKING:
 
 __all__ = ["Answer", "refresh_saved"]
 
+TOO_SLOW = "the server took too long"
+NOT_ASKED = "the time for this call ended before the server was asked"
+
+# A refresh saves nothing in the last part of its time, so that its reply does not say of
+# a version that is being saved that it was not fetched
+SAVE_SECONDS = 0.5
+
 
 @dataclass(frozen=True)
 class Answer:
@@ -60,43 +68,70 @@ class Saved:
     Attributes:
         address: As an answer shows it.
         copy: What stays if nothing can be fetched.
-        fetch: Saves what the server has now, and says where a new version is, or returns
-            empty text if nothing changed. It raises UnusableSchemaError with the reason
-            if it saved nothing.
+        asked: When its server was asked before, by ``time.time``.
+        fetch: Saves what the server has now, until ``time.monotonic`` reaches a deadline.
+            It says where a new version is, or returns empty text if nothing changed. It
+            raises UnusableSchemaError with the reason if it saved nothing.
     """
 
     address: str
     copy: str
-    fetch: Callable[[], str]
+    asked: float
+    fetch: Callable[[float], str]
+
+    def ask(self, deadline: float) -> Answer:
+        """Ask for a new version. Without one, the copy stays."""
+        if time.monotonic() > deadline:
+            return self.not_fetched(NOT_ASKED)
+        try:
+            new = self.fetch(deadline)
+        except UnusableSchemaError as e:
+            return self.not_fetched(str(e))
+        return Answer(self.address, "new" if new else "unchanged", new)
+
+    def not_fetched(self, reason: str) -> Answer:
+        """Say why there is no answer of the server, and what stays."""
+        about = f"{reason.rstrip('.')}. This one stays: {self.copy}"
+        return Answer(self.address, "not fetched", about)
 
 
-def refresh_saved(manager: SchemaManager) -> list[Answer]:
+def refresh_saved(manager: SchemaManager, seconds: float = math.inf) -> list[Answer]:
     """Ask for a new version of each saved address, and save those that there are.
 
     A failure of a moment ago does not count here, and a check hears of none of these.
 
+    Args:
+        manager: Its cache has what is saved.
+        seconds: After this time, there is an answer for each address, whether or not its
+            server was asked. Without it, each address has the time that it has in a check.
+
     Returns:
         An answer for each address, sorted by it.
     """
-    started = time.time()
+    started, end = time.time(), time.monotonic() + seconds
     saved = [
         *saved_downloads(manager.cache_dir),
         *saved_commits(manager.git_files, started),
     ]
-    with ThreadPoolExecutor(max_workers=MAX_FETCHES) as executor:
-        answers = executor.map(ask_again, saved)
-        return sorted(answers, key=lambda answer: answer.address)
-
-
-def ask_again(saved: Saved) -> Answer:
-    """Ask for a new version of one address. Without one, its copy stays."""
+    # If the time ends, the next refresh starts with those that this one did not reach
+    saved.sort(key=lambda one: one.asked)
+    executor = ThreadPoolExecutor(max_workers=MAX_FETCHES)
     try:
-        new = saved.fetch()
-    except UnusableSchemaError as e:
-        reason = str(e).rstrip(".")
-        about = f"{reason}. This one stays: {saved.copy}"
-        return Answer(saved.address, "not fetched", about)
-    return Answer(saved.address, "new" if new else "unchanged", new)
+        asked = [(one, executor.submit(one.ask, end - SAVE_SECONDS)) for one in saved]
+        left = None if end == math.inf else end - time.monotonic()
+        wait([future for _, future in asked], left)
+    finally:
+        # Nothing can stop a download, so the reply does not wait for its end
+        executor.shutdown(wait=False, cancel_futures=True)
+    answers = []
+    for one, future in asked:
+        if future.cancelled():
+            answers.append(one.not_fetched(NOT_ASKED))
+        elif future.done():
+            answers.append(future.result())
+        else:
+            answers.append(one.not_fetched(TOO_SLOW))
+    return sorted(answers, key=lambda answer: answer.address)
 
 
 def saved_downloads(cache_dir: Path) -> Iterator[Saved]:
@@ -109,18 +144,19 @@ def saved_downloads(cache_dir: Path) -> Iterator[Saved]:
         file = holder.with_suffix(".json")
         try:
             before = retry_while_in_use(file.read_bytes)
+            asked = file.stat().st_mtime
             url = retry_while_in_use(holder.read_bytes).decode()
         except FileNotFoundError:
             continue  # Somebody deleted the copy to end the requests for it
         except OSError as e:
             problem = f"this computer cannot read what it saved: {e}"
-            yield Saved(str(holder), str(file), partial(refuse, problem))
+            yield Saved(str(holder), str(file), 0, partial(refuse, problem))
         else:
             fetch = partial(fetch_download, file, url, before)
-            yield Saved(shown_address(url), str(file), fetch)
+            yield Saved(shown_address(url), str(file), asked, fetch)
 
 
-def refuse(problem: str) -> NoReturn:
+def refuse(problem: str, _: float) -> NoReturn:
     """Ask no server.
 
     Raises:
@@ -129,7 +165,7 @@ def refuse(problem: str) -> NoReturn:
     raise UnusableSchemaError(problem)
 
 
-def fetch_download(file: Path, url: str, before: bytes) -> str:
+def fetch_download(file: Path, url: str, before: bytes, deadline: float) -> str:
     """Download a schema or a list again, as ``Saved.fetch``.
 
     Raises:
@@ -142,6 +178,8 @@ def fetch_download(file: Path, url: str, before: bytes) -> str:
         raise UnusableSchemaError(download_problem(e)) from e
     if is_list(before) and not is_list(content):
         raise UnusableSchemaError("the server did not send a list of schemas")
+    if time.monotonic() > deadline:
+        raise UnusableSchemaError(TOO_SLOW)
     try:
         save_download(file, url, content)
     except OSError as e:
@@ -167,20 +205,24 @@ def saved_commits(files: GitFiles, since: float) -> Iterator[Saved]:
     """
     for file, pointer in files.saved():
         copy = f"commit {pointer.commit} in {file}"
-        yield Saved(pointer.source, copy, partial(fetch_commit, files, pointer, since))
+        fetch = partial(fetch_commit, files, pointer, since)
+        yield Saved(pointer.source, copy, pointer.asked, fetch)
 
 
-def fetch_commit(files: GitFiles, pointer: Pointer, since: float) -> str:
+def fetch_commit(
+    files: GitFiles, pointer: Pointer, since: float, deadline: float
+) -> str:
     """Fetch the commit that a tag or branch leads to now, as ``Saved.fetch``.
 
     Raises:
         UnusableSchemaError: If it cannot be fetched or saved.
     """
+    deadline = min(deadline, time.monotonic() + FETCH_SECONDS)
     try:
-        commit = files.ask_again(pointer, since, time.monotonic() + FETCH_SECONDS)
+        commit = files.ask_again(pointer, since, deadline)
     except OutOfTimeError as e:
         # Its text is about the time that a check has
-        raise UnusableSchemaError("the server took too long") from e
+        raise UnusableSchemaError(TOO_SLOW) from e
     except OSError as e:
         raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
     if commit == pointer.commit:

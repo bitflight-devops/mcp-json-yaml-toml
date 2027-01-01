@@ -5,19 +5,26 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 
+from mcp_json_yaml_toml.schemas import git_files
 from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.schemas.manager import ADDRESS, download_path
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOST,
+    NO_ANSWER,
     ORDERS,
+    SETTINGS,
     GitHost,
     catalog,
     entry,
@@ -52,14 +59,17 @@ SCHEMA = "contracts/order.schema.json"
 
 @dataclass
 class Web:
-    """What the web has at each address, and which addresses were asked for."""
+    """What the web has at each address, what comes before an answer, and what was asked."""
 
     texts: dict[str, str] = field(default_factory=dict)
+    first: dict[str, Callable[[], object]] = field(default_factory=dict)
     asked: list[str] = field(default_factory=list)
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         self.asked.append(url)
+        if url in self.first:
+            self.first[url]()
         text = self.texts.get(url)
         return httpx.Response(404 if text is None else 200, text=text or "")
 
@@ -579,3 +589,110 @@ def test_refresh_when_the_commits_cannot_be_saved_then_no_temporary_folder_count
     assert saved in in_the_session["schema_info"]["url"]
     assert new in reply["new"][V2]
     assert new in validate(shop)["schema_info"]["url"]
+
+
+def test_refresh_when_a_server_is_silent_then_the_reply_comes_in_time_and_names_it(
+    host: GitHost,
+    shop: Path,
+    web: Web,
+    manager: SchemaManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
+    host.publish("orders", ORDERS, "v2")
+    for address in (ORDER, RETURN, f"{V2}:{SCHEMA}"):
+        in_the_call(shop, address)
+    web.texts |= {ORDER: id_is("boolean"), RETURN: id_is("boolean")}
+    answers = threading.Event()
+    web.first[ORDER] = lambda: answers.wait(20)
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.CALL_SECONDS", 2)
+    started = time.monotonic()
+
+    reply = refresh()
+
+    assert time.monotonic() - started < 4
+    assert list(reply["new"]) == [RETURN]
+    assert list(reply["not_fetched"]) == [V2, ORDER]
+    for why in reply["not_fetched"].values():
+        assert why.startswith("the server took too long. This one stays: ")
+    # An answer after the reply is not saved, and so the next reply calls it new
+    saved = download_path(manager.cache_dir, ORDER)
+    before = saved.read_bytes()
+    answers.set()
+    for thread in threading.enumerate():
+        if thread.name.startswith("ThreadPoolExecutor"):
+            thread.join(20)
+    assert saved.read_bytes() == before
+
+
+def test_refresh_when_the_time_ended_then_the_next_one_starts_with_the_rest(
+    shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hours = {name: f"https://schemas.example.com/{name}.json" for name in "cab"}
+    for ago, url in zip((3, 2, 1), hours.values(), strict=True):
+        web.texts[url] = id_is("string")
+        in_the_call(shop, url)
+        web.texts[url] = id_is("boolean")
+        then = time.time() - ago * 3600
+        os.utime(download_path(manager.cache_dir, url), (then, then))
+    first, second, third = hours.values()
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.refresh.MAX_FETCHES", 1)
+    clock = "mcp_json_yaml_toml.schemas.refresh.time"
+    later_on = SimpleNamespace(monotonic=lambda: time.monotonic() + 60)
+    web.first[second] = lambda: monkeypatch.setattr(clock, later_on)
+    web.asked.clear()
+
+    reply = refresh()
+    monkeypatch.setattr(clock, time)
+    web.first.clear()
+    later = refresh()
+
+    assert list(reply["new"]) == [first]
+    assert list(reply["not_fetched"]) == [second, third]
+    assert "before the server was asked" in reply["not_fetched"][third]
+    assert web.asked == [first, second, second, third, first]
+    assert sorted(later["new"]) == [second, third]
+
+
+def test_refresh_when_two_run_at_once_then_both_name_the_new_one(
+    host: GitHost, shop: Path, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web.texts[ORDER] = id_is("string")
+    host.publish("orders", ORDERS, "v2")
+    for address in (ORDER, f"{V2}:{SCHEMA}"):
+        in_the_call(shop, address)
+    web.texts[ORDER] = id_is("boolean")
+    new = host.publish("orders", {SCHEMA: id_is("boolean")}, "v2")
+    web.first[ORDER] = threading.Barrier(2, timeout=10).wait
+    both_ask = threading.Barrier(2, timeout=10)
+    fetch = git_files.fetch
+
+    def fetch_together(*args: Any) -> str:
+        both_ask.wait()
+        return fetch(*args)
+
+    monkeypatch.setattr(git_files, "fetch", fetch_together)
+
+    with ThreadPoolExecutor() as both:
+        replies = list(both.map(lambda _: refresh(), range(2)))
+
+    assert replies[0] == replies[1]
+    assert list(replies[0]["new"]) == [V2, ORDER]
+    assert new in replies[0]["new"][V2]
+    assert in_the_call(shop, ORDER)["schema_message"] == breaks("boolean")
+
+
+def test_check_when_a_refresh_is_under_way_then_the_saved_schema_counts(
+    shop: Path, web: Web
+) -> None:
+    web.texts[ORDER] = id_is("string")
+    in_the_file(shop, ORDER)
+    web.texts[ORDER] = id_is("boolean")
+    messages = []
+    web.first[ORDER] = lambda: messages.append(validate(shop)["schema_message"])
+
+    refresh()
+
+    assert messages == [breaks("string")]
+    assert validate(shop)["schema_message"] == breaks("boolean")
