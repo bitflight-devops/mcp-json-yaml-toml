@@ -1025,6 +1025,28 @@
         "schema": "https://schemas.example.com/settings",
         "says": "settings.json cannot be read"
       }
+    },
+    {
+      "name": "a broken file with a name that many schemas have does not count",
+      "files": {
+        ".schemas/catalog.json": {
+          "schemas": []
+        },
+        ".schemas/schema.json": "{",
+        "app.json": {
+          "$schema": "https://schemas.example.com/v1/schema.json"
+        }
+      },
+      "web": {
+        "https://schemas.example.com/v1/schema.json": {
+          "type": "array"
+        }
+      },
+      "file": "app.json",
+      "expected": {
+        "check": "invalid",
+        "schema": "https://schemas.example.com/v1/schema.json"
+      }
     }
   ]
 }

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import fnmatch
+import functools
 import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 import tomlkit
@@ -26,6 +27,9 @@ if TYPE_CHECKING:
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
+
+# Names that many unrelated schemas use, so a match on the name alone proves nothing
+GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
 NAMES_A_PART = "it names a part of a schema, and only a whole schema can be used"
 
@@ -280,7 +284,11 @@ class OwnFiles:
         """
         path = re.split(r"[?#]", url)[0]
         name = unquote(re.split(r"[/:]", path)[-1])
-        files = [file for file in self.unread if name in {file.name, file.stem}]
+        files = [
+            file
+            for file in self.unread
+            if name in {file.name, file.stem} and name not in GENERIC_SCHEMA_NAMES
+        ]
         files += self.by_address.get(normalize_schema_url(url), [])
         return min(
             files,
@@ -291,8 +299,8 @@ class OwnFiles:
 
 def read_own_files(catalog: Path) -> OwnFiles:
     """Read the JSON files beside a project's catalog, but not those in subfolders."""
-    # As for a path in the catalog, which can be a link
-    folder = catalog.resolve().parent
+    catalog = catalog.resolve()  # As for a path in the catalog, which can be a link
+    folder = catalog.parent
     own = OwnFiles()
     try:
         files = list(folder.iterdir())
@@ -300,28 +308,34 @@ def read_own_files(catalog: Path) -> OwnFiles:
         own.unlisted = f"the folder {folder} cannot be listed ({e})"
         return own
     for file in files:
-        if file.suffix.lower() not in {".json", ".jsonc", ".jsonschema"}:
+        is_json = file.suffix.lower() in {".json", ".jsonc", ".jsonschema"}
+        if not is_json or file == catalog:
             continue
         try:
-            schema = read_json_file(file)
+            state = file.stat()
+            address = read_address(file, state.st_mtime_ns, state.st_size)
         except (OSError, ValueError) as e:
             own.unread[file] = f"{file} cannot be read ({e})"
             continue
-        if address := address_in(schema):
+        if address:
             own.by_address.setdefault(normalize_schema_url(address), []).append(file)
     return own
 
 
-def read_json_file(file: Path) -> Any:
-    """Read a JSON file that can have comments.
+@functools.lru_cache(maxsize=4096)
+def read_address(file: Path, changed: int, size: int) -> str:
+    """Get the address of the schema in a JSON file, which can have comments.
+
+    A check of many files asks for it once for each. The time and the size are only here
+    so that a file that changed is read again.
 
     Raises:
         OSError: If it cannot be read.
         ValueError: If it is not valid JSON.
     """
     if not file.is_file():  # Reading a pipe could wait forever
-        raise FileNotFoundError("it leads to no file")
-    return load_json_with_comments(file.read_bytes())
+        raise OSError("it is no file")
+    return address_in(load_json_with_comments(file.read_bytes()))
 
 
 def address_in(schema: Schema) -> str:

@@ -118,7 +118,11 @@ def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_a
     serve({}, tmp_path, mocker)
     entries = [
         {"name": url, "url": url, "fileMatch": ["app.json"]}
-        for url in (ADDRESS, "../contracts/settings.json")
+        for url in (
+            ADDRESS,
+            "../contracts/settings.json",
+            "git+https://127.0.0.1/team/settings#main:a.json",
+        )
     ]
     files = {
         ".schemas/catalog.json": {"schemas": entries},
@@ -131,7 +135,8 @@ def test_find_when_a_file_beside_the_catalog_is_broken_then_blames_it_only_for_a
     found = data_schema("find", str(repository / "app.json"))["schemas"]
 
     blamed = {row["name"]: "cannot be read" in row.get("problem", "") for row in found}
-    assert blamed == {ADDRESS: True, "../contracts/settings.json": False}
+    assert [url for url in blamed if blamed[url]] == [ADDRESS]
+    assert len(blamed) == len(entries)
 
 
 def test_check_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
@@ -162,13 +167,32 @@ def test_validate_when_the_folder_cannot_be_listed_then_no_other_schema_takes_ov
 def test_validate_when_only_the_catalog_is_broken_then_checks_a_file_that_names_its_schema(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    serve({ADDRESS: {"type": "array"}}, tmp_path, mocker)
-    files = {".schemas/catalog.json": "{", "app.json": {"$schema": ADDRESS}}
+    address = "https://schemas.example.com/catalog.json"
+    serve({address: {"type": "array"}}, tmp_path, mocker)
+    files = {".schemas/catalog.json": "{", "app.json": {"$schema": address}}
     repository = write_repository(tmp_path, files)
 
     checked = data_schema("validate", str(repository / "app.json"))
 
     assert checked["schema_check"] == "invalid"
+
+
+def test_validate_when_another_file_gets_the_address_then_uses_that_one(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    serve({}, tmp_path, mocker)
+    repository = write_repository(tmp_path, OWN_FILES)
+    app = str(repository / "app.json")
+    before = data_schema("validate", app)["schema_info"]["file"]
+    old = {"$id": "https://schemas.example.com/old.json"}
+    (repository / ".schemas" / "settings.json").write_text(json.dumps(old), "utf-8")
+    new = repository / ".schemas" / "new.json"
+    new.write_text(json.dumps({"$id": ADDRESS, "type": "object"}), "utf-8")
+
+    checked = data_schema("validate", app)
+
+    assert Path(before).name == "settings.json"
+    assert checked["schema_info"]["file"] == str(new)
 
 
 def test_hook_when_a_file_breaks_a_schema_with_an_address_then_names_the_schemas_file(
@@ -215,7 +239,7 @@ def test_validate_when_the_schema_is_a_link_to_nowhere_then_no_other_one_takes_o
     checked = data_schema("validate", str(repository / "app.json"))
 
     assert checked["schema_check"] == "not checked"
-    assert "it leads to no file" in checked["schema_message"]
+    assert "settings.json cannot be read" in checked["schema_message"]
 
 
 def test_validate_when_the_user_has_a_copy_too_then_the_projects_file_counts(

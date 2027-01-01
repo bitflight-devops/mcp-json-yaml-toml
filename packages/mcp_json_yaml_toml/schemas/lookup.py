@@ -136,10 +136,10 @@ def project_catalogs(folder: Path) -> Iterator[Path]:
 
 
 def is_address(url: str) -> bool:
-    """Tell whether a schema can have a text as its $id, unlike a path."""
+    """Tell whether a schema can have a text as its $id, unlike a path or a Git address."""
     # One letter and a colon begin a path on Windows
     has_scheme = re.match(r"[a-z][a-z0-9+.-]+:", url, re.IGNORECASE)
-    return bool(has_scheme) and not url.startswith("file:")
+    return bool(has_scheme) and not url.startswith(("file:", PREFIX))
 
 
 def with_own_files(schemas: list[SchemaInfo], folder: Path) -> list[SchemaInfo]:

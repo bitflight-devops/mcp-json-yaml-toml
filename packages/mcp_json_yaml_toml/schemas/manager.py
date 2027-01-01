@@ -37,6 +37,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
+    GENERIC_SCHEMA_NAMES,
     NAMES_A_PART,
     extract_schema_url_from_content,
     is_url,
@@ -80,9 +81,6 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.models import Source
 
 logger = logging.getLogger(__name__)
-
-# Names that many unrelated schemas use, so a match on the name alone proves nothing.
-GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
 # Files that hold no schema and can be large
 RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
