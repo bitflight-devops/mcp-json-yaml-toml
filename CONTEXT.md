@@ -116,7 +116,7 @@ _Avoid_: origin
 
 ### Words for ideas that are not built
 
-Root and home catalog are agreed and not built yet. Nor can a side file say yet for which data files the public fallback does not count. These two are only ideas:
+Root and home catalog are agreed and not built yet. These two are only ideas:
 
 **Explicit source**:
 A source that counts only for the files that name it, and never for an implied schema.

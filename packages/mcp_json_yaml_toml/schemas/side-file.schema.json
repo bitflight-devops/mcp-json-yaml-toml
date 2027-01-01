@@ -56,6 +56,11 @@
         }
       },
       "uniqueStarts": true
+    },
+    "explicitOnly": {
+      "description": "Patterns of the files for which no schema from a public list or an editor extension counts. A schema that somebody assigned to such a file still counts. The patterns start in the folder that holds .schemas, in the project whose file is checked, also if the side file of a shared catalog has them.",
+      "type": "array",
+      "items": { "type": "string" }
     }
   },
   "additionalProperties": false,

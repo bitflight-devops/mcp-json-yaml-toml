@@ -15,7 +15,7 @@ The server uses the first of these that gives a schema:
 | 5. A [catalog that you added](#catalogs-that-you-add), by the name of the file                                                                | Explicit |
 | 6. An extension of VS Code or Cursor, or SchemaStore.org, by the name of the file                                                             | Implied  |
 
-An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema.
+An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema. A project or a whole team can [leave row 6 out](#explicit-only-files-that-get-no-implied-schema) for some files.
 
 For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
@@ -159,7 +159,7 @@ If a side file is not valid JSON, or a value in it has another form, the files t
 
 All entries of the shared catalog count for these files, also those that its owner wrote for the settings of that repository. Without `files` for each of several components, the `settings/app.json` of one component can get the schema of another one. A pattern such as `data/orders/**` prevents that.
 
-To share only a part, a repository can keep a second catalog, such as `.schemas/public.json` above. What `.schemas/config.json` says in `extends` counts only for `.schemas/catalog.json`, so the second catalog brings in no others. What it says in `sources` counts for both.
+To share only a part, a repository can keep a second catalog, such as `.schemas/public.json` above. What `.schemas/config.json` says in `extends` and [`explicitOnly`](#explicit-only-files-that-get-no-implied-schema) counts only for `.schemas/catalog.json`, so the second catalog brings in no others. What it says in `sources` counts for both.
 
 #### Which schema counts
 
@@ -204,6 +204,23 @@ If the folder does not have the schema, a file that another catalog at the same 
 
 The catalogs count for an address in the [same order](#which-schema-counts) as for a file, and only those that count for the file. At each step, a source counts before a file with the address as its `$id`, also if the two are beside different catalogs. If the sources of two catalogs at the same step have a file for the address, the server uses none, and the message names both. Without such a source, the same holds for two files with the address as their `$id` that are beside different catalogs. If a shared catalog or the schema files beside it cannot be read, the search goes on, and `validate` names the catalog or its folder in `catalogs_not_read`. The schema can then come from the web, although the other repository has a file for its address.
 
+#### Explicit only: files that get no implied schema
+
+The key `explicitOnly` of a side file names the files for which no schema from SchemaStore.org or an editor extension counts:
+
+```json
+{
+  "explicitOnly": ["data/**"]
+}
+```
+
+With it, `data/version.json` no longer gets the schema of another tool because of its name. Rows 1 to 5 of [the order](#the-order) still count, so `data/orders/a.json` keeps the schema that it names itself or that an entry of a catalog gives it.
+
+- **The [patterns](#patterns)** start where those of `fileMatch` do, in the folder that holds `.schemas` in the project whose file is checked. This holds also for the side file of another repository. So they differ from the paths in `sources`, which stay in the repository of their side file.
+- **The lists are joined.** In the side file of `product`, the list counts for each project that extends `product`, next to the list of the project itself and those of the folders further up. None replaces another. `files` in `extends` limits the list of the other repository together with its catalog.
+
+If such a file has no explicit schema, it is `not checked`, and `schema_message` names the side file and the pattern. The check after an edit says nothing about it, and `check` counts it as `without a schema`. [`find`](tools.md#find) still lists the public schemas that fit the file, and says in `message` why they do not count.
+
 #### Versions
 
 A project follows the tag or branch that it names. The server looks for a new commit if its copy is more than an hour old.
@@ -222,7 +239,7 @@ All repositories on the way to a schema share 30 seconds. After an edit they sha
 
 The server asks for only the files that it needs. To find the file that has an address as its `$id`, it needs all JSON files beside the shared catalog, once for each commit. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
 
-An older release of this server does not read the side file. A file that only a shared catalog fits then has no schema there, or an implied one. It cannot read a Git address in `url` either. It says so, and does not check the files that the entry fits. A release that reads the side file but not the key `sources` names that key in `unknown_keys`, and gets the schemas from the web. A release that reads only the schema files beside the project's own catalog gets those beside a shared catalog from the web too, and does not say so.
+An older release of this server does not read the side file. A file that only a shared catalog fits then has no schema there, or an implied one. It cannot read a Git address in `url` either. It says so, and does not check the files that the entry fits. A release that reads the side file but not the key `sources` names that key in `unknown_keys`, and gets the schemas from the web. One that does not know `explicitOnly` names it there too, and still uses implied schemas. A release that reads only the schema files beside the project's own catalog gets those beside a shared catalog from the web too, and does not say so.
 
 ## Catalogs that you add
 

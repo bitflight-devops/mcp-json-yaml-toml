@@ -120,7 +120,7 @@ def catalog_entry(
                     "a pattern stands for all .json files but a.json and b.json. If the "
                     "entry goes, its other files lose their schema"
                 )
-    if "content" in survey.sources or survey.turned_off:
+    if "content" in survey.sources:
         notes.append(
             "The file names its schema itself, and that counts before any entry. Change "
             "it there, or remove it"

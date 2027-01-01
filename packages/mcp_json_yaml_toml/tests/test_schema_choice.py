@@ -459,8 +459,10 @@ def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
     result = data_schema("validate", path)
 
     assert result["schema_check"] == "not checked"
-    assert "turns its schema off" in result["schema_message"]
-    assert "associate" not in result["schema_message"]
+    assert result["schema_message"] == (
+        "The file turns its schema off with $schema=none, so its keys and values were "
+        "not checked"
+    )
     assert hook_report(path) == ""
 
 

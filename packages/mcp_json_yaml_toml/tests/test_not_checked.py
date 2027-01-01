@@ -320,7 +320,8 @@ def test_check_when_a_list_would_not_help_the_file_then_says_nothing(
     commit(tmp_path)
     web.change(SCHEMA_STORE_CATALOG_URL, None)
 
+    assert "was not checked" in edit("app.json", mode="turbo")
+
     path.write_text(f"{text}# changed\n", "utf-8")
 
     assert hook.check_changed_files(str(tmp_path), "a.yaml") == "{}"
-    assert "was not checked" in edit("app.json", mode="turbo")

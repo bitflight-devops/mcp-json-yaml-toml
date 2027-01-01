@@ -108,7 +108,7 @@ def read_found_schema(
         message = (
             several_schemas_message(path, schemas)
             if schemas
-            else no_schema_message(path, found.unavailable)
+            else no_schema_message(path, found)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
 
