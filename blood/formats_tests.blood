@@ -358,6 +358,8 @@ test "what TOML 1.1 allows and TOML 1.0 does not is named with its lines" {
     for other in ["a = [\n  1,\n]\n", "a = {b = [\n  1,\n], c = \"\"\"\nx\"\"\"}\n", "a = \"\\\\e\"\nb = '\\e'\n'\\x41' = '''\\e'''\n", "a = 07:32:00\nb = 2020-01-01T07:32:00+01:00\nc = 2020-01-01\n"] {
         assert told("/a.toml", other, Ask { file: "" })?.notes == []
     }
+    // A line counts once, however much is in it
+    assert told("/a.toml", "a = [${"\"\\e\", ".repeat(20_000)}]\nb = \"\\e\"\n", Ask { file: "" })?.notes[0].ends_with(": line 1, 2.")
 }
 
 test "a file named .json with a value on each line is read as lines, and no other is" {
