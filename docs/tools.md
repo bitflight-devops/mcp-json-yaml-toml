@@ -75,7 +75,7 @@ With `data_type` `schema`, the reply has the schema of the file. With a `schema_
 | ---------------------- | ------------------------------------------------------------------------------------------------------ |
 | `schema`               | The schema, or the part of it at the `key_path`, if it has up to 9,500 characters                      |
 | `outline`              | An [outline](#outlines) of a longer schema. Then `schema` is `null`, and a `key_path` leads to a part. |
-| `title`, `description` | What the longer schema says about itself                                                               |
+| `title`, `description` | What the longer schema says about itself. The middle of a long text is cut out                         |
 | `schema_file`          | The file with the whole schema                                                                         |
 | `schema_info`          | [Where the schema comes from](#schema_info)                                                            |
 
