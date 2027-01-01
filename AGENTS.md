@@ -13,7 +13,7 @@
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
-- The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. Until the program does all that `main` does, such pull requests go to the branch of #279 and not to `main`. See `docs/research/blood.md`.
+- The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
 - In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
 
 ## Ownership

@@ -482,6 +482,10 @@ def test_file_when_it_turns_its_schema_off_then_no_schema_is_used_or_offered(
         ),
         ("t.toml", "doc = '''\n#:schema ./other.json\n'''\n"),
         ("t.toml", "##:schema ./other.json\na = 1\n"),
+        ("t.toml", "#:schema\n# Settings\na = 1\n"),
+        ("w.yaml", "## $schema: ./other.json\na: 1\n"),
+        ("w.yaml", "#yaml-language-server: $schema=./other.json\na: 1\n"),
+        ("w.yaml", "# YAML-Language-Server: $schema=./other.json\na: 1\n"),
     ],
 )
 def test_file_when_a_text_or_a_comment_has_a_schema_comment_then_it_does_not_count(

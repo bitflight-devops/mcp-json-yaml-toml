@@ -1,6 +1,6 @@
-/// The schema that a comment at the top of a YAML or TOML file names, in the way of the editors for
-/// these formats. A comment further down can be part of a text, such as another file in a ConfigMap of
-/// Kubernetes, so it names none.
+/// The schema that a comment at the top of a YAML or TOML file names, in the forms that
+/// yaml-language-server and Taplo take. A comment further down can be part of a text, such as another
+/// file in a ConfigMap of Kubernetes, so it names none.
 namespace jyt.header
 
 /// The key that names a schema at the top level of a file
@@ -54,23 +54,20 @@ priv fn toml_name(comment: str) -> Option<str> {
     if at == 8 { .None } else { word(comment, at) }
 }
 
-/// `# yaml-language-server: $schema=NAME`, or `# $schema: NAME`. Both take `=` and `:`, and capital letters
-/// do not count.
+/// `# yaml-language-server: $schema=NAME`, or `# $schema: NAME`. Both take `=` and `:`.
 priv fn yaml_name(comment: str) -> Option<str> {
-    let low = std.text.ascii_lower_str(comment)
-    let marks: u64 = 0
-    while marks < low.len() && low.byte(marks) == '#' { marks += 1 }
-    let at = past_spaces(low, marks)
-    let rest = low[at..low.len()]
+    let at = past_spaces(comment, 1)
+    if at == 1 { return .None }
+    let rest = comment[at..comment.len()]
     if rest.starts_with("yaml-language-server") {
-        let colon = past_spaces(low, at + 20)
-        if colon == low.len() || low.byte(colon) != ':' { return .None }
-    } else if at == marks || !rest.starts_with("$KEY:") { return .None }
+        let colon = past_spaces(comment, at + 20)
+        if colon == comment.len() || comment.byte(colon) != ':' { return .None }
+    } else if !rest.starts_with("$KEY:") { return .None }
     loop {
-        at = low.find_from(KEY, at) catch { NotFound { .. } => { return .None } }
+        at = comment.find_from(KEY, at) catch { NotFound { .. } => { return .None } }
         at += KEY.len()
-        if at == low.len() { return .None }
-        let start = if low.byte(at) == '=' { at + 1 } else if low.byte(at) == ':' { past_spaces(low, at + 1) } else { continue }
+        if at == comment.len() { return .None }
+        let start = if comment.byte(at) == '=' { at + 1 } else if comment.byte(at) == ':' { past_spaces(comment, at + 1) } else { continue }
         if word(comment, start) is .Some(name) { return .Some(name) }
     }
 }

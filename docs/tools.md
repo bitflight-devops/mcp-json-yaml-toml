@@ -390,7 +390,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory. A copy that you add, edit, or delete there counts at the next check. The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out.
+[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory. A copy that you add, edit, or delete there counts at the next check. The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out, unless [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas) names their directory too.
 
 ### `scan`
 
@@ -402,7 +402,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-`max_depth` is 5 by default. `scan` finds each directory that is named `schemas` or `jsonSchemas`, or that has a `catalog.json` or a file ending in `.schema.json`. The reply lists them in `discovered_dirs`. In a folder such as `/tmp`, where everyone can add files, it leaves out what belongs to another user, and the folder itself. `dirs_not_trusted` names each of these, with the reason. If you name such a directory in `search_paths`, it counts, unless everyone can add files to it. The server then looks in them, except in its own cache, for [local copies of schemas](schema-choice.md#local-copies-of-schemas). The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out. Name all directories in one call, because each scan replaces the result of the last one.
+`max_depth` is 5 by default. `scan` finds each directory that is named `schemas` or `jsonSchemas`, or that has a `catalog.json` or a file ending in `.schema.json`. The reply lists them in `discovered_dirs`. In a folder such as `/tmp`, where everyone can add files, it leaves out what belongs to another user, and the folder itself. `dirs_not_trusted` names each of these, with the reason. If you name such a directory in `search_paths`, it counts, unless everyone can add files to it. The server then looks in them, except in its own cache, for [local copies of schemas](schema-choice.md#local-copies-of-schemas). The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out, unless [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas) names their directory too. Name all directories in one call, because each scan replaces the result of the last one.
 
 ### `list`
 

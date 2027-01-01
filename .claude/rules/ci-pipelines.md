@@ -35,10 +35,10 @@ push to main
   → .github/workflows/test.yml (all quality gates)
     → release job: starts auto-publish.yml for the tested commit
       → build: next_version.py picks the version, by the rules in cliff.toml
-               git-cliff writes the notes from the commits
+               write_notes.py writes the notes from the commits, with git-cliff
                uv build, for the wheel that runs everywhere but has no outline
       → wheels: a wheel with jyt-core for each system that has one
-      → bundle: mcpb pack, in its own job, so that no npm package can change what goes to PyPI
+      → bundle: scripts/pack_bundle.sh, in its own job, so that no npm package can change what goes to PyPI
       → publish: uv publish (PyPI)
       → release: creates the tag, and the GitHub release with the notes and the MCPB bundle
 ```
@@ -49,14 +49,16 @@ See the version and the notes that the next release would get:
 
 ```bash
 git fetch --tags
-uv run git-cliff --unreleased --tag "$(uv run .github/scripts/next_version.py)"
+uv run .github/scripts/write_notes.py "$(uv run .github/scripts/next_version.py)"
 ```
 
 `feat` starts a minor release. `fix`, `perf`, and `revert` start a patch release. A `!` after the type or scope, or a `BREAKING CHANGE:` line, puts the change under "Breaking Changes" in the notes and starts a minor release, for any type. The maintainer wants no major release for now, so `.github/scripts/next_version.py` turns the major version that git-cliff picks into the next minor one. Other commits start no release and are not in the notes.
 
-The notes give each change the `## Why` section of its commit. The section ends at the next line that starts with `##`, and hidden comments that start a line are left out. The squash commit gets its body from the pull request, so an edit of the pull request after the merge does not reach the notes. A commit without that section gets its whole body. The notes also print the `BREAKING CHANGE:` text of a commit, which runs to its next footer or its end. When GitHub joins the messages of several commits, that includes the messages after it.
+The notes give each change the `## Why` section of its commit. The section ends at the next line that starts with `##`, and hidden comments that start a line are left out. The squash commit gets its body from the pull request, so an edit of the pull request after the merge does not reach the notes. Some squash commits have no body all the same, such as those of #350 and #357, and the cause is not known. For those, `.github/scripts/write_notes.py` asks GitHub for the description of the pull request. A commit without the section gets its whole body. The notes also print the `BREAKING CHANGE:` text of a commit, which runs to its next footer or its end. When GitHub joins the messages of several commits, that includes the messages after it.
 
-The tag is the only place that holds the version. `hatch-vcs` reads it for the package, and `auto-publish.yml` writes it into `manifest.json` in the bundle. No commit bumps a file.
+The tag is the only place that holds the version. `hatch-vcs` reads it for the package, and `scripts/pack_bundle.sh` writes it into the bundle. No commit bumps a file.
+
+The bundle has no code of the server. The app that installs it gets the package of the same version from PyPI, with the `jyt-core` for its system.
 
 The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails before PyPI has a file, no tag exists, and the next release lists those changes too.
 
@@ -84,19 +86,19 @@ For a title with the type `feat`, the same job fails when the section `## Compar
 
 Jobs run on push to main and on every pull request, also one that is stacked on another branch, unless the table names one of them.
 
-| Job                 | What it checks                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `format`            | `ruff format --check`                                                                                                    |
-| `lint`              | `ruff check`, and no new private Python names                                                                            |
-| `typecheck`         | `ty check packages/`                                                                                                     |
-| `lint-extra`        | markdownlint, prettier, shellcheck, shfmt                                                                                |
-| `validate-manifest` | `mcpb validate manifest.json`                                                                                            |
-| `blood`             | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, and the comparison of both outlines |
-| `intel-mac`         | On an Intel Mac: end-to-end tests of the wheel that `intel-mac-wheel` built on another Mac                               |
-| `test`              | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                                             |
-| `platform`          | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                                                   |
-| `coverage-summary`  | PR comment with coverage % (PR only)                                                                                     |
-| `release`           | Starts `auto-publish.yml` (main push only, after all above pass)                                                         |
+| Job                | What it checks                                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `format`           | `ruff format --check`                                                                                                    |
+| `lint`             | `ruff check`, and no new private Python names                                                                            |
+| `typecheck`        | `ty check packages/`                                                                                                     |
+| `lint-extra`       | markdownlint, prettier, shellcheck, shfmt                                                                                |
+| `bundle`           | The server starts from the MCPB bundle, with the package of this commit                                                  |
+| `blood`            | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, and the comparison of both outlines |
+| `intel-mac`        | On an Intel Mac: end-to-end tests of the wheel that `intel-mac-wheel` built on another Mac                               |
+| `test`             | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                                             |
+| `platform`         | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                                                   |
+| `coverage-summary` | PR comment with coverage % (PR only)                                                                                     |
+| `release`          | Starts `auto-publish.yml` (main push only, after all above pass)                                                         |
 
 The test jobs install and run the newest dependencies, so their token can only read. Only `coverage-summary` and `release` get write permissions.
 
