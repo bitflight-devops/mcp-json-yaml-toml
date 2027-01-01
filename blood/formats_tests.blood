@@ -57,7 +57,9 @@ test "a line that is not indented enough is read, and named" {
 
 test "a key that is twice in YAML is named with its line, if it is the only one" {
     assert told("/a.yaml", "a: 1\nb: 2\na: 3\n", Ask { file: "" })?.notes == [".a is there twice in one object: see line 3."]
-    assert told("/a.yaml", "a: 1\na: 2\nb: 1\nb: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b is there twice in one object.", "The first of these keys is in line 2."]
+    assert told("/a.yaml", "a: 1\na: 2\nb: 1\nb: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b is there twice in one object.", "One of these keys is there again in line 2."]
+    // The reader of YAML meets the inner object first
+    assert told("/a.yaml", "a: 1\na: 2\nb:\n  c: 1\n  c: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b.c is there twice in one object.", "One of these keys is there again in line 5."]
 }
 
 test "a line says how many could have a value only where some lack it, and not where a key is twice" {

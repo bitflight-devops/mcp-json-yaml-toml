@@ -45,7 +45,7 @@ pub linear struct Source {
     /// The pieces of such a format. The one that is in use is in `tape`.
     priv whole: Vec<jyt.tape.Tape>
     priv at: u64
-    /// The line of the first key that is twice in one object of a YAML file, or 0
+    /// The line of a key that is twice in one object of a YAML file, or 0
     priv twice: u64
     /// Lines of a YAML file that are not indented enough
     priv outside: Vec<u64>
@@ -201,7 +201,7 @@ pub fn Source.unread(s: Source) -> Option<str> {
 /// twice in one object, and `repeated` are the first of them. `whole` says that it looked at every value.
 pub fn Source.notes(s: Source, move own: Vec<str>, repeated: Vec<Repeated>, count: u64, whole: bool) -> Vec<str> {
     let out: Vec<str> = []
-    // A YAML file only has the line of its first such key, which may stand in another part
+    // A YAML file only has the line of one such key, which may stand in another part
     let twice = if whole && s.file.document is .None { s.twice } else { 0 }
     for b in s.reader.broken { out.push("Line ${b.line} is left out, because it cannot be read: ${b.what}.") }
     if s.reader.broken_count > s.reader.broken.len() { out.push("${s.reader.broken_count - s.reader.broken.len()} further lines are left out for such reasons.") }
@@ -215,7 +215,7 @@ pub fn Source.notes(s: Source, move own: Vec<str>, repeated: Vec<Repeated>, coun
         out.push("Not indented enough for YAML 1.2, so some programs refuse the file: line $lines${if s.outside.len() > 10 { " and ${s.outside.len() - 10} more" } else { "" }}. It is read here as yq reads it.")
     }
     if count == 0 && twice > 0 { out.push("Line $twice has a key, or a second <<, that its object has already.") }
-    if count > 1 && twice > 0 { out.push("The first of these keys is in line $twice.") }
+    if count > 1 && twice > 0 { out.push("One of these keys is there again in line $twice.") }
     if count > 5 { out.push("${count - 5} further keys are twice in one object.") }
     if s.odd_keys { out.push("A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.") }
     out.append_move(move own)
