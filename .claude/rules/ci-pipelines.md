@@ -39,7 +39,7 @@ push to main
                uv build, for the wheel that runs everywhere but has no outline
       → wheels: a wheel with jyt-core for each system that has one
       → bundle: scripts/pack_bundle.sh, in its own job, so that no npm package can change what goes to PyPI
-      → publish: uv publish (PyPI)
+      → publish: compares the names of all wheels with a list, then uv publish (PyPI)
       → release: creates the tag, and the GitHub release with the notes and the MCPB bundle
 ```
 
@@ -65,6 +65,10 @@ The tag is created after PyPI has the package. So the newest tag is the last ver
 When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
 
 A release has no source package. Without Blood, it would give a wheel without `jyt-core` on a system that has one.
+
+`publish` uploads nothing unless it has one wheel of this version for each system, and the one without `jyt-core`. So a job that builds for the wrong system, or the wrong version, stops the release with nothing on PyPI. Correct the cause in a new commit, because a re-run of `publish` gets the same wheels. For a new system, add a job to `wheels` and the name of its wheel to the list in `publish`.
+
+`publish` uploads the wheel without `jyt-core` last, in a call of its own, because `uv publish` sorts the files that it gets. While a system has no wheel of the new version, `pip` and `uv` install the version before. With the wheel that runs everywhere, they would install the new version without an outline.
 
 `wheels` uses no cache, because a job that runs the newest dependencies could have written to it.
 
