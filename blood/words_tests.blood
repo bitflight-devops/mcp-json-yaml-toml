@@ -448,3 +448,12 @@ test "what a link by scope takes is that of the first schema on the way that has
     assert scoped("{\"propertyNames\": {$link, \"enum\": [\"a\", \"b\", \"c\"]}}", "\"enum\": [\"a\", \"b\"]", "\"enum\": [\"c\"]", "{\"x\": 1}")? == ".x is not allowed by the schema, which takes only the name \"a\" or \"b\"."
     assert scoped("{$link, \"properties\": {\"x\": {\"enum\": [1, 2]}}}", "\"properties\": {\"x\": {\"enum\": [2, 3]}}", "\"properties\": {}", "{\"x\": 5}")? == ".x is 5, and the schema takes 2."
 }
+
+test "a type is not named if a condition refuses it" {
+    for (rule, value, want) in [
+        ("{\"type\": [\"string\", \"integer\"], \"if\": {\"type\": \"array\"}, \"else\": {\"type\": \"integer\"}}", "{}", "a whole number"),
+        ("{\"type\": [\"string\", \"integer\"], \"if\": {\"type\": \"string\"}, \"then\": {\"type\": \"null\"}}", "{}", "a whole number"),
+        // Any string fits this condition
+        ("{\"type\": [\"string\", \"integer\"], \"if\": {\"required\": [\"b\"]}, \"else\": {\"type\": \"integer\"}}", "{}", "a string or a whole number"),
+    ] { assert of(rule, value)? == ".a is $value, and the schema takes $want.".replace("is {}", "is an object") }
+}

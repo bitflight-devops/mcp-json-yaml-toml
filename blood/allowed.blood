@@ -188,6 +188,19 @@ priv fn below(mut r: Run, s: jyt.rules.Schema, nodes: Vec<Held>, object: bool, n
     out
 }
 
+/// The types that a schema takes, if it has no other rule. A whole number is a number too
+priv fn only_types(s: jyt.rules.Schema, n: u32) -> Option<u8> {
+    let steps = s.steps_of(n)
+    if steps.len == 1 && steps[0].rule is .Type(bits) { .Some(if bits & jyt.rules.NUMBER != 0 { bits | jyt.rules.INTEGER } else { bits }) } else { .None }
+}
+
+/// The types that one schema takes of these
+priv fn narrowed(mut r: Run, s: jyt.rules.Schema, h: Held, types: u8, inside: u64) -> u8 {
+    let (left, values) = (types, Option<(jyt.rules.Place, bool)>.None)
+    narrow(mut r, s, h, mut left, mut values, inside)
+    left
+}
+
 /// Leave only the types that a schema takes, and note its values.
 priv fn narrow(mut r: Run, s: jyt.rules.Schema, h: Held, mut left: u8, mut values: Option<(jyt.rules.Place, bool)>, inside: u64) {
     if inside == MOST_BELOW || r.left == 0 { return }
@@ -215,12 +228,16 @@ priv fn narrow(mut r: Run, s: jyt.rules.Schema, h: Held, mut left: u8, mut value
             .All { from, until } => { for k in from..until { narrow(mut r, s, h.to(s, s.lists[k.to_u64()]), mut left, mut values, inside + 1) } },
             .Any { from, until } | .One { from, until } => {
                 let types: u8 = 0
-                for k in from..until { let (one, own) = (ALL_TYPES, Option<(jyt.rules.Place, bool)>.None); narrow(mut r, s, h.to(s, s.lists[k.to_u64()]), mut one, mut own, inside + 1); types |= one }
+                for k in from..until { types |= narrowed(mut r, s, h.to(s, s.lists[k.to_u64()]), ALL_TYPES, inside + 1) }
                 left = common(left, types)
             },
-            .Not(to) => {
-                let steps = s.steps_of(to)
-                if steps.len == 1 && steps[0].rule is .Type(bits) { left &= ~(if bits & jyt.rules.NUMBER != 0 { bits | jyt.rules.INTEGER } else { bits }) }
+            .Not(to) => { if only_types(s, to) is .Some(bits) { left &= ~bits } },
+            .If { condition, then, other } => {
+                let yes = narrowed(mut r, s, h.to(s, condition), ALL_TYPES, inside + 1)
+                let no = if only_types(s, condition) is .Some(bits) { ALL_TYPES & ~bits } else { ALL_TYPES }
+                if then != NONE { yes = narrowed(mut r, s, h.to(s, then), yes, inside + 1) }
+                if other != NONE { no = narrowed(mut r, s, h.to(s, other), no, inside + 1) }
+                left = common(left, yes | no)
             },
             _ => {},
         }
