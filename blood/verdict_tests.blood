@@ -133,6 +133,20 @@ test "linked schemas are asked for until they are there, or a reason is" {
     assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object."]
 }
 
+test "thousands of links are all asked for, and take one sentence" {
+    let schema = "{\"oneOf\": [${std.text.join(["{\"$$ref\": \"$i.json\"}" for i in 0..3000], ", ")}]}"
+    let links = [at("$i") for i in 0..3000]
+    let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s") })?
+    assert a.needs == links
+    assert a.undecided == ["The file was not fully checked: the schema links to http://x.y/0.json, which is not here. This is so for other links too."]
+    let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(link.clone(), "no answer") for link in links] })?
+    assert a.needs.is_empty() && a.undecided == ["The file was not fully checked: the schema links to http://x.y/0.json, which could not be used: no answer. This is so for other links too."]
+    // Another reason is another sentence
+    let schema = "{\"allOf\": [{\"$$ref\": \"b.json\"}, {\"$$ref\": \"c.json\"}, {\"$$ref\": \"b.json\"}]}"
+    let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(at("b"), "no answer"), (at("c"), "no JSON")] })?
+    assert a.undecided.len() == 2 && a.undecided[0].ends_with("no answer.") && a.undecided[1].ends_with("no JSON.")
+}
+
 test "what the older version had too is not told again, wherever it stands now" {
     let old = "{\"age\": -1,\n\"tags\": [\"c\", \"a\"],\n\"x\": 1}"
     let a = since("/a.json", old, "{\n\n\"x\": 2, \"tags\": [\"a\", \"b\", \"c\"], \"age\": -1}")?

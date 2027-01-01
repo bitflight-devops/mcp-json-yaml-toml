@@ -74,9 +74,11 @@ priv struct Seen {
     unread_sum: u64
     notes: Vec<str>
     faults: Vec<jyt.words.Told>
-    /// Sentences about what is undecided, and how many values each is about
-    open: Vec<(jyt.words.Said, u64)>
+    open: Vec<Open>
 }
+
+/// A sentence about what is undecided, and whether it is so for other values and links too
+priv struct Open { said: jyt.words.Said, values: bool, links: bool }
 
 priv fn Seen.new() -> Seen {
     Seen { names: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, notes: [], faults: [], open: [] }
@@ -151,8 +153,8 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
     if found.faults.len() > faults { seen.faults.append_move(jyt.words.of_faults(c.schema, t, at, part, found.faults[faults..], faults)) }
     for i in doubts..found.doubts.len() {
         let said = jyt.words.of_doubt(c.schema, t, at, part, found.doubts[i])
-        let known = for j in 0..seen.open.len() { if seen.open[j].0.why == said.why { seen.open[j].1 += 1; break true } } else { false }
-        if !known { seen.open.push((move said, 1)) }
+        let known = for j in 0..seen.open.len() { if seen.open[j].said.why == said.why { if seen.open[j].said.link == said.link { seen.open[j].values = true } else { seen.open[j].links = true }; break true } } else { false }
+        if !known { seen.open.push(Open { said, values: false, links: false }) }
     }
 }
 
@@ -181,7 +183,7 @@ priv fn faults_of(seen: Seen, found: jyt.check.Found) -> Vec<str> {
 }
 
 priv fn open_of(seen: Seen, found: jyt.check.Found) -> Vec<str> {
-    let all: Vec<str> = [if n == 1 { said.text.clone() } else { "${said.text} This is so for other values too." } for (said, n) in seen.open]
+    let all: Vec<str> = ["${o.said.text}${if o.links { " This is so for other links too." } else if o.values { " This is so for other values too." } else { "" }}" for o in seen.open]
     let out = short(all)
     if all.len() > out.len() || found.more_doubts > 0 { out.push("Other reasons are not listed.") }
     out

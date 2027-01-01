@@ -32,8 +32,8 @@ priv const MOST_INSIDE: u64 = 4
 /// A sentence, and the numbers of the faults that it is about
 pub struct Told { pub text: str, pub of: Vec<u64> }
 
-/// A sentence, and the reason in it
-pub struct Said { pub text: str, pub why: str }
+/// A sentence, and the reason in it. Links that could not be used for the same reason differ in `link`
+pub struct Said { pub text: str, pub why: str, pub link: str }
 
 priv fn path_of(t: jyt.tape.Tape, root: u64, at: u64) -> str {
     let way = jyt.way.Way.new(root)
@@ -630,5 +630,6 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
         .Long => "the schema needs too many steps for it",
         .Unseen => "another rule that could be about it was not decided",
     }
-    Said { text: cut("${subject(t, root, d.at, part)} was not fully checked: $why."), why: move why }
+    let text = cut("${subject(t, root, d.at, part)} was not fully checked: $why.")
+    match d.why { .NotGiven(link) => Said { text, why: "", link: link.clone() }, .Missing { address, why } => Said { text, why: why.clone(), link: address.clone() }, _ => Said { text, why, link: "" } }
 }

@@ -85,6 +85,8 @@ pub struct Found {
     pub sum: u64
     /// Linked schemas that were needed and not given
     pub needs: Vec<str>
+    /// A number for each of these. A schema can link to thousands, and each of a million lines can need them
+    priv asked: Set<u64>
     priv way: jyt.way.Way
     /// The number of the value that is checked, among all that were
     priv number: u64
@@ -98,7 +100,7 @@ pub struct Found {
 }
 
 /// For what is found in the value at `root`
-priv fn nothing(most: u64, root: u64) -> Found { Found { faults: [], doubts: [], more_faults: 0, more_doubts: 0, since: jyt.since.Since.new(), sum: 0, needs: [], way: jyt.way.Way.new(root), number: 0, most, kinds: Map.new(), told: Map.new(), said: 0, unsure: 0 } }
+priv fn nothing(most: u64, root: u64) -> Found { Found { faults: [], doubts: [], more_faults: 0, more_doubts: 0, since: jyt.since.Since.new(), sum: 0, needs: [], asked: Set.new(), way: jyt.way.Way.new(root), number: 0, most, kinds: Map.new(), told: Map.new(), said: 0, unsure: 0 } }
 
 /// Empty a map. A large one would cost as much again for each line of a file.
 priv fn forget(mut m: Map<u64, Answer>) { if m.len() > FEW { m = Map.new() } else if !m.is_empty() { m.clear() } }
@@ -185,24 +187,29 @@ priv fn add_fault(mut f: Found, s: jyt.rules.Schema, t: jyt.tape.Tape, move faul
 
 @overflow(wrap)
 priv fn add_doubt(mut f: Found, t: jyt.tape.Tape, move doubt: Doubt) {
-    if doubt.why is .NotGiven(address) && !f.needs.contains(address) { f.needs.push(address.clone()) }
     // What is wrong with a value or a link says more than where the schema asks for it
     let kind = match doubt.why {
         .Date => 1, .Number => 2, .Deep => 3, .Long => 4,
         .Tag(name) => std.hash.xxh64(std.bytes.of_str(name), 5),
-        .NotGiven(address) => std.hash.xxh64(std.bytes.of_str(address), 6),
-        .Missing { address, .. } => std.hash.xxh64(std.bytes.of_str(address), 6),
+        .NotGiven(_) => 6,
+        .Missing { why, .. } => std.hash.xxh64(std.bytes.of_str(why), 6),
         _ => joined(kind_of_place(doubt.place), 7),
     }
-    let here = joined(kind, doubt.at)
+    let exact = match doubt.why { .NotGiven(address) | .Missing { address, .. } => std.hash.xxh64(std.bytes.of_str(address), 8), _ => kind }
+    if doubt.why is .NotGiven(address) && f.asked.insert(exact) { f.needs.push(address.clone()) }
+    let here = joined(exact, doubt.at)
     f.unsure += 1
     if f.told.contains(here) { return }
     remember(mut f.told, here, .Unsure)
     f.way.go(t, doubt.at)
-    f.sum += jyt.tape.mix(joined(kind, f.way.likeness()), 2)
-    match room(mut f, kind, f.doubts.len()) {
-        .New => { f.doubts.push(move doubt) },
+    f.sum += jyt.tape.mix(joined(exact, f.way.likeness()), 2)
+    match room(mut f, exact, f.doubts.len()) {
+        .New => {
+            f.doubts.push(move doubt)
+            if kind != exact { f.kinds.insert(kind, Kind { count: SAME, last: f.doubts.len() - 1 }) }
+        },
         .Counted(i) => { f.doubts[i].times += 1 },
-        .Full => { f.more_doubts += 1 },
+        // Another link that failed for a reason that is there already
+        .Full => { if f.kinds.lookup(kind) is .Some(k) { f.doubts[k.last].times += 1 } else { f.more_doubts += 1 } },
     }
 }
