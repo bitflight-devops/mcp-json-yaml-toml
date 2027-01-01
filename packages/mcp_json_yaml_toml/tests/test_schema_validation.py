@@ -600,14 +600,16 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
         ("HTTPS://user:hunter2@c.example/c.json", "https://...@c.example/c.json"),
         ("ftp://user:hunter2@c.example/c.json", "ftp://...@c.example/c.json"),
         ("https://c.example/c.json?token=hunter2", "https://c.example/c.json?..."),
-        ("https://c.example:8443/c.json?t=a@hunter2", "https://c.example:8443/c.json?"),
+        ("https://c.example/c.json?t=a@hunter2", "https://c.example/c.json?..."),
+        (
+            "https://c.example:8443/c.json?t=hunter2",
+            "https://c.example:8443/c.json?...",
+        ),
         # A login with an unescaped "/"
         ("https://user:hunter2/?@c.example/c.json", "https://..."),
         ("https://hunter2/a@c.example/c.json", "https://..."),
-        (
-            "https://c.example:8443/@scope/c.json",
-            "https://c.example:8443/@scope/c.json",
-        ),
+        ("https://user.name:123/hunter2@c.example/c.json", "https://..."),
+        ("https://c.example/@scope/a@1/c.json", "https://c.example/@scope/a@1/c.json"),
     ],
 )
 def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(

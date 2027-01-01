@@ -130,12 +130,12 @@ def shown_address(uri: str) -> str:
     unclear = f"{scheme}{mark}..."
     try:
         parts = urlsplit(uri)
-        host, _ = parts.hostname or "", parts.port
+        host, port = parts.hostname or "", parts.port
     except ValueError:
         return unclear
     login, at, place = parts.netloc.rpartition("@")
-    # An unescaped "/" in a login makes its start look like the host
-    if not login and "." not in host and "@" in rest:
+    # An unescaped "/" in a login makes its start look like a host, or a host and a port
+    if not login and "@" in rest and (port is not None or "." not in host):
         return unclear
     query = "..." if parts.query else ""
     return parts._replace(netloc=f"{at and '...@'}{place}", query=query).geturl()
