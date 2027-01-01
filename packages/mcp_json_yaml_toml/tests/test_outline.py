@@ -335,23 +335,26 @@ def test_outline_when_many_fields_have_many_values_then_counts_are_near_in_littl
     log = tmp_path / "different.jsonl"
     # The first record puts the fields with few values on the first page
     log.write_text(
-        records(few, 1, 1) + records(many, 41_000, 1) + records(few, 1_000, 2),
+        records(few, 1, 1)
+        + records(many, 41_000, 1)
+        # A count is never more than the records, so half of the values come again
+        + records(many, 20_500, 1)
+        + records(few, 1_000, 2),
         encoding="utf-8",
     )
 
     text = outline_in_little_memory(log, memory_kb=200_000)
 
-    few_found = re.findall(
-        r"^\.(?:few|small).*, (?:about )?(\d+) diff", text, re.MULTILINE
-    )
-    many_found = re.findall(
-        r"^\.(?:number|text).*, about (\d+) diff", text, re.MULTILINE
-    )
-    assert len(few_found) == 100
-    for count in few_found:
-        assert int(count) == pytest.approx(1_000, rel=0.06)
-    for count in many_found:
-        assert int(count) == pytest.approx(41_000, rel=0.06)
+    def counts(names: str) -> list[int]:
+        """One for each line of these fields: 0 if it names none."""
+        lines = re.findall(rf"^\.(?:{names})\d+  .*", text, re.MULTILINE)
+        found = [re.search(r", (?:about )?(\d+) different", line) for line in lines]
+        return [int(number[1]) if number else 0 for number in found]
+
+    assert counts("few|small") == [pytest.approx(1_000, rel=0.06)] * 100
+    large = counts("number|text")
+    assert large
+    assert large == [pytest.approx(41_000, rel=0.06)] * len(large)
 
 
 RECORD = (
