@@ -166,6 +166,20 @@ test "a value in select(...) fits however the file writes it" {
     assert refused("/a.jsonl", "{\"t\": \"1\", \"k\": 1}\n", Ask { file: "", key_path: "select(.t == 1).k" })?.contains("has nothing at")
 }
 
+test "a word without quotes in select(...) is refused if it is no number of the format" {
+    let words = [
+        ("/a.yaml", "- {t: 1, b: 1}\n- {t: \"-prod\", b: 1}\n- {t: .b, b: 1}\n- {t: 1:30, b: 1}\n", ".[]", "-prod .b 1:30 12abc 2001-01-01 inf 0o9 1.5.2 - ... --- 1:")
+        ("/a.jsonl", "{\"t\": 1}\n", ".", "-prod .b 12abc 0x1F 1_000 inf .inf 1.5.2")
+        ("/a.toml", "[[r]]\nt = 2001-01-01\n", ".r[]", "-prod .b 12abc 2001-01-01 07:32:00 .inf 0o9 1.5.2 - ... --- 1:")
+    ]
+    for (file, text, records, wrong) in words {
+        for word in wrong.split(" ") {
+            let said = refused(file, text, Ask { file: "", key_path: "$records | select(.t == $word)" })?
+            assert said.contains("expected a text in double quotes, a number, true, false, or null at character ${records.len() + 17}.")
+        }
+    }
+}
+
 test "every path of a kind is a key path, also for numbers and types that JSON does not write that way" {
     // yq finds a number by how it is written, and finds it in quotes too. Those that it may refuse in a filter have them
     let rows = [
@@ -182,7 +196,8 @@ test "every path of a kind is a key path, also for numbers and types that JSON d
         assert line(whole, path) == "3x; holds: .mode .k$i"
         assert line(text_of("/a.yaml", text, path)?, path) == "object, 3x; holds: .mode .k$i"
     }
-    assert line(text_of("/a.yaml", text, ".[] | select(.mode == 0o644)")?, ".[] | select(.mode == \"0o644\")").starts_with("object, 3x")
+    for number in ["0o644", "0x1F", "1_000", "+.inf", ".nan", "+5", "1e-5", "1e16", ".5", "1."] { assert line(text_of("/a.yaml", text, ".[] | select(.mode == $number)")?, ".[] | select(.mode == \"$number\")").starts_with("object, 3x") }
+    assert refused("/a.yaml", text, Ask { file: "", key_path: ".[] | select(.mode == 0o645)" })?.contains("has nothing at")
     // No path of yq tells these two apart
     assert line(told("/a.yaml", "- {mode: 0o644}\n- {mode: '0o644'}\n", Ask { file: "", by: ".mode" })?.text, ".[] | select(.mode == \"0o644\")") == "2x"
 }
@@ -197,9 +212,9 @@ test "what a kind holds is described as for any object, also if a number in YAML
 
 test "every path of a kind is a key path in TOML, which Python reads" {
     let text = ""
-    for (number, name) in [("inf", "a"), ("-inf", "b"), ("nan", "c"), ("0x1F", "d"), ("1_000", "e"), ("\"inf\"", "f"), ("1.0", "g"), ("1", "g"), ("+1", "g")] { text.push("[[r]]\nt = $number\n$name = 1\n") }
+    for (number, name) in [("inf", "a"), ("-inf", "b"), ("nan", "c"), ("0x1F", "d"), ("1_000", "e"), ("\"inf\"", "f"), ("1.0", "g"), ("1", "g"), ("+1", "g"), ("1e20", "h")] { text.push("[[r]]\nt = $number\n$name = 1\n") }
     let whole = told("/a.toml", text, Ask { file: "", key_path: ".r[]", by: ".t" })?.text
-    for (number, holds) in [("inf", "1x; holds: .a"), ("-inf", "1x; holds: .b"), ("nan", "1x; holds: .c"), ("0x1F", "1x; holds: .d"), ("1_000", "1x; holds: .e"), ("\"inf\"", "1x; holds: .f"), ("1", "3x; holds: .g")] {
+    for (number, holds) in [("inf", "1x; holds: .a"), ("-inf", "1x; holds: .b"), ("nan", "1x; holds: .c"), ("0x1F", "1x; holds: .d"), ("1_000", "1x; holds: .e"), ("\"inf\"", "1x; holds: .f"), ("1", "3x; holds: .g"), ("100000000000000000000", "1x; holds: .h")] {
         let path = ".r[] | select(.t == $number)"
         assert line(whole, path) == holds
         assert line(text_of("/a.toml", text, path)?, path).starts_with("object, ${holds[0..2]}")

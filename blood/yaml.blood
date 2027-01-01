@@ -231,7 +231,7 @@ priv fn number_of_go(text: [u8]) -> bool {
 }
 
 /// Digits, with at most one point, and then an exponent if there is one
-priv fn decimal(t: [u8]) -> bool {
+pub fn decimal(t: [u8]) -> bool {
     let at: u64 = 0
     let digits = pass_digits(t, mut at)
     if at < t.len && t[at] == '.' { at += 1; digits += pass_digits(t, mut at) }
