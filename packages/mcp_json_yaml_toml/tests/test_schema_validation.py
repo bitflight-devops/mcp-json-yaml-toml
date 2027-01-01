@@ -46,7 +46,7 @@ def answer_http(
 
 
 def refuse_connection(url: str) -> httpx.Response:
-    raise httpx.ConnectError(f"offline: {url}")
+    raise httpx.ConnectError("offline")
 
 
 def validate(tmp_path: Path, content: Any, schema: Any) -> dict[str, Any]:

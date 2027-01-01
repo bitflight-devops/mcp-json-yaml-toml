@@ -236,6 +236,8 @@ def download_problem(error: Exception) -> str:
             return f"the server answered HTTP {error.response.status_code}"
         case httpx.TimeoutException() | TimeoutError():
             return "the server took too long"
+        case httpx.InvalidURL():  # Its text can quote a part of a password
+            return "the web address is not valid"
         case NotACatalogError():
             return str(error)
         case ValueError():
