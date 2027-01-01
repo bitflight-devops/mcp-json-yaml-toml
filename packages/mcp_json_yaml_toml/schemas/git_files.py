@@ -36,7 +36,7 @@ from mcp_json_yaml_toml.schemas.config_file import (
     retry_while_in_use,
     write_to_disk,
 )
-from mcp_json_yaml_toml.schemas.loading import NAMES_A_PART
+from mcp_json_yaml_toml.schemas.loading import NAMES_A_PART, local_path
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 
 if TYPE_CHECKING:
@@ -419,6 +419,32 @@ class GitFiles:
                     shutil.copytree(self.cache / name, folder, ignore=unfinished)
             return folder
 
+    def holds(self, address: GitAddress, deadline: float) -> bool:
+        """Tell whether a commit has a file, without a fetch of its content.
+
+        Args:
+            address: The file, with a commit id as its ref.
+            deadline: When ``time.monotonic`` reaches this, Git is stopped.
+
+        Raises:
+            UnusableSchemaError: If the commit cannot be read.
+        """
+        try:
+            base = self.folder_for(address.repository)
+            is_kept = file_exists(base / address.ref / copy_name(address.path))
+            return is_kept or self.is_in_commit(base, address, deadline)
+        except OSError as e:
+            raise UnusableSchemaError(f"{COULD_NOT_KEEP}: {e}") from e
+
+    def is_in_commit(self, base: Path, address: GitAddress, deadline: float) -> bool:
+        """Look into a commit for a file, and fetch the commit again if it is damaged."""
+        repository = git_folder(base, address.ref)
+        try:
+            return bool(find_blob(repository, address, deadline))
+        except MissingCommitError:
+            self.refresh(base, address, address.ref, deadline)
+            return bool(find_blob(repository, address, deadline))
+
     def find_commit(
         self, base: Path, address: GitAddress, deadline: float, refresh_deadline: float
     ) -> tuple[str, str]:
@@ -530,6 +556,7 @@ class GitLookup:
             "old_copies_used": {},
             "unknown_keys": {},
             "catalogs_not_trusted": {},
+            "catalogs_not_read": {},
         }
 
     @property
@@ -541,6 +568,19 @@ class GitLookup:
             for about, places in self.told.items()
             if places
         }
+
+    def holds(self, url: str) -> bool:
+        """Tell whether there is a file at a URL, without a fetch of its content.
+
+        Args:
+            url: Of a file on this computer, or in a Git repository with a commit id.
+
+        Raises:
+            UnusableSchemaError: If its repository cannot be read.
+        """
+        if address := parse_git_address(url):
+            return self.files.holds(address, self.deadline)
+        return file_exists(local_path(url))
 
     def at_commits(self, schemas: list[SchemaInfo]) -> list[SchemaInfo]:
         """Do what ``at_commit`` does for several schemas at the same time."""
@@ -578,10 +618,14 @@ class GitLookup:
             the problem.
         """
         schema = checked_address(schema)
-        address = None if schema.problem else parse_git_address(schema.url)
-        if address is None:
+        if schema.problem:
             return schema
         try:
+            if address := parse_git_address(schema.file):
+                self.files.read(address, self.deadline)
+            address = parse_git_address(schema.url)
+            if address is None:
+                return schema
             found, file = self.find(schema, address)
         except UnusableSchemaError as e:
             return replace(schema, problem=str(e))
