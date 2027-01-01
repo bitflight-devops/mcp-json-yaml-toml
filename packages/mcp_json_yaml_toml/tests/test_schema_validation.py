@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from fastmcp.exceptions import ToolError
 from referencing import Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -18,6 +19,7 @@ from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
@@ -601,6 +603,7 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
         ("ftp://user:hunter2@c.example/c.json", "ftp://...@c.example/c.json"),
         ("https://c.example/c.json?token=hunter2", "https://c.example/c.json?..."),
         ("https://c.example/c.json?t=a@hunter2", "https://c.example/c.json?..."),
+        ("https://c.example/c.json?t=a#hunter2", "https://c.example/c.json?...#..."),
         (
             "https://c.example:8443/c.json?t=hunter2",
             "https://c.example:8443/c.json?...",
@@ -609,6 +612,9 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
         ("https://user:hunter2/?@c.example/c.json", "https://..."),
         ("https://hunter2/a@c.example/c.json", "https://..."),
         ("https://user.name:123/hunter2@c.example/c.json", "https://..."),
+        # An unescaped "@" too
+        ("https://user:a@hunter2.b/c@c.example/c.json", "https://..."),
+        ("https://user:a@hunter2.b?c@c.example/c.json", "https://..."),
         ("https://c.example/@scope/a@1/c.json", "https://c.example/@scope/a@1/c.json"),
     ],
 )
@@ -677,6 +683,44 @@ def test_add_catalog_when_the_address_is_the_one_that_list_shows_then_keeps_the_
     data_schema("add_catalog", name="team", uri=shown)
 
     assert asked == [address, address]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize(
+    ("uri", "problem"),
+    [
+        ("https://c.example/c.json?...", "stands for an address"),
+        ("https://...", "stands for an address"),
+        ("https:/new:hunter2@c.example/c.json", "starts with https://"),
+    ],
+)
+def test_add_catalog_when_the_address_cannot_be_one_then_keeps_the_saved_one(
+    tmp_path: Path, mocker: MockerFixture, uri: str, problem: str
+) -> None:
+    saved = "https://new:hunter2@c.example/c.json"
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    manager.add_custom_catalog("team", saved)
+
+    with pytest.raises(ToolError, match=problem) as error:
+        data_schema("add_catalog", name="team", uri=uri)
+
+    assert "hunter2" not in str(error.value)
+    assert load_config(manager.config_path).custom_catalogs == {"team": saved}
+
+
+@pytest.mark.integration
+def test_add_catalog_when_only_the_scheme_was_corrected_then_saves_the_new_address(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    answer_http(mocker, lambda _: httpx.Response(200, json={"schemas": []}))
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    manager.add_custom_catalog("team", "HTTPS://c.example/c.json")
+
+    saved = manager.add_custom_catalog("team", "https://c.example/c.json")
+
+    assert manager.load_catalog(saved) is not None
 
 
 @pytest.mark.integration

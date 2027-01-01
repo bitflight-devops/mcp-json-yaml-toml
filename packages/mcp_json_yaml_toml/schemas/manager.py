@@ -122,23 +122,44 @@ def is_url(reference: str) -> bool:
     return "://" in reference
 
 
+# Stands for a part of an address that can be a secret
+HIDDEN = "..."
+
+
 def shown_address(uri: str) -> str:
-    """Get the address of a catalog without what can be a secret: a login or a query."""
-    scheme, mark, rest = uri.partition("://")
+    """Get the address of a catalog without what can be a secret.
+
+    That is a login, a query, and what comes after an unescaped "#" in a query.
+    """
+    scheme, mark = uri.partition("://")[:2]
     if not mark or scheme.lower() == "file":
         return uri
-    unclear = f"{scheme}{mark}..."
+    unclear = f"{scheme}{mark}{HIDDEN}"
     try:
         parts = urlsplit(uri)
         host, port = parts.hostname or "", parts.port
     except ValueError:
         return unclear
     login, at, place = parts.netloc.rpartition("@")
-    # An unescaped "/" in a login makes its start look like a host, or a host and a port
-    if not login and "@" in rest and (port is not None or "." not in host):
+    # An unescaped "/" in a login makes its start look like a host, or a host and a port.
+    # With an "@" before it, the start even looks like a login and a host
+    after_host = f"{parts.path}{parts.query}{parts.fragment}"
+    if "@" in after_host and (login or port is not None or "." not in host):
         return unclear
-    query = "..." if parts.query else ""
-    return parts._replace(netloc=f"{at and '...@'}{place}", query=query).geturl()
+    return parts._replace(
+        netloc=f"{at and f'{HIDDEN}@'}{place}",
+        query=parts.query and HIDDEN,
+        fragment=parts.fragment and HIDDEN,
+    ).geturl()
+
+
+def hides_a_part(address: str) -> bool:
+    """Tell whether an address is what ``shown_address`` made of another one."""
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        return False
+    return HIDDEN in {parts.netloc, parts.username, parts.query, parts.fragment}
 
 
 def name_problems(catalog_problems: dict[str, str]) -> list[str]:
@@ -815,13 +836,24 @@ class SchemaManager:
 
         Returns:
             The URI that was saved, with the full path of a file.
+
+        Raises:
+            ValueError: If the URI can be no address of a catalog.
         """
         if "://" not in uri:
+            if uri.lower().startswith(("http:", "https:")):
+                raise ValueError("A web address starts with https:// or http://")
             uri = str(Path(uri).expanduser().resolve())
         with change_config(self.config_path) as config:
             saved = config.custom_catalogs.get(name, "")
             # The caller may know only the form without the login
-            uri = saved if uri == shown_address(saved) else uri
+            if hides_a_part(uri):
+                if uri != shown_address(saved):
+                    raise ValueError(
+                        f"{uri} stands for an address that is not saved as {name}. "
+                        "Pass the whole address"
+                    )
+                uri = saved
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
