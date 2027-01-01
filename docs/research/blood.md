@@ -55,7 +55,7 @@ Two agents designed this outline without knowing of each other, and we built bot
 - **One read.** The program reads the file once, on three threads, and decides on the kinds while it reads. It keeps a description for each field that could tell the kinds apart. That took 4.9 seconds and 106 MB for 1 GB.
 - **Two reads.** The first read takes a sample of the whole file, which includes each kind of record that is rare. From it, the program decides which field tells the kinds apart, which names are data, and which IDs repeat. The second read describes the file by that plan, and starts again if it meets something that the plan does not fit. That took 6 seconds and 11 MB.
 
-Then 12 agents with a small model used them, three for each design and set of questions. With two reads, 24 of 24 answers were right, and with one read 22 of 24. Two answers are too few to call one design better for agents. We chose two reads because the plan is one value that a test can write by hand, and because it needs a tenth of the memory.
+Then 12 agents with a small model used them, three for each design and set of questions. With two reads, 24 of 24 answers were right, and with one read 22 of 24. Two answers are too few to call one design better for agents. We chose two reads because it needs a tenth of the memory.
 
 The sentence on repeated IDs has to give the consequence. "Lines with the same ID repeat the same token counts" led one of three agents to the right sum. With "so a sum over these records counts them more than once" added, three of three got it right.
 
