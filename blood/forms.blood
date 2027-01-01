@@ -172,7 +172,7 @@ priv fn tell_closest(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: j
     if looks.len() > 1 {
         let most = if r.listed == 0 { MOST_FORMS } else if r.listed == 1 { MOST_INNER_FORMS } else { 0 }
         let forms: Vec<Form> = []
-        for l in looks { if forms.len() < most { let faults = apart(mut r, s, t, .Tell, s.lists[(from + l.index).to_u64()], at).faults; forms.push(Form { index: l.index, faults: move faults }) } }
+        for l in looks { if forms.len() < most { let found = apart(mut r, s, t, .Tell, s.lists[(from + l.index).to_u64()], at); forms.push(Form { index: l.index, more: found.more_faults, faults: move found.faults }) } }
         let tied = looks.len() - forms.len()
         if tied == 0 && keep_closest(mut forms, s, looks[0].refuses) { only = false }
         if forms.len() != 1 { return fault(mut r, s, t, at, place, .NoForm { tied: forms.len().to_u32() + tied.to_u32(), only, forms: move forms }) }

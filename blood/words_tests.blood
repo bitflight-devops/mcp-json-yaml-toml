@@ -46,6 +46,7 @@ test "a sentence names the line, the path, the value, and what the schema takes"
         ("{\"maxProperties\": 1}", "{\"b\": 1, \"c\": 2}", ".a is an object with 2 names, and the schema takes an object with at most 1 name."),
         ("{\"uniqueItems\": true}", "[3, 4, 3]", ".a[2] is 3, the same as .a[0], and the schema takes each item once."),
         ("{\"contains\": {\"const\": \"v\"}}", "[1]", ".a has no item that is \"v\", and the schema requires one."),
+        ("{\"contains\": {\"anyOf\": [{\"const\": 2}, {\"const\": 3}, {\"const\": 4}, {\"const\": 5}, {\"const\": 6}]}}", "[1]", ".a has no item that is 2, 3, 4, or 2 more forms, and the schema requires one."),
         ("{\"contains\": {\"type\": \"string\"}, \"maxContains\": 1}", "[\"b\", 1, \"c\"]", ".a has 2 items that fit this form, and the schema takes at most 1: a string."),
         ("{\"required\": [\"b\", \"c\", \"d\"]}", "{\"c\": 1}", ".a does not have \"b\" and \"d\", which the schema requires."),
         ("{\"dependentRequired\": {\"b\": [\"c\"]}}", "{\"b\": 1}", ".a does not have \"c\", which the schema requires beside \"b\"."),
@@ -76,6 +77,10 @@ test "a name that the schema does not take comes with the ones that it takes" {
 test "of many names or values, those that are spelled most like the one in the file" {
     let many = std.text.join(["\"name$i\": {}" for i in 10..40], ", ")
     assert of("{\"properties\": {$many, \"timeout-minutes\": {}}, \"additionalProperties\": false}", "{\"timeout_minutes\": 1}")? == ".a.timeout_minutes is not allowed by the schema, which takes 31 other names, such as \"timeout-minutes\", \"name10\", \"name11\", \"name12\", and \"name13\"."
+    for (count, want) in [(1u64, "and names that match ^0."), (2, "names that match ^0, and names that match ^1."), (6, "names that match ^0, names that match ^1, names that match ^2, names that match ^3, and names that match 2 more patterns.")] {
+        let patterns = std.text.join(["\"^$i\": {}" for i in 0..count], ", ")
+        assert of("{\"properties\": {$many}, \"patternProperties\": {$patterns}, \"additionalProperties\": false}", "{\"name1\": 1}")?.ends_with(" and \"name14\", $want")
+    }
     let values = std.text.join(["\"es20$i\"" for i in 10..40], ", ")
     assert of("{\"enum\": [$values]}", "\"es2023x\"")? == ".a is \"es2023x\", and the schema takes \"es2023\", \"es2020\", \"es2021\", \"es2022\", \"es2024\", or one of 25 more values."
 }
@@ -91,6 +96,7 @@ test "one sentence over all forms that the value can be meant as" {
         ("{\"anyOf\": [${needing("b")}, ${needing("c")}]}", "{}", ".a has none of \"b\" and \"c\", and the schema requires one of them."),
         ("{\"anyOf\": [{\"required\": [\"b\", \"c\"]}, {\"required\": [\"b\", \"d\"]}]}", "{}", ".a lacks names, and the schema requires \"b\" and \"c\" or \"b\" and \"d\"."),
         ("{\"anyOf\": [${std.text.join(["{\"pattern\": \"^$i\"}" for i in 1..7], ", ")}]}", "\"y\"", ".a is \"y\", and the schema takes a string that matches ^1, a string that matches ^2, a string that matches ^3, a string that matches ^4, or 2 more forms."),
+        ("{\"anyOf\": [{\"items\": {\"type\": \"string\"}}, {\"items\": {\"type\": \"null\"}}]}", "[1, 2, 3, 4, 5, 6, 7]", ".a is a list, and the schema takes a list with a string at .[0] and with a string at .[1] and 5 other changes or a list with null at .[0] and with null at .[1] and 5 other changes."),
         // both forms are about one part of the value
         ("{\"anyOf\": [{\"properties\": {\"b\": {\"type\": \"boolean\"}}}, {\"properties\": {\"b\": {\"const\": \"never\"}}}]}", "{\"b\": 1}", ".a.b is 1, and the schema takes \"never\" or true or false."),
         ("{\"oneOf\": [{\"prefixItems\": [{\"type\": \"string\"}, {}], \"items\": false}, {\"prefixItems\": [{\"type\": \"object\"}, {}], \"items\": false}]}", "[1, 2, 3, 4]", ".a is a list, and the schema takes a list with a string at .[0] and with at most 2 items or a list with an object at .[0] and with at most 2 items."),
@@ -123,6 +129,16 @@ test "a value that fits several forms is told which ones" {
     assert of("{\"oneOf\": [{\"not\": {\"required\": [\"b\"]}}, {\"$$ref\": \"#/$$defs/c\"}], \"$$defs\": {}}".replace("{\"$$ref\": \"#/$$defs/c\"}", "{\"type\": [\"object\", \"null\"]}"), "{}")? == ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object or null."
     // A list fits all forms that only say what names an object has
     assert of("{\"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
+}
+
+/// A schema for objects that need 50 long names
+priv fn needy(c: str) -> str { "{\"required\": [${std.text.join(["\"${c.repeat(40)}$i\"" for i in 0..50], ", ")}]}" }
+
+test "a schema that asks for a lot still gets a sentence that somebody can read" {
+    let text = of("{\"anyOf\": [${needy("b")}, ${needy("c")}]}", "{}")?
+    assert text.contains("bb9\", and 10 more and 30 other changes or an object with \"cc") && text.ends_with("cc9\", and 10 more and 30 other changes.")
+    let text = of("{\"anyOf\": [${needy("b")}, ${needy("c")}, ${needy("d")}, ${needy("e")}]}", "{}")?
+    assert text.len() < 1600 && text.ends_with(" characters).")
 }
 
 test "what the schema forbids is named as it stands in the file" {

@@ -15,6 +15,8 @@ pub enum Part {
 
 /// A text or name is cut behind so many bytes
 priv const LONG: u64 = 80
+/// A whole sentence, which only an odd schema can make so long
+priv const LONG_TEXT: u64 = 1_500
 /// Of a longer path, only the start and the end
 priv const LONG_PATH: u64 = 400
 /// Values or names that are all listed. Of more, only the ones most like the one in the file
@@ -22,6 +24,8 @@ priv const MOST_LISTED: u64 = 10
 priv const LIKELY: u64 = 5
 /// Forms that are described in one sentence
 priv const MOST_FORMS: u64 = 4
+/// Of the forms inside of these, fewer
+priv const MOST_BELOW: u32 = 3
 /// Schemas inside each other that are looked at to describe one
 priv const MOST_INSIDE: u64 = 4
 
@@ -215,14 +219,14 @@ priv fn Shape.text(h: Shape) -> str {
     let k = h.takes
     if k.values.is_empty() && (!h.names.is_empty() || !h.without.is_empty()) { return object(h.names, h.without) }
     // A value says more than a rule about it, and that more than its type
-    let text = if k.values.is_empty() && !k.others.is_empty() { std.text.join(k.others, " and ") } else { Takes { values: k.values.clone(), types: if k.values.is_empty() { k.types } else { 0 }, others: [] }.text("") }
+    let text = if k.values.is_empty() && !k.others.is_empty() { "${std.text.join(k.others[0..std.num.min(k.others.len(), MOST_FORMS)].to_vec(), " and ")}${if k.others.len() > MOST_FORMS { " and ${counted(k.others.len() - MOST_FORMS, "more rule")}" } else { "" }}" } else { Takes { values: k.values.clone(), types: if k.values.is_empty() { k.types } else { 0 }, others: [] }.text("") }
     if text.is_empty() { "any value" } else { move text }
 }
 
 priv fn object(names: Vec<str>, without: Vec<str>) -> str {
     let out = "an object"
-    if !names.is_empty() { out.push(" with ${listed(names, "and")}") }
-    if !without.is_empty() { out.push("${if names.is_empty() { "" } else { " and" }} without ${listed(without, "and")}") }
+    if !names.is_empty() { out.push(" with ${first_of(names, "and")}") }
+    if !without.is_empty() { out.push("${if names.is_empty() { "" } else { " and" }} without ${first_of(without, "and")}") }
     out
 }
 
@@ -257,8 +261,10 @@ priv fn gather(s: jyt.rules.Schema, n: u32, inside: u64, mut h: Shape, what: str
             .Link(to) => { gather(s, to, inside + 1, mut h, what) },
             .All { from, until } => { for j in from..until { gather(s, s.lists[j.to_u64()], inside + 1, mut h, what) } },
             .Any { from, until } | .One { from, until } => {
-                h.whole = h.whole && until - from <= 3
-                h.takes.add(listed([form(s, s.lists[j.to_u64()], inside + 1, what) for j in from..std.num.min(until, from + 3)], "or"))
+                h.whole = h.whole && until - from <= MOST_BELOW
+                let few = [form(s, s.lists[j.to_u64()], inside + 1, what) for j in from..std.num.min(until, from + MOST_BELOW)]
+                if until - from > MOST_BELOW { few.push(counted((until - from - MOST_BELOW).to_u64(), "more form")) }
+                h.takes.add(listed(few, "or"))
             },
             .Not(to) => {
                 let inner = shape(s, to, inside + 1, what)
@@ -290,7 +296,7 @@ priv fn about_objects(s: jyt.rules.Schema, n: u32, inside: u64) -> bool {
 /// What is left if a schema is forbidden. `what` is a string, or a name.
 priv fn negated(s: jyt.rules.Schema, n: u32, inside: u64, what: str) -> str {
     let h = shape(s, n, inside, what)
-    if h.only_names() { return "an object without ${listed(h.names, "and")}${if h.names.len() > 1 { " together" } else { "" }}" }
+    if h.only_names() { return "an object without ${first_of(h.names, "and")}${if h.names.len() > 1 { " together" } else { "" }}" }
     let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
     if h.whole && node.until == node.from + 1 {
         let step = s.steps[node.from.to_u64()]
@@ -304,7 +310,7 @@ priv fn negated(s: jyt.rules.Schema, n: u32, inside: u64, what: str) -> str {
 priv fn place_of(f: jyt.check.Fault) -> u64 {
     let .NoForm { forms, .. } = f.broken else { return f.at }
     let place: Option<u64> = .None
-    for form in forms { for g in form.faults { let at = place_of(g); if (place ?? at) != at { return f.at }; place = .Some(at) } }
+    for form in forms { if form.more > 0 { return f.at }; for g in form.faults { let at = place_of(g); if (place ?? at) != at { return f.at }; place = .Some(at) } }
     place ?? f.at
 }
 
@@ -321,8 +327,8 @@ priv fn without(f: jyt.check.Fault, rows: Vec<u64>) -> jyt.check.Fault {
     let left: Vec<jyt.check.Form> = []
     for form in forms {
         let faults = [g.clone() for g in form.faults if !rows.contains(g.at)]
-        if faults.is_empty() { left.clear(); break }
-        left.push(jyt.check.Form { index: form.index, faults: move faults })
+        if faults.is_empty() && form.more == 0 { left.clear(); break }
+        left.push(jyt.check.Form { index: form.index, faults: move faults, more: form.more })
     }
     jyt.check.Fault { at: f.at, place: f.place, broken: .NoForm { forms: move left, tied, only }, chosen: f.chosen, times: f.times, id: f.id }
 }
@@ -336,14 +342,14 @@ priv fn refuse(f: jyt.check.Fault, mut names: Vec<(jyt.rules.Place, bool)>) -> b
             if p is .Some(row) { names.push((.{ file: f.place.file, row }, true)) }
             true
         },
-        .NoForm { forms, .. } => { for form in forms { for g in form.faults { if !refuse(g, mut names) { return false } } }; !forms.is_empty() },
+        .NoForm { forms, .. } => { for form in forms { if form.more > 0 { return false }; for g in form.faults { if !refuse(g, mut names) { return false } } }; !forms.is_empty() },
         _ => false,
     }
 }
 
-/// Add what a form takes instead of the value at `at`, which breaks these of its rules. `what` is a string, or a
-/// name.
-priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.check.Fault>, mut k: Takes, what: str) {
+/// Add what a form takes instead of the value at `at`, which breaks these of its rules and `more` others.
+/// `what` is a string, or a name.
+priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.check.Fault>, more: u64, mut k: Takes, what: str) {
     let typed: Option<u8> = .None
     let exact = false
     let names: Vec<str> = []
@@ -351,10 +357,11 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
     let others: Vec<str> = []
     let inner: Vec<str> = []
     let most: Option<u64> = .None
+    let hidden = more
     for f in faults {
         let own = own_of(s, f.place)
         let row = f.place.row.to_u64()
-        if f.broken is .NoForm { forms, .. } && (f.at == at || place_of(f) == at) { for g in forms { instead(s, t, at, g.faults, mut k, what) }; continue }
+        if f.broken is .NoForm { forms, .. } && (f.at == at || place_of(f) == at) { for g in forms { instead(s, t, at, g.faults, g.more, mut k, what) }; continue }
         if f.at != at {
             let way = jyt.way.Way.new(at)
             way.go(t, f.at)
@@ -365,9 +372,10 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
                 else { most = .Some(std.num.min(most ?? way.number(), way.number())) }
                 continue
             }
+            hidden += f.times - 1
             if f.broken is .Missing(name) | .Needs(name) { inner.push("with ${name_at(s, f.place, name)} in $path"); continue }
             let inside = Takes.new()
-            instead(s, t, f.at, [f.clone()], mut inside, "string")
+            instead(s, t, f.at, [f.clone()], 0, mut inside, "string")
             inner.push("with ${inside.text(literal(t, f.at))} at $path")
             continue
         }
@@ -392,11 +400,11 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
     if exact { return }
     if typed is .Some(bits) { k.types |= bits; return }
     if most is .Some(n) { inner.push("with at most ${counted(n, "item")}") }
-    if !names.is_empty() || !without.is_empty() || !inner.is_empty() {
+    if !names.is_empty() || !without.is_empty() || !inner.is_empty() || hidden > 0 {
         let out = if t.rows[at].type is .Object { object(names, without) } else { "a list" }
         let shown = std.num.min(inner.len(), 2)
         if shown > 0 { out.push("${if names.is_empty() && without.is_empty() { "" } else { " and" }} ${std.text.join(inner[0..shown].to_vec(), " and ")}") }
-        if inner.len() > shown { out.push(" and ${counted(inner.len() - shown, "other change")}") }
+        if inner.len() + hidden > shown { out.push("${if shown > 0 || !names.is_empty() || !without.is_empty() { " and" } else { " with" }} ${counted(inner.len() + hidden - shown, "other change")}") }
         k.add(move out)
     } else if !others.is_empty() { k.add(std.text.join(others, " and ")) }
 }
@@ -422,6 +430,7 @@ priv fn who_of(s: jyt.rules.Schema, f: jyt.check.Fault, part: Part) -> Who {
 priv fn lacks(s: jyt.rules.Schema, at: u64, forms: Vec<jyt.check.Form>) -> Option<Vec<Vec<str>>> {
     let out: Vec<Vec<str>> = []
     for g in forms {
+        if g.more > 0 { return .None }
         let names: Vec<str> = []
         for f in g.faults { if f.at == at && f.broken is .Missing(name) | .Needs(name) { names.push(name_at(s, f.place, name)) } else { return .None } }
         if names.is_empty() { return .None }
@@ -430,8 +439,14 @@ priv fn lacks(s: jyt.rules.Schema, at: u64, forms: Vec<jyt.check.Form>) -> Optio
     if out.is_empty() { .None } else { .Some(move out) }
 }
 
+priv fn cut(move text: str) -> str {
+    if text.len() <= LONG_TEXT { return text }
+    "${text[0..text.floor_char_boundary(LONG_TEXT)]}... (${std.text.char_count(text)} characters)."
+}
+
 /// Two rules often ask for the same. This is one sentence for the reader
-priv fn tell(mut out: Vec<Told>, move text: str, move of: Vec<u64>) {
+priv fn tell(mut out: Vec<Told>, move whole: str, move of: Vec<u64>) {
+    let text = cut(move whole)
     for i in 0..out.len() { if out[i].text == text { out[i].of.append_move(move of); return } }
     out.push(Told { text, of })
 }
@@ -482,7 +497,7 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
     match f.broken {
         .Name(faults) => {
             let k = Takes.new()
-            instead(s, t, f.at, faults, mut k, "name")
+            instead(s, t, f.at, faults, 0, mut k, "name")
             let text = k.text(key_at(t, f.at))
             "is not allowed by ${who.name}, which takes ${if text.starts_with("any") { "" } else if k.values.is_empty() { "only " } else { "only the name " }}$text"
         },
@@ -507,7 +522,7 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
         .Not => {
             let .Some(.Not(n)) = rule_at(s, f.place) else { return "is $is, which ${who.name} does not take" }
             if s.allows_all(n) { return "is not allowed by ${who.name}" }
-            if t.rows[f.at].type is .Object && forbidden(s, t, f.at, n, true, 0) is .Some(all) { return "has ${listed(all, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not take ${if all.len() > 1 { "together" } else { "here" }}" }
+            if t.rows[f.at].type is .Object && forbidden(s, t, f.at, n, true, 0) is .Some(all) { return "has ${first_of(all, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not take ${if all.len() > 1 { "together" } else { "here" }}" }
             if !(t.rows[f.at].type is .Object) && about_objects(s, n, 0) { return "is $is, and ${who.does("takes")} an object" }
             if !shape(s, n, 0).whole { return "is $is of a form that ${who.name} ${if who.many { "do" } else { "does" }} not take" }
             "is $is, and ${who.does("takes")} ${negated(s, n, 0, "string")}"
@@ -523,12 +538,12 @@ priv fn says(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, at: u64, f: jyt.c
                 return "lacks names, and ${who.does("requires")} ${first_of([first_of(one, "and") for one in all], "or")}"
             }
             let k = Takes.new()
-            for g in forms { instead(s, t, at, g.faults, mut k, "string") }
+            for g in forms { instead(s, t, at, g.faults, g.more, mut k, "string") }
             "is $is, and ${who.does("takes")} ${if forms.is_empty() { "another form" } else { k.text(is) }}"
         },
         .MinItems | .MaxItems => "is a list with ${counted(jyt.check.size(t, f.at), "item")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
         .MinMembers | .MaxMembers => "is an object with ${counted(jyt.check.size(t, f.at), "name")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
-        _ => { let k = Takes.new(); instead(s, t, at, [f.clone()], mut k, "string"); "is $is, and ${who.does("takes")} ${k.text(is)}" },
+        _ => { let k = Takes.new(); instead(s, t, at, [f.clone()], 0, mut k, "string"); "is $is, and ${who.does("takes")} ${k.text(is)}" },
     }
 }
 
@@ -549,9 +564,9 @@ priv fn allowed(s: jyt.rules.Schema, name: str, others: Vec<(jyt.rules.Place, bo
     let count = all.len()
     let few = likely(move all, name)
     let text = if few.len() < count { "$count other names, such as ${listed(few, "and")}" } else { "" }
-    if patterns.len() > MOST_FORMS { let more = patterns.len() - MOST_FORMS; patterns.truncate(MOST_FORMS); patterns.push("names that match one of ${counted(more, "more pattern")}") }
+    if patterns.len() > MOST_FORMS { let more = patterns.len() - MOST_FORMS; patterns.truncate(MOST_FORMS); patterns.push("names that match ${counted(more, "more pattern")}") }
     if text.is_empty() { few.append_move(move patterns); return ", which takes only ${listed(few, "and")}" }
-    for p in patterns { text.push(", and $p") }
+    for i in 0..patterns.len() { text.push(", ${if i + 1 == patterns.len() { "and " } else { "" }}${patterns[i]}") }
     ", which takes $text"
 }
 
@@ -615,5 +630,5 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
         .Long => "the schema needs too many steps for it",
         .Unseen => "another rule that could be about it was not decided",
     }
-    Said { text: "${subject(t, root, d.at, part)} was not fully checked: $why.", why: move why }
+    Said { text: cut("${subject(t, root, d.at, part)} was not fully checked: $why."), why: move why }
 }

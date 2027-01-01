@@ -34,8 +34,9 @@ pub enum Broken {
     Values { values: Vec<jyt.rules.Place>, missing: Option<jyt.rules.Place> },
 }
 
-/// One of several forms, which count from 0, and what does not fit it
-pub struct Form { pub index: u32, pub faults: Vec<Fault> }
+/// One of several forms, which count from 0, and what does not fit it. `more` faults are neither kept nor
+/// counted in one that is
+pub struct Form { pub index: u32, pub faults: Vec<Fault>, pub more: u64 }
 
 /// The form that a fault belongs to was chosen from `of` forms. `only` says that the value cannot be meant
 /// as any other one. Else it is only the closest one.
