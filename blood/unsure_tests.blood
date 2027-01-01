@@ -89,6 +89,12 @@ test "what an open rule looked at is open for the rest" {
     assert says(schema.replace("false}", "{\"type\": \"integer\"}}"), r#"{"a": 1, "k": 1}"#) == "unsure\n? /0/k not given: file:///b.json (#/anyOf/0/properties/k/$$ref)"
     assert says(r#"{"patternProperties": {"a\\Z": true}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
     assert says(r#"{"if": {"$ref": "b.json"}, "then": {"properties": {"a": true}}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0/a unseen (#/unevaluatedProperties)"
+    // Nobody knows at which names or items a schema looks that is not there
+    for (link, from) in [("\"$$ref\": \"b.json\"", ""), ("\"allOf\": [{\"$$ref\": \"b.json\"}]", "allOf/0/")] {
+        let gone = "not given: file:///b.json (#/$from$$ref)"
+        assert says("{$link, \"unevaluatedProperties\": false}", "{\"a\": 1}") == "unsure\n? /0 $gone\n? /0/a unseen (#/unevaluatedProperties)"
+        assert says("{$link, \"unevaluatedItems\": false}", "[1]") == "unsure\n? /0 $gone\n? /0/0 unseen (#/unevaluatedItems)"
+    }
 }
 
 test "the same reason for many values is counted" {

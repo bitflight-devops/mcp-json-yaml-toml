@@ -199,13 +199,21 @@ priv fn node(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, start: u32, at: 
     answer
 }
 
+/// Mark each name or item, because nobody knows at which of them a schema looks that is not there
+@inline(never)
+priv fn leave_open(mut r: Run, t: jyt.tape.Tape, at: u64) {
+    if r.track == 0 { return }
+    let i = at + 1
+    while i < t.after(at) { r.marks.push(i.to_u32() | PERHAPS); i = t.after(i) }
+}
+
 priv fn doubt_marks(mut r: Run, from: u64) { for i in from..r.marks.len() { r.marks[i] = r.marks[i] | PERHAPS } }
 
 /// Put the rules of a node to a value.
 @inline
 priv fn steps(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, node: jyt.rules.Node, at: u64) -> Answer {
-    if r.depth == MOST_DEPTH { return doubt(mut r, t, at, node.place, .Deep) }
-    if r.left == 0 { return doubt(mut r, t, at, node.place, .Long) }
+    if r.depth == MOST_DEPTH { leave_open(mut r, t, at); return doubt(mut r, t, at, node.place, .Deep) }
+    if r.left == 0 { leave_open(mut r, t, at); return doubt(mut r, t, at, node.place, .Long) }
     r.left -= 1
     r.depth += 1
     if s.by_scope { r.scope.push(node.base) }
@@ -316,6 +324,7 @@ priv fn one_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.ru
         .One { from, until } => choose(mut r, s, t, place, from, until, true, at),
         .Not(n) => not(mut r, s, t, place, n, at),
         .If { condition, then, other } => branch(mut r, s, t, place, condition, then, other, at),
+        .Undecided(_) => { leave_open(mut r, t, at); simple(mut r, s, t, rule, place, at) },
         .NoMoreItems(n) => if type is .List { others(mut r, s, t, place, n, at, mark) } else { .Fits },
         .NoMoreMembers(n) => if type is .Object { others(mut r, s, t, place, n, at, mark) } else { .Fits },
         _ => simple(mut r, s, t, rule, place, at),
