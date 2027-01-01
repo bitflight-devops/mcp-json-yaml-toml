@@ -38,21 +38,21 @@ priv const MOST_READS: u64 = 4
 /// The first pass: a plan from parts of the file, at equal distances if it has one value on each line.
 /// Any other file can only be read from its start.
 priv fn first_plan(mut s: jyt.source.Source, parts: jyt.sample.Parts, mut steps: Vec<jyt.path.Step>, by: Vec<str>) -> jyt.plan.Plan needs { std.sys.Fs } fails { jyt.source.Fault } {
-    let d = jyt.describe.Describe.new(jyt.plan.Plan { places: [] }, steps.clone(), 0, parts, by)
     let lines = s.format is .Lines
+    let d = jyt.describe.Describe.new(jyt.plan.Plan { places: [] }, steps.clone(), lines, 0, parts, by)
     for i in 0..parts.count {
         if lines { s.go(parts.start(i), parts.start(i) + parts.size) }
         while (lines || s.tape.base + s.tape.text.len() < parts.size) && s.next()? { d.feed(s.tape) }
     }
     s.restart()
     steps = d.steps.clone()
-    jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, Set.new()).0
+    jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, d.holder, by, Set.new()).0
 }
 
 /// One pass over the file by a plan. It stops early if the sample asks for another plan, and it comes
 /// to nothing if it had to count a list first. The next pass then knows more.
 priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut steps: Vec<jyt.path.Step>, mut lengths: Map<u64, u64>, by: Vec<str>, mut plan: jyt.plan.Plan, mut tried: Set<str>, mut from: u64) -> Option<jyt.describe.Describe> needs { std.sys.Fs } fails { jyt.source.Fault } {
-    let d = jyt.describe.Describe.new(plan.clone(), steps.clone(), ask.page, parts, by)
+    let d = jyt.describe.Describe.new(plan.clone(), steps.clone(), s.format is .Lines, ask.page, parts, by)
     d.lengths = lengths.clone()
     d.asked = jyt.path.read(ask.key_path, s.format) ?? []
     loop {
@@ -60,7 +60,7 @@ priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut st
         if more { d.feed(s.tape) }
         if tried.len() < MOST_READS && (!more || s.tape.base >= from) {
             while from <= s.tape.base { from *= 4 }
-            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, d.returning())
+            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, d.holder, by, d.returning())
             d.sample = move sample
             if plan.misses(new) && tried.insert(new.show()) { plan = move new; steps = d.steps.clone(); return .None }
         }

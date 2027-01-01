@@ -368,3 +368,68 @@ test "the field that tells kinds apart is found next to thousands of others in f
     for i in 0..8u64 { text.push("{${fields("n", 3_500, "\"${i / 2 % 2}\"")},\"type\":\"${if i % 2 == 0 { "order\",\"total\":1" } else { "error\",\"code\":1" }}}\n") }
     assert line(told_soon("/a.jsonl", text, Ask { file: "" })?.text, ".").contains("object, 8x; 2 kinds by .type, which is a guess")
 }
+
+/// `count` records that all have `columns` numbers, as a list or as JSON Lines
+priv fn table(count: u64, columns: u64, lines: bool) -> str {
+    let rows = ["{${fields("col_", columns, "$i")}}" for i in 0..count]
+    if lines { std.text.join(rows, "\n") } else { "[${std.text.join(rows, ",")}]" }
+}
+
+/// All pages of an outline
+priv fn all_pages(name: str, text: str, key_path: str) -> str fails { Refused, std.sys.IoError } {
+    let out = ""
+    let pages = told(name, text, Ask { file: "", key_path: key_path.clone() })?.pages
+    for page in 1..=pages { out.push(told(name, text, Ask { file: "", key_path: key_path.clone(), page })?.text) }
+    out
+}
+
+test "every column of a table has its line, however many there are, and also if the table has one record" {
+    for (name, above) in [("/a.json", ".[]"), ("/a.jsonl", "")] { for (count, columns) in [(5u64, 150u64), (3, 3_000), (1, 150)] {
+        let text = all_pages(name, table(count, columns, above.is_empty()), "")?
+        assert !text.contains("names are data") && !text.contains("not described")
+        for i in 0..columns { assert line(text, "$above.col_$i").starts_with("number, ${count}x") }
+    } }
+}
+
+test "columns with numbers as names, as a table without a header has, have their lines" {
+    let text = "[${std.text.join(["{${fields("", 30, "$i")}}" for i in 0..5u64], ",")}]"
+    for i in 0..30u64 { assert line(all_pages("/a.json", text, "")?, ".[][\"$i\"]").starts_with("number, 5x") }
+}
+
+test "names that few records have are data, also next to columns that all have" {
+    let rows = ["{${fields("col_", 120, "1")},${fields("user${i}_", 10, "1")}}" for i in 0..20u64]
+    let found = line(told("/a.json", "[${std.text.join(rows, ",")}]", Ask { file: "" })?.text, ".[]")
+    assert found.contains("holds: .col_0 .col_1 ") && found.contains(", and 200 names that are data, such as .user0_0 .user0_1 .user0_2, described as .[][]")
+    // 150 names, and each record has two fifths of them
+    let some = [std.text.join(["\"n$j\":1" for j in 0..150u64 if (i + j) % 5 < 2], ",") for i in 0..20u64]
+    assert line(told("/a.json", "[{${std.text.join(some, "},{")}}]", Ask { file: "" })?.text, ".[]").contains("its names are data: 150 different")
+    assert line(told("/a.json", "[{\"7\": 1, \"9\": 1}, {\"12\": 1, \"15\": 1}]", Ask { file: "" })?.text, ".[]").contains("its names are data: 4 different")
+}
+
+test "a table that gets its thousandth column late in the file has a line for each column, also if its ids repeat" {
+    // Texts and numbers take turns, so the late names are no data
+    let some = std.text.join(["\"col_$i\":${if i % 2 == 0 { "1" } else { "\"a\"" }}" for i in 0..900u64], ",")
+    let more = std.text.join(["\"col_$i\":${if i % 2 == 0 { "1" } else { "\"a\"" }}" for i in 900..1_200u64], ",")
+    for id in [false, true] {
+        let rows = ["{${if id { "\"id\":\"m${i / 3}\",\"cost\":{\"in\":${i / 3}}," } else { "" }}$some${if i < 150 { "" } else { ",$more" }}}" for i in 0..500u64]
+        let text = all_pages("/a.json", "[${std.text.join(rows, ",")}]", "")?
+        assert text.contains(" repeat the same .cost, so a sum ") == id
+        assert line(text, ".[].col_1199") == "string, 350x (of 500): \"a\""
+    }
+}
+
+test "the names of an object that is a value are data, also if all such objects have them, and for each key path to it" {
+    let messages = "{${fields("message_", 300, "\"text\"")}}"
+    let two = "{\"en\": {\"messages\": $messages}, \"de\": {\"messages\": $messages}}"
+    let many = "{${fields("lang_", 30, messages)}}"
+    for (text, above, path) in [(two.clone(), ".en", ".en.messages"), (two.clone(), ".[]", ".[].messages"), (many.clone(), "", ".[]"), (many, ".[]", ".[]"), ("[$two, $two]", "", ".[].en.messages"), ("[$two, $two]", ".[].en.messages", ".[].en.messages")] {
+        assert line(told("/a.json", text, Ask { file: "", key_path: above.clone() })?.text, path).contains("; its names are data: 300 different, such as .message_0 ")
+    }
+}
+
+test "the key path of a part says the same about columns as the outline of the file" {
+    let text = "{\"rows\": ${table(4, 150, false)}}"
+    for key_path in ["", ".rows", ".rows[]"] { assert line(all_pages("/a.json", text, key_path)?, ".rows[].col_149") == "number, 4x: 0 1x, 1 1x, 2 1x, 3 1x" }
+    assert line(all_pages("/a.json", text, ".rows[3]")?, ".rows[3].col_149") == "number, 1x: 3"
+    assert line(all_pages("/a.json", text, ".rows.3")?, ".rows[3].col_149") == "number, 1x: 3"
+}

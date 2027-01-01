@@ -10,7 +10,8 @@ pub const LISTED: u64 = 64
 priv const MOST_NODES: u64 = 20_000
 /// Numbers of 64 bits that all counts and claims may hold together, which is 128 MB
 priv const SPARE: u64 = 16_777_216
-priv const MOST_NAMES: u64 = 1000
+/// Names of one object that are described if the plan does not name them
+pub const MOST_NAMES: u64 = 1000
 priv const MOST_DEPTH: u64 = 64
 priv const MOST_NOTES: u64 = 20
 priv const MOST_KEYS: u64 = 4_194_304
@@ -73,6 +74,10 @@ pub struct Describe {
     pub claims: Vec<jyt.repeats.Claim>
     /// The key path. A number behind a point is an item or a name as soon as one was found.
     pub steps: Vec<jyt.path.Step>
+    /// What holds the values that the key path names, as far as the file was read
+    pub holder: jyt.plan.Holder
+    /// The steps up to the last one that leads below a value, which a select(...) does not
+    priv down: u64
     priv spine: Vec<Level>
     priv serial: u64
     priv spare: u64
@@ -103,12 +108,14 @@ pub struct Describe {
     pub counts: bool
 }
 
-pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, page: u64, parts: jyt.sample.Parts, by: Vec<str> = []) -> Describe {
+pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, lines: bool, page: u64, parts: jyt.sample.Parts, by: Vec<str> = []) -> Describe {
     let places: Map<str, u32> = Map.new()
     for i in 0..plan.places.len() { places.insert(plan.places[i].path.clone(), i.to_u32()) }
     let root = jyt.path.write(steps)
+    let down = steps.len()
+    while down > 0 && steps[down - 1] is .Kind { .. } { down -= 1 }
     let d = Describe {
-        nodes: [], plan, places, claims: [], steps, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
+        nodes: [], plan, places, claims: [], steps, holder: if lines { .List } else { .Entries }, down, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
         sample: jyt.sample.Sample.new(), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
         field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
     }
@@ -130,7 +137,7 @@ priv fn Describe.new_node(mut d: Describe, move path: str, above: u32) -> u32 {
     if place != NONE {
         // These names have a node before the first value comes, so that a search finds them
         let p = place.to_u64()
-        let known = if d.plan.places[p].entries { d.plan.places[p].fields.clone() } else { d.plan.places[p].shared.clone() }
+        let known = if d.plan.places[p].by.is_empty() { d.plan.places[p].fields.clone() } else { d.plan.places[p].shared.clone() }
         for name in known { let _ = d.named(at, name) }
         if !d.plan.places[p].id.is_empty() {
             d.nodes[at.to_u64()].claim = d.claims.len().to_u32()
@@ -381,6 +388,13 @@ priv fn Describe.pass(mut d: Describe, row: jyt.tape.Row) -> bool {
 }
 
 priv fn Describe.fits(mut d: Describe, tape: jyt.tape.Tape, at: u64, step: u64, i: i64, object: bool) -> bool {
+    let fits = d.leads_to(tape, at, step, i, object)
+    if fits && step + 1 == d.down { d.holder = if object { .Entries } else { .List } }
+    fits
+}
+
+/// Whether the step leads from an object or list to the value at `at`, which is its `i`th.
+priv fn Describe.leads_to(mut d: Describe, tape: jyt.tape.Tape, at: u64, step: u64, i: i64, object: bool) -> bool {
     if step >= d.steps.len() { return false }
     if d.steps[step] is .Number(name) {
         let item = std.num.parse_i64(name) ?? -1
