@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
 from mcp_json_yaml_toml.schemas.git_files import (
     ON_THIS_COMPUTER,
     PREFIX,
+    checked_address,
     parse_git_address,
     together,
 )
@@ -98,7 +99,7 @@ class Step:
         Returns:
             Several schemas if they fit equally. If a place of schemas that counts before
             all others cannot be read, that place, so that no schema further away takes
-            over.
+            over. Each is as ``checked_address`` returns it, so a text can name it.
         """
         if self.unread:
             return self.unread[:1]
@@ -107,7 +108,7 @@ class Step:
         for known in self.known:
             if known.fit == fit:
                 found.setdefault(normalize_schema_url(known.schema.url), known.schema)
-        return list(found.values())
+        return [checked_address(schema) for schema in found.values()]
 
 
 def decide(steps: Iterable[Step]) -> Step:

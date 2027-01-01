@@ -74,7 +74,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | `.schemas/config.json` names a catalog or a folder that cannot be read                                     | No                                 | The reason                     |
 | The server used an old copy of such a repository                                                           | Only if the file breaks the schema | The reason, once               |
 | `.schemas/config.json` has a key that the server does not know                                             | Only if the file breaks the schema | The key, once                  |
-| Only your computer has a schema for the file                                                               | No                                 | The schema, once for each file |
+| Only your computer assigns a schema to the file                                                            | No                                 | The schema, once for each file |
 | The list of SchemaStore.org cannot be downloaded, so the schema of a file may be unknown                   | No                                 | The reason, once               |
 | A `.json` file has [comments or trailing commas](tools.md#json-with-comments)                              | No                                 | A note                         |
 | The file fits its schema, or has none                                                                      | No                                 | Counted in the last line       |
@@ -88,12 +88,14 @@ The hook reports all errors of a file, also those that an earlier commit already
 
 ### Schemas that only your computer has
 
-A user schema association and a catalog that you added are saved on your computer only, so the command does not use them. If one of them would be [the schema of the file](schema-choice.md#the-order) for `validate`, the output names it, and the file is checked without it:
+A user schema association and a catalog that you added are saved on your computer only, so the command does not use them. If one of them would be [the schema of the file](schema-choice.md#the-order) for `validate`, the output names it, and the file is checked without that assignment:
 
 ```text
-Left out, because only this computer has it: /home/me/shop/people.json: file:///home/me/person.schema.json
+Only this computer assigns a schema to this file, and the check leaves that out: /home/me/shop/people.json: file:///home/me/person.schema.json
 1 file: 1 without a schema.
 ```
+
+If a public list or an extension has a schema for the file, `check` uses that one as an [implied schema](schema-choice.md#the-order), even if it is the schema that you saved.
 
 To give everyone this check, name the schema in the file or in a [project schema association](schema-choice.md#project-schema-associations).
 

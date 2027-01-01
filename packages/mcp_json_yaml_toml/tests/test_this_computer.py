@@ -134,7 +134,7 @@ def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_name
 
     exit_code, told = run_check(capsys, shop, other, NAME)
 
-    left_out = "Left out, because only this computer has it:"
+    left_out = "Only this computer assigns a schema to this file, and the check leaves that out:"
     url = address(shop, "boolean")
     assert told.splitlines() == [
         f"{left_out} {shop / other}: {url}",
@@ -159,6 +159,25 @@ def test_check_when_the_address_of_an_added_catalog_has_a_secret_then_does_not_s
 
     assert "named by https://...@c.example/c.json?...\n" in told
     assert "hunter2" not in told
+
+
+def test_schema_when_its_git_address_has_a_login_then_no_text_shows_it(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url = "git+https://me:hunter2@git.example/orders.git#v1:a.schema.json"
+    shown = url.replace("me:hunter2", "...")
+    added = write(shop.parent / "added.json", catalog(entry("Mine", url, "a.json")))
+    data_schema("add_catalog", name="mine", uri=added)
+
+    _, printed = run_check(capsys, shop)
+    associate(shop, entry("Order", url, "data/orders/*"))
+    from_the_catalog = save(shop)["message"]
+    write(shop / NAME, json.dumps({"$schema": url, "id": 7}))
+    from_the_file = save(shop)["message"]
+
+    for text in (printed, from_the_catalog, from_the_file):
+        assert shown in text
+        assert "hunter2" not in text
 
 
 def test_check_when_two_places_of_this_computer_fit_then_names_what_would_have_counted(
@@ -235,7 +254,8 @@ def test_validate_when_only_this_computer_names_the_schema_then_says_so(
 ) -> None:
     url = address(shop, "boolean")
     words = (
-        "Only this computer names this schema, so the commit check does not use it: "
+        "Only this computer assigns this schema to the file, and the commit check leaves "
+        "that out: "
         f"{url}: "
     )
     added = add(shop)

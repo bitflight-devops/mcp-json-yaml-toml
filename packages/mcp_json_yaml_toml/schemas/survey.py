@@ -149,7 +149,7 @@ def make_survey(
     # A shared catalog names its own schemas with the commit already in the address
     linked: dict[str, SchemaInfo] = {}
     for schema, found in zip(decided.chosen(), at_commits, strict=True):
-        for address in (checked_address(schema).url, found.url):
+        for address in (schema.url, found.url):
             linked.setdefault(normalize_schema_url(address), found)
     known = []
     for step in steps:

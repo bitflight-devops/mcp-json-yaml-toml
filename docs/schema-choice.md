@@ -16,7 +16,7 @@ The server uses the first of these that gives a schema:
 
 An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema. A project or a whole team can [leave row 5 out](#explicit-only-files-that-get-no-implied-schema) for some files.
 
-Nobody else has what is in row 4. So the command [`check`](commit-hook.md) does not use it, and names what it left out. If the schema of a file is from there, `validate` says so in `only_on_this_computer`, and the check after an edit says so when the file breaks it.
+Nobody else has what is in row 4. So the command [`check`](commit-hook.md) does not use it, and names what it left out. If the schema of a file is assigned there, `validate` says so in `only_on_this_computer`, and the check after an edit says so when the file breaks it.
 
 For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
