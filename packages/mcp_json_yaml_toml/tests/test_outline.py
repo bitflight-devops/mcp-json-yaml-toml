@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.services.get_operations import (
     MAX_KEY_CHECK_BYTES,
@@ -627,3 +627,23 @@ def test_outline_when_a_quoted_key_looks_like_a_merge_key_then_shows_it_as_it_is
         '.operators["<<"].label  string, 1x, 7 chars, values: "shift"'
         in response["result"].splitlines()
     )
+
+
+@pytest.mark.integration
+def test_outline_when_the_aliases_of_a_large_file_are_not_checked_then_notes_a_merge_key(
+    tmp_path: Path,
+) -> None:
+    """Replacing aliases that multiply took yq more than 6 GB."""
+    source = tmp_path / "compose.yaml"
+    source.write_text(
+        f"note: {'x' * MAX_ALIAS_CHECK_BYTES}\n"
+        "base: &base {restart: always}\n"
+        "app: &app {<<: *base}\n"
+        "web: *app\n",
+        encoding="utf-8",
+    )
+
+    response = data(str(source), key_path=".web")
+
+    assert response["advisory"] == UNAPPLIED_MERGE_KEY
+    assert '.web["<<"].restart' in response["result"]

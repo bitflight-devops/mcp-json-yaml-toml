@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES
 from mcp_json_yaml_toml.formats.base import (
     check_input_file,
     detect_file_format,
@@ -39,6 +40,7 @@ from mcp_json_yaml_toml.yaml_utils import describe_key_faults
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from mcp_json_yaml_toml.backends.base import YQResult
     from mcp_json_yaml_toml.schemas import SchemaManager
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
@@ -104,9 +106,32 @@ def parsed_key_path(key_path: str) -> KeyPath:
 
 
 UNAPPLIED_MERGE_KEY = (
-    'yq cannot apply every merge key of this file. If a key "<<" in the outline is a merge '
-    "key, the keys below it belong to the mapping around it."
+    'A key "<<" in this outline can be a merge key that was not applied. If it is, the keys '
+    "below it belong to the mapping around it."
 )
+
+
+def read_with_merge_keys(
+    path: Path, selected: str, document_index: int | None
+) -> tuple[YQResult, str] | None:
+    """Read a part of a YAML file again, with the merge keys behind aliases applied.
+
+    yq applies them only after it has replaced the aliases of the whole document. That cuts
+    off a value that contains itself without an error, so read the part without it first.
+
+    Returns:
+        What ``execute_on_file`` returns, or None if yq cannot or must not do that.
+    """
+    if path.stat().st_size > MAX_ALIAS_CHECK_BYTES:
+        # execute_yq does not check what these aliases expand to. Measured: over 6 GB for 1 MB.
+        return None
+    expression = wrap_expression_for_document(
+        f"explode(.) | {selected}", document_index
+    )
+    try:
+        return execute_on_file(path, f"[[{expression}]]", FormatType.YAML)
+    except YQExecutionError:
+        return None
 
 
 def read_documents(
@@ -133,15 +158,9 @@ def read_documents(
     except YQExecutionError as e:
         raise ToolError(f"Cannot outline the file: {e}") from e
     if input_format == FormatType.YAML and '"<<":' in result.stdout:
-        # Below an alias, yq applies a merge key only after it has replaced the aliases of the
-        # whole document. That cuts off a value that contains itself without an error, so it
-        # comes second: yq has then shown that the part it reads has no such value.
-        selected = wrap_expression_for_document(
-            f"explode(.) | {selected}", document_index
-        )
-        try:
-            result, left_out = execute_on_file(path, f"[[{selected}]]", input_format)
-        except YQExecutionError:
+        if merged := read_with_merge_keys(path, selected, document_index):
+            result, left_out = merged
+        else:
             left_out = f"{left_out} {UNAPPLIED_MERGE_KEY}".strip()
 
     found = [result.data] if len(result.data) == 1 else result.data
