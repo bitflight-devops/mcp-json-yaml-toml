@@ -7,11 +7,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastmcp.exceptions import ToolError
 from fastmcp.prompts import prompt
-from fastmcp.tools import tool
 from pydantic import Field
 
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import resolve_file_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
@@ -28,6 +27,7 @@ from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
 from mcp_json_yaml_toml.services.schema_validation import address_of
+from mcp_json_yaml_toml.tools.registration import agent_tool
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,7 +49,7 @@ def handle_schema_scan(
 ) -> dict[str, Any]:
     """Handle scan action."""
     if not search_paths:
-        raise ToolError("search_paths required for scan action")
+        raise InputError("search_paths required for scan action")
     paths = [Path(p).expanduser().resolve() for p in search_paths]
     discovered, not_trusted = schema_manager.scan_for_schema_dirs(
         paths, max_depth=max_depth
@@ -70,12 +70,12 @@ def handle_schema_add_dir(
 ) -> dict[str, Any]:
     """Handle add_dir action."""
     if not path:
-        raise ToolError("path required for add_dir action")
+        raise InputError("path required for add_dir action")
     dir_path = Path(path).expanduser().resolve()
     if not dir_path.exists():
-        raise ToolError(f"Directory not found: {path}")
+        raise InputError(f"Directory not found: {path}")
     if not dir_path.is_dir():
-        raise ToolError(f"Not a directory: {path}")
+        raise InputError(f"Not a directory: {path}")
 
     schema_manager.add_custom_dir(dir_path)
     return {
@@ -91,11 +91,11 @@ def handle_schema_add_catalog(
 ) -> dict[str, Any]:
     """Handle add_catalog action."""
     if not name or not uri:
-        raise ToolError("name and uri required for add_catalog action")
+        raise InputError("name and uri required for add_catalog action")
     try:
         saved_uri = schema_manager.add_custom_catalog(name, uri)
     except ValueError as e:
-        raise ToolError(str(e)) from e
+        raise InputError(str(e)) from e
     loaded = schema_manager.load_catalog(saved_uri) is not None
     return {
         "success": True,
@@ -116,14 +116,14 @@ def handle_schema_associate(
 ) -> dict[str, Any]:
     """Handle associate action, which saves a user schema association."""
     if not file_path:
-        raise ToolError("file_path required for associate action")
+        raise InputError("file_path required for associate action")
     file_path_obj = resolve_file_path(file_path)
 
     url, missed = schema_url, ""
     if not url and schema_name:
         url, missed = find_by_name(schema_name, file_path_obj, schema_manager)
     if not url:
-        raise ToolError("Either schema_url or schema_name must be provided")
+        raise InputError("Either schema_url or schema_name must be provided")
 
     schema_manager.add_file_association(file_path_obj, url, schema_name)
     return {
@@ -146,7 +146,7 @@ def find_by_name(
         the same name.
 
     Raises:
-        ToolError: If no schema has the name, several do, or it cannot be used.
+        InputError: If no schema has the name, several do, or it cannot be used.
     """
     # Of the folder, because the file can name the same schema at another version
     folder = file.resolve().parent
@@ -159,7 +159,7 @@ def find_by_name(
             named.setdefault(address, known.schema)
     missed = not_searched(file, survey)
     if not named:
-        raise ToolError(
+        raise InputError(
             f"No known schema has the name '{name}'. data_schema with action=\"find\" "
             f"searches for words{f'. Not searched: {missed}' if missed else ''}"
         )
@@ -168,7 +168,7 @@ def find_by_name(
             address_of(replace(schema, url=followed_url(schema)))
             for schema in named.values()
         )
-        raise ToolError(
+        raise InputError(
             f"{len(named)} schemas have the name '{name}', so none was saved. Pass the "
             f"schema_url of one: {listed}"
         )
@@ -182,7 +182,7 @@ def find_by_name(
             schema_manager.get_schema_path(schema)
     except UnusableSchemaError as e:
         message = f"'{name}' cannot be used ({address_of(schema)}): {e}"
-        raise ToolError(message) from e
+        raise InputError(message) from e
     return url, missed
 
 
@@ -191,7 +191,7 @@ def handle_schema_disassociate(
 ) -> dict[str, Any]:
     """Handle disassociate action, which removes a user schema association."""
     if not file_path:
-        raise ToolError("file_path required for disassociate action")
+        raise InputError("file_path required for disassociate action")
     file_path_obj = resolve_file_path(file_path, must_exist=False)
     removed = schema_manager.remove_file_association(file_path_obj)
     return {
@@ -211,7 +211,7 @@ def handle_schema_find(
     """Handle find action: the schemas for a file or folder, or a search for words."""
     words = (schema_name or "").strip()
     if not file_path and not words:
-        raise ToolError(
+        raise InputError(
             "find needs file_path, to list the schemas that fit a file, or schema_name, "
             "to search for a tool or format"
         )
@@ -306,7 +306,7 @@ def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     return {"success": True, "action": "list", "config": config}
 
 
-@tool(
+@agent_tool(
     timeout=60.0,
     annotations={
         "readOnlyHint": False,

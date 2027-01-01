@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from functools import cache, cached_property
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastmcp.exceptions import ToolError
 from jsonschema.exceptions import SchemaError, UnknownType, ValidationError
 from jsonschema.validators import validator_for
 from referencing import Registry, Resource
@@ -29,6 +28,7 @@ from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQBinaryNotFoundError, YQError
 from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
     detect_file_format,
@@ -92,11 +92,11 @@ CHECK_SECONDS = 40
 SCHEMA_ERRORS = (
     ArithmeticError,
     AttributeError,
+    InputError,
     LookupError,
     OSError,
     RecursionError,
     SchemaError,
-    ToolError,
     TypeError,
     UnknownType,
     Unresolvable,
@@ -526,7 +526,7 @@ def load_schema(schema_path: Path) -> dict[str, Any]:
     """
     try:
         schema_format = detect_file_format(schema_path)
-    except ToolError:
+    except InputError:
         schema_format = FormatType.JSON
     schema = execute_yq(".", input_file=schema_path, input_format=schema_format).data
     if isinstance(schema, bool):
@@ -612,7 +612,7 @@ def schema_problem(error: Exception, schema_path: Path) -> str:
             problem = f"Cannot resolve schema reference: {error}"
         case RecursionError():
             problem = f"Schema references itself without end: {schema_path}"
-        case YQError() | ToolError() | OSError():
+        case YQError() | InputError() | OSError():
             problem = f"Failed to load schema: {error}"
         case _:
             problem = f"Schema validation error: {error}"

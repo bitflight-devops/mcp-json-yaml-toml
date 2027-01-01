@@ -6,7 +6,6 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter
 
 from mcp_json_yaml_toml.backends.base import (
@@ -15,6 +14,7 @@ from mcp_json_yaml_toml.backends.base import (
     YQExecutionError,
 )
 from mcp_json_yaml_toml.backends.yq import execute_yq
+from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import (
     MultiDocumentYaml,
     check_input_file,
@@ -65,16 +65,16 @@ def validate_file(
     JSON lines stops.
     """
     if not file_path:
-        raise ToolError("file_path required for validate action")
+        raise InputError("file_path required for validate action")
     if schema_url and (schema_path or schema_paths):
-        raise ToolError("Use schema_url or a schema path, not both")
+        raise InputError("Use schema_url or a schema path, not both")
     path = resolve_file_path(file_path)
     input_format, document_index = check_input_file(path, document_index)
 
     response: dict[str, Any] = {"file": str(path), "format": input_format}
     try:
         data, outside = parse_file(path, input_format)
-    except (YQExecutionError, ToolError) as e:
+    except (YQExecutionError, InputError) as e:
         return response | {
             "parses": False,
             "parse_error": str(e),
@@ -111,14 +111,14 @@ def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:
     """Parse a file for the check of its content.
 
     Raises:
-        ToolError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
+        InputError: If the file is not UTF-8 text, cannot be parsed, or has no JSON line.
         YQExecutionError: If yq cannot parse it.
         YQBinaryNotFoundError: If there is no yq to parse it.
     """
     if input_format == FormatType.JSONL:
         lines = read_json_lines(path)
         if lines.bad_lines and not lines.records:
-            raise ToolError(lines.problem)
+            raise InputError(lines.problem)
         return lines, OutsideJson()
     text = text_to_check(path.read_bytes(), input_format)
     # Only JSON is read without yq, so only JSON needs yq to say where it breaks. yq as
@@ -127,7 +127,7 @@ def parse_file(path: Path, input_format: FormatType) -> tuple[Any, OutsideJson]:
         execute_yq(".", input_file=path, input_format=input_format)
     try:
         return parse_content_for_validation(text, input_format)
-    except ToolError as e:
+    except InputError as e:
         if isinstance(e.__cause__, YQBinaryNotFoundError):
             raise e.__cause__ from None
         raise
@@ -138,7 +138,7 @@ def check_with_schema_paths(
 ) -> dict[str, Any]:
     """Check each YAML document against the schema file that the call names for it."""
     if not isinstance(data, MultiDocumentYaml):
-        raise ToolError(
+        raise InputError(
             "schema_paths needs a YAML file with several documents. "
             "Use schema_path for a file with one"
         )

@@ -10,9 +10,8 @@ from __future__ import annotations
 import functools
 import os
 
-from fastmcp.exceptions import ToolError
-
 from mcp_json_yaml_toml.backends.base import FormatType
+from mcp_json_yaml_toml.errors import InputError
 
 __all__ = [
     "DEFAULT_FORMATS",
@@ -76,17 +75,17 @@ def parse_enabled_formats() -> tuple[FormatType, ...]:
 
 
 def require_format_enabled(format_type: FormatType | str) -> None:
-    """Raise ToolError if the given format is not enabled.
+    """Raise InputError if the given format is not enabled.
 
     Args:
         format_type: The format to check (FormatType enum or string).
 
     Raises:
-        ToolError: If format is disabled, with message listing enabled formats.
+        InputError: If format is disabled, with message listing enabled formats.
     """
     if not is_format_enabled(format_type):
         enabled = parse_enabled_formats()
-        raise ToolError(
+        raise InputError(
             f"Format '{format_type}' is not enabled. "
             f"Enabled formats: {', '.join(f.value for f in enabled)}"
         )
