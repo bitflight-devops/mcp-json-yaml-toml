@@ -31,26 +31,21 @@ priv fn Order.new(number: bool) -> Order {
     Order { number, count: 0, start: jyt.numbers.Kept.new(), low: jyt.numbers.Kept.new(), top: jyt.numbers.Kept.new(), end: jyt.numbers.Kept.new(), back: 0, same: 0, none: false }
 }
 
-/// In times, `10:05:30.5Z` comes after `10:05:30Z`, and `10:05:30.000Z` is the same. But a point stands before
-/// a `Z` in the order of texts.
-priv fn texts(a: [u8], b: [u8]) -> std.Ordering {
-    if a.len != b.len {
-        let i: u64 = 0
-        while i < a.len && i < b.len && a[i] == b[i] { i += 1 }
-        if i < a.len && i < b.len {
-            if a[i] == '.' && b[i] == 'Z' { return if zero(a, i + 1) { .Equal } else { .Greater } }
-            if a[i] == 'Z' && b[i] == '.' { return if zero(b, i + 1) { .Equal } else { .Less } }
-        }
-    }
-    std.bytes.cmp(a, b)
+/// What decides where a text stands in the order of texts. In a time such as `10:05:30.5Z`, that is what stands
+/// before the `Z`, without zeros at the end of the fraction: a `Z` stands after a point and after each digit, but
+/// `10:05:30Z` is the earlier time. This looks at one text alone. A rule for two of them could order three texts
+/// in a circle, and then texts that only rise would not be all different.
+priv fn placed(t: [u8]) -> [u8] from { t } {
+    if t.len < 2 || t[t.len - 1] != 'Z' || !digit(t[t.len - 2]) { return t }
+    let end = t.len - 1
+    let start = end
+    while start > 0 && digit(t[start - 1]) { start -= 1 }
+    if start < 2 || t[start - 1] != '.' || !digit(t[start - 2]) { return t[0..end] }
+    while end > start && t[end - 1] == '0' { end -= 1 }
+    t[0..if end == start { start - 1 } else { end }]
 }
 
-priv fn zero(t: [u8], from: u64) -> bool {
-    for i in from..t.len { if t[i] != '0' { return t[i] == 'Z' } }
-    false
-}
-
-priv fn Order.compare(o: Order, text: [u8], worth: Option<f64>, with: jyt.numbers.Kept) -> std.Ordering { if o.number { with.against(text, worth) } else { texts(text, with.text) } }
+priv fn Order.compare(o: Order, text: [u8], worth: Option<f64>, with: jyt.numbers.Kept) -> std.Ordering { if o.number { with.against(text, worth) } else { std.bytes.cmp(placed(text), placed(with.text)) } }
 
 /// Steps back in a part of a log after which its values are known not to rise
 priv const FALLS: u64 = 1000

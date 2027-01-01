@@ -448,6 +448,23 @@ test "texts with numbers of different length have no first and last, because 9 s
     assert told("/a.jsonl", times, Ask { file: "" })?.text.contains("\n  .at: rises with the lines from \"2026-01-01T10:10:10.100\" to \"2026-01-01T10:10:10.8495\", and goes back once\n")
 } }
 
+test "texts that come in a circle are not all different, although each could stand after the one before" { provide { std.tasks.PoolTasks } {
+    // A Z stands after a point in a time, and before it in the order of texts
+    let text = ""
+    for i in 0..103u64 { text.push("{\"v\": \"${if i < 13 { "a${i + 10}" } else if i % 3 == 0 { "xZ" } else if i % 3 == 1 { "x.1Z" } else { "xA" }}\"}\n") }
+    let page = told("/a.jsonl", text, Ask { file: "" })?.text
+    assert page.contains("87 of them repeat an earlier one exactly")
+    assert !page.contains("all different") && !page.contains("never goes back")
+} }
+
+test "the fraction of a second can have more digits in some times, and zeros at its end say nothing" { provide { std.tasks.PoolTasks } {
+    for (ends, want) in [("Z .5Z .51Z .6Z", ", all different"), (".5Z .500Z", ""), (".500Z .5Z", "")] {
+        let text = ""
+        for i in 0..60u64 { for end in ends.split(" ") { text.push("{\"at\": \"2026-01-01T10:${i / 30 + 10}:${i % 30 + 10}$end\"}\n") } }
+        assert told("/a.jsonl", text, Ask { file: "" })?.text.contains(", and never goes back$want\n")
+    }
+} }
+
 test "records whose names are data have an example, and say so" { provide { std.tasks.PoolTasks } {
     let text = ""
     for i in 0..300u64 { text.push("{\"user_$i\": {\"score\": ${i % 50}, \"name\": \"n$i\"}}\n") }
@@ -867,6 +884,15 @@ test "with more than 1,000 text fields no links are looked for, because that wou
         assert told("/a.jsonl", log, Ask { file: "" })?.text.contains("\nTexts of one field that stand in another") == found
     }
 } }
+
+test "ten fields whose texts stand in another get eight lines, and the page says that two are left out" { provide { std.tasks.PoolTasks } {
+    let log = ""
+    for i in 0..40u64 { log.push("{${std.text.join(["\"${NAMES[k]}\": \"${NAMES[k / 2]}-$i\"" for k in 0..20u64], ", ")}}\n") }
+    let links = told("/a.jsonl", log, Ask { file: "" })?.text.split("\nTexts of one field that stand in another")[1].split("\n\n")[0]
+    assert links.split("\n").len() == 10
+    assert links.ends_with("\n  and 2 more fields")
+} }
+
 test "an object of a kind beyond the limit counts for what all kinds share, also if it is longer than a piece" { provide { std.tasks.PoolTasks } {
     let records: Vec<str> = []
     for i in 0..300u64 { records.push("{\"type\": \"t$i\", \"id\": $i, \"pad\": [${std.text.repeat("\"x\", ", if i > 297 { 300_000 } else { 1 })}0]}") }
