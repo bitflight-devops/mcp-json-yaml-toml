@@ -623,6 +623,7 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
         .Date => "it is a date or time without quotes, and JSON has no type for that",
         .Tag(name) => "it has the tag $name, and only the program that reads the file knows what that makes of it",
         .Number => "${literal(t, d.at)} is a number that cannot be compared exactly here",
+        .Unlike(row) => "${path_of(own, 0, row.to_u64())} in $schema is ${literal(own, row.to_u64())}, which cannot be compared with it",
         .Divisor => "the schema asks for a multiple of ${literal(own, d.place.row.to_u64())}, which cannot be worked out here",
         .Deep => "the schema is nested too deep for it",
         .Long => "the schema needs too many steps for it",

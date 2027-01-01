@@ -50,13 +50,13 @@ priv fn is_one_of(own: jyt.tape.Tape, rule: u64, list: bool, t: jyt.tape.Tape, a
     if unclear { .None } else { .Some(false) }
 }
 
-/// The first value that makes it open whether two values are equal, and why
-priv fn unclear(t: jyt.tape.Tape, at: u64) -> (u64, jyt.rules.Why) {
+/// The first value from `at` on that is equal to no other for certain, and why
+priv fn unclear(t: jyt.tape.Tape, at: u64) -> Option<(u64, jyt.rules.Why)> {
     for i in at..t.after(at) {
-        if t.odd.get_view(i) is .Some(odd) { return (i, if odd is .Tag(name) { .Tag(name.clone()) } else { .Date }) }
-        if t.rows[i].type is .Number && jyt.number.read(t.value(i)) is .None { return (i, .Number) }
+        if t.odd.get_view(i) is .Some(odd) { return .Some((i, if odd is .Tag(name) { .Tag(name.clone()) } else { .Date })) }
+        if t.rows[i].type is .Number && jyt.number.read(t.value(i)) is .None { return .Some((i, .Number)) }
     }
-    (at, .Number)
+    .None
 }
 
 @inline(never)
@@ -75,9 +75,11 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
         },
         .Const | .Enum => {
             let list = rule is .Enum
-            let .Some(kept) = is_one_of(s.tape_of(place), place.row.to_u64(), list, t, at) else {
-                let (row, why) = unclear(t, at)
-                return doubt(mut r, t, row, place, move why)
+            let own = s.tape_of(place)
+            let .Some(kept) = is_one_of(own, place.row.to_u64(), list, t, at) else {
+                if unclear(t, at) is .Some((row, why)) { return doubt(mut r, t, row, place, move why) }
+                let (row, _) = unclear(own, place.row.to_u64()) ?? (place.row.to_u64(), .Number)
+                return doubt(mut r, t, at, place, .Unlike(row.to_u32()))
             }
             if r.mode is .Weigh { note_own(mut r, s, t, place, list, at, kept) }
             (kept, if list { .Enum } else { .Const })
@@ -123,7 +125,7 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
                 .Never => { return .Fits },
                 .Twice { first, second } => { return fault(mut r, s, t, second, place, .Twice(first)) },
                 .Unclear(item) => {
-                    let (row, why) = unclear(t, item)
+                    let (row, why) = unclear(t, item) ?? (item, .Number)
                     return doubt(mut r, t, row, place, move why)
                 },
             }

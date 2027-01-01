@@ -227,6 +227,23 @@ test "a long value, pattern, path, or list of names is cut" {
     assert of("{\"required\": [$names]}", "{}")?.ends_with("\"n19\", and 20 more, which the schema requires.")
 }
 
+test "a value of the schema that cannot be compared is named, and not the value of the file" {
+    for (name, schema, data, want) in [
+        ("/s.toml", "[properties.a]\nenum = [1, 2020-01-01]\n", "a = 2\n", ".properties.a.enum[1] in the schema is 2020-01-01, which cannot be compared with it"),
+        ("/s.yaml", "properties: {a: {const: !t x}}", "a = 2\n", ".properties.a.const in the schema is !t \"x\", which cannot be compared with it"),
+        ("/s.yaml", "properties: {a: {const: {b: .nan}}}", "a = {b = 2}\n", ".properties.a.const.b in the schema is .nan, which cannot be compared with it"),
+        ("/s.toml", "[properties.a]\nconst = 2020-01-01\n", "a = 2020-01-01\n", "it is a date or time without quotes, and JSON has no type for that"),
+    ] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("/a.toml", std.bytes.of_str(data))?
+            std.sys.Fs.write(name, std.bytes.of_str(schema))?
+            let a = jyt.verdict.check(jyt.verdict.Ask { file: "/a.toml", schema: .Some(name.clone()) })?
+            assert a.undecided == ["Line 1: .a was not fully checked: $want."]
+            assert a.gap == want.starts_with(".")
+        }
+    }
+}
+
 test "what is undecided is named with the reason" {
     for (schema, data, name, want) in [
         ("{\"$$schema\": \"http://json-schema.org/draft-03/schema#\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version http://json-schema.org/draft-03/schema, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
