@@ -196,6 +196,11 @@ test "the names of one object that it may not have come in one sentence, if the 
         "Line 1: .b is not allowed by the schema, which takes only a name with at least 2 characters.",
         "The file has \"cc\" and \"dd\", which the schema does not allow: it takes only a name that matches ^b.",
     ]
+    // The same rule, and another reason in one of its forms
+    assert said("{\"propertyNames\": {\"anyOf\": [{\"minLength\": 3, \"pattern\": \"^b\"}, {\"const\": \"c\"}]}}", "{\"bx\": 1, \"xyz\": 2, \"by\": 3}")? == [
+        "The file has \"bx\" and \"by\", which the schema does not allow: it takes only the name \"c\" or a name with at least 3 characters.",
+        "Line 1: .xyz is not allowed by the schema, which takes only the name \"c\" or a name that matches ^b.",
+    ]
 }
 
 test "each name that is not allowed has the names that are like it in the sentence" {

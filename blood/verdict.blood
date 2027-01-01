@@ -53,7 +53,7 @@ pub struct Answer {
 pub struct Refused { pub text: str }
 
 /// Sentences in one list
-priv const MOST_LISTED: u64 = 20
+pub const MOST_LISTED: u64 = 20
 /// Bytes of the sentences in one list. The first one is there in any case
 priv const MOST_TEXT: u64 = 8_000
 /// An object with so many names is compared name by name
@@ -198,7 +198,7 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
     match c.run.whole(c.schema, t, at) { .Fits => { return }, .Unsure => { seen.open_parts += 1 }, .Breaks => { seen.broken_parts += 1 } }
     if !tells { return }
     let found = c.run.found
-    if found.faults.len() > faults { seen.faults.append_move(jyt.words.of_faults(c.schema, t, at, part, found.faults[faults..], faults)) }
+    if found.faults.len() > faults { jyt.words.of_faults(mut seen.faults, c.schema, t, at, part, found.faults[faults..], faults) }
     for i in doubts..found.doubts.len() {
         let said = jyt.words.of_doubt(c.schema, t, at, part, found.doubts[i])
         let known = for j in 0..seen.open.len() { if seen.open[j].said.why == said.why { if seen.open[j].said.link == said.link { seen.open[j].values = true } else { seen.open[j].links = true }; break true } } else { false }
@@ -299,7 +299,7 @@ priv fn misfits(t: jyt.tape.Tape, version: str) -> Vec<str> {
     let run = jyt.check.Run.new(rules)
     if !(run.whole(rules, t, 0) is .Breaks) { return [] }
     let seen = Seen.new()
-    seen.faults = jyt.words.of_faults(rules, t, 0, .Schema, run.found.faults[0..], 0)
+    jyt.words.of_faults(mut seen.faults, rules, t, 0, .Schema, run.found.faults[0..], 0)
     faults_of(seen, run.found)
 }
 

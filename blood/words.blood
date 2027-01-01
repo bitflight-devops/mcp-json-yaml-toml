@@ -580,15 +580,28 @@ priv enum Reason {
     Only(Vec<(jyt.rules.Place, bool)>),
     /// No rule is about the name
     Unseen,
-    /// A name has to be one of these
-    Name(Takes),
+    /// The name itself breaks these rules
+    Name(Vec<jyt.check.Fault>),
+}
+
+/// Whether two names break the same rules, also in each form
+priv fn same_rules(a: Vec<jyt.check.Fault>, b: Vec<jyt.check.Fault>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].place != b[i].place { return false }
+        let .NoForm { forms: x, .. } = a[i].broken else { continue }
+        let .NoForm { forms: y, .. } = b[i].broken else { return false }
+        if x.len() != y.len() { return false }
+        for k in 0..x.len() { if !same_rules(x[k].faults, y[k].faults) { return false } }
+    }
+    true
 }
 
 priv fn same(a: Reason, b: Reason) -> bool {
     match (a, b) {
         (.Never, .Never) | (.Unseen, .Unseen) => true,
         (.Only(x), .Only(y)) => x == y,
-        (.Name(x), .Name(y)) => x.text([""]) == y.text([""]),
+        (.Name(x), .Name(y)) => same_rules(x, y),
         _ => false,
     }
 }
@@ -599,7 +612,7 @@ priv struct Draft { who: Who, of: Vec<u64>, rule: jyt.rules.Place, text: str, ob
 
 /// The reason, if all that is wrong is the name of the value at `at`
 priv fn unwanted(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault) -> Option<Reason> {
-    if f.broken is .Name(faults) { let k = Takes.new(); instead(s, t, at, faults, 0, mut k, "name"); return .Some(.Name(move k)) }
+    if f.broken is .Name(faults) { return .Some(.Name(faults.clone())) }
     let others: Vec<(jyt.rules.Place, bool)> = []
     if (f.broken is .Never && beside(s, f.place)) || (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut others) { return .None }
     if !others.is_empty() { return .Some(.Only(move others)) }
@@ -613,14 +626,13 @@ priv fn Draft.whole(d: Draft, s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, 
     let all: Set<str> = Set.new()
     for row in d.names { let _ = all.insert(key_at(t, row)) }
     let names = all.items_view()
-    let one = names.len == 1
     let who = d.who
     let takes = match d.reason {
         .Never | .Unseen => "",
         .Only(others) => allowed(s, names, others),
-        .Name(k) => { let text = k.text(names); "${if text.starts_with("any") { "" } else if k.values.is_empty() { "only " } else { "only the name " }}$text" },
+        .Name(faults) => { let k = Takes.new(); instead(s, t, d.names[0], faults, 0, mut k, "name"); let text = k.text(names); "${if text.starts_with("any") { "" } else if k.values.is_empty() { "only " } else { "only the name " }}$text" },
     }
-    if one { return "${subject(t, root, d.names[0], part)} is not allowed by ${who.name}${if d.reason is .Unseen { ", in which no rule is about this name" } else if takes.is_empty() { "" } else { ", which takes $takes" }}." }
+    if names.len == 1 { return "${subject(t, root, d.names[0], part)} is not allowed by ${who.name}${if d.reason is .Unseen { ", in which no rule is about this name" } else if takes.is_empty() { "" } else { ", which takes $takes" }}." }
     let (n, size) = (0u64, 0u64)
     for name in names { size += name.len(); if n > 0 && size > MOST_NAMES { break }; n += 1 }
     let few = names[0..n].to_vec()
@@ -638,7 +650,7 @@ priv fn refuse_name(mut drafts: Vec<Draft>, who: Who, object: u64, row: u64, mov
 /// Sentences for the faults of one value, which starts at `root`, in the order of the file. `first` is the number
 /// of the first fault. Names that an object lacks come in one. What is sure about a value goes before what is only so
 /// for its closest form.
-pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, faults: [jyt.check.Fault], first: u64) -> Vec<Told> {
+pub fn of_faults(mut out: Vec<Told>, s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, faults: [jyt.check.Fault], first: u64) {
     let drafts: Vec<Draft> = []
     let order = [(faults[i].at, faults[i].guessed().is_some(), i) for i in 0..faults.len]
     order.sort()
@@ -672,9 +684,12 @@ pub fn of_faults(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, f
         if place != root && t.rows[object].type is .Object && unwanted(s, t, place, rest) is .Some(reason) { refuse_name(mut drafts, who, object, place, move reason, move of, f.place) }
         else { drafts.push(Draft { text: "${subject(t, root, place, part)} ${says(s, t, root, place, rest, who, names)}.", who: move who, of, rule: f.place, object, names: [], reason: .Never }) }
     }
-    let out: Vec<Told> = []
-    for d in drafts { tell(mut out, d.who, d.whole(s, t, root, part), d.of, d.rule) }
-    out
+    for d in drafts {
+        // The list never shows more of one rule, and each could take a walk through a long list in the schema
+        let n: u64 = 0
+        for said in out { if said.rule == d.rule { n += 1 } }
+        if n < jyt.verdict.MOST_LISTED { tell(mut out, d.who, d.whole(s, t, root, part), d.of, d.rule) }
+    }
 }
 
 /// Whether nothing may stand at `at`
