@@ -26,6 +26,8 @@ pub struct Plan { pub places: Vec<Place> }
 
 /// A kind is a guess, so the limits are few and the same everywhere.
 pub const MOST_KINDS: u64 = 256
+/// The name of a kind stands in each of its paths, so a longer text names none
+pub const LONGEST_KIND: u64 = 1_000
 priv const PRESENT: u64 = 90
 priv const SAVED: f64 = 0.15
 priv const APART: f64 = 0.25
@@ -160,6 +162,7 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
         let rows: Vec<Vec<u32>> = []
         for o in objects {
             let value = value_of(w.tape, o.to_u64(), field)
+            if value.len > LONGEST_KIND { continue }
             let g = if groups.lookup_str(value) is .Some(found) { found } else {
                 if rows.len() == MOST_KINDS { continue }
                 groups.insert(value.clone(), rows.len())

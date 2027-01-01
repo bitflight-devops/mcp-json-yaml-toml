@@ -37,6 +37,8 @@ pub struct Node {
     route: Vec<u32>
     pub kinds: Map<str, u32>
     pub more_kinds: u64
+    /// Objects whose kind would have a name that is too long
+    pub long_kinds: u64
     pub items: u32
     /// The names that are data, or those beyond the limit
     pub keys: jyt.distinct.Distinct
@@ -122,7 +124,7 @@ priv fn Describe.new_node(mut d: Describe, move path: str, above: u32) -> u32 {
     d.nodes.push(Node {
         path, above, seen: 0, types: [0, 0, 0, 0, 0, 0], longest: 0, values: [], many: false
         distinct: jyt.distinct.Distinct.new(jyt.distinct.MOST), example: "", example_kind: .Null
-        names: Map.new(), route: [], kinds: Map.new(), more_kinds: 0, items: NONE
+        names: Map.new(), route: [], kinds: Map.new(), more_kinds: 0, long_kinds: 0, items: NONE
         keys: jyt.distinct.Distinct.new(jyt.distinct.MOST), first_names: "", more_names: 0, place, check: NONE, serial: 0
     })
     if place != NONE {
@@ -175,6 +177,7 @@ priv fn Describe.kind_of(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u6
         let found = tape.find(at, d.plan.places[p.to_u64()].by)
         if found is .None && tape.rows[at].next == jyt.tape.OPEN { d.unsure += 1 }
         let text = jyt.plan.value_of(tape, at, d.plan.places[p.to_u64()].by)
+        if text.len > jyt.plan.LONGEST_KIND { d.nodes[place.to_u64()].long_kinds += 1; return NONE }
         let kind = d.nodes[place.to_u64()].kinds.lookup_str(text) ?? NONE
         if kind == NONE {
             if d.nodes[place.to_u64()].kinds.len() >= jyt.plan.MOST_KINDS { d.nodes[place.to_u64()].more_kinds += 1; return NONE }

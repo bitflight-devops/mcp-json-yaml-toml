@@ -101,6 +101,7 @@ priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
             out.push("; ${n.kinds.len()} kinds by ${jyt.path.names(p.by)}, ${if p.given { "as asked" } else { "which is a guess" }}")
             if n.names.len() > 1 { out.push("; described for all kinds together: ${names_of(n, NAMES)}") }
             if n.more_kinds > 0 { out.push(". ${n.more_kinds} objects of further kinds are not described") }
+            if n.long_kinds > 0 { out.push(". ${n.long_kinds} objects are not described, because their ${jyt.path.names(p.by)} is longer than ${jyt.plan.LONGEST_KIND} bytes") }
             return out
         }
         if p.entries {
