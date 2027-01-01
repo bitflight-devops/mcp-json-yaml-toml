@@ -87,7 +87,22 @@ If no single schema can be used, the call still succeeds. The reply then has `"s
 
 ### Outlines
 
-An outline shows each path once, with its type and how often it occurs. If a path has few different values, and short ones, the outline shows them with their counts. Otherwise it says how many different values there are, and shows one:
+An outline has one line for each path, with its type and how often it occurs. If a path has few different values, and short ones, the line shows them with their counts. Otherwise it says how many different values there are, and shows one:
+
+```text
+.  object, 1x; holds: .name .version .scripts .dependencies
+.name  string, 1x: "app"
+.version  string, 1x: "1.4.0"
+.scripts  object, 1x; holds: .build .test
+.dependencies  object, 1x; its names are data: 42 different, such as .react .zod .vite
+.dependencies[]  string, 42x, 34 values: "^16.8.0" 4x, "^11.7.0" 3x, "^5.6.0" 2x, "^16.5.0" 2x, "^8.7.0" 2x, ...
+.scripts.build  string, 1x: "vite build"
+.scripts.test  string, 1x: "vitest"
+```
+
+#### Logs
+
+For a whole JSON Lines file, the `result` is about its records:
 
 ```json
 {
@@ -95,27 +110,40 @@ An outline shows each path once, with its type and how often it occurs. If a pat
 }
 ```
 
-The `result` is text with one line for each path:
-
 ```text
-.  object, 900x; 3 kinds by .type, which is a guess; described for all kinds together: .type .id
-select(.type == "answer")  450x; holds: .message
-select(.type == "user")  300x; holds: .text
-select(.type == "tool")  150x; holds: .call .tool .ms .error
-.type  string, 900x: "answer" 450x, "user" 300x, "tool" 150x
-.id  number, 900x, all different, such as 0
-select(.type == "answer").message  object, 450x; holds: .id .model .tokens
-select(.type == "user").text  string, 300x, all different, such as "question 0"
-select(.type == "tool").call  string, 150x, all different, such as "msg_0000"
-select(.type == "tool").tool  string, 150x: "Read" 56x, "Bash" 49x, "Grep" 45x
-select(.type == "tool").ms  number, 150x, 148 different, such as 4190
-select(.type == "tool").error  null 128x or string 22x, 150x: null 128x, "timed out" 22x
-select(.type == "answer").message.id  string, 450x, 300 different, such as "msg_0000"
-select(.type == "answer").message.model  string, 450x: "small" 234x, "large" 216x
-select(.type == "answer").message.tokens  number, 450x, all different, such as 6
+900 records, one on each line and all different, of 3 kinds by .type, which is a guess. Below is each kind with its number, a real record of each form that it has, and the values of the fields. … marks what is cut.
+
+Fields that many kinds have:
+  .id: rises with the lines from 0 to 899, and never goes back
+
+select(.type == "user")  300x
+  300x in lines 1 to 899: {"type":"user","id":0,"session":"s1","turn":1,"text":"question 0"}
+  values: .session "s1":75 "s2":75 "s3":75 "s4":75; .turn 1 to 75, all different per .session; .text all different like "question 0"
+
+select(.type == "answer")  450x, which share 300 different .message.id. All with the same .message.id repeat the same .message, so a sum over these records counts them more than once
+  450x in lines 2 to 900: {"type":"answer","id":1,"message":{"id":"msg_0000","model":"small","tokens":1247}}
+  values: .message.id 300 different like "msg_0000"; .message.model "small":310 "large":140; .message.tokens 58 to 3992
+
+select(.type == "tool")  150x
+  150x in lines 4 to 898, .error not always set: {"type":"tool","id":27,"call":"msg_0008","tool":"Grep","ms":6104,"error":"timed out"}
+  values: .call all different like "msg_0000"; .tool "Read":56 "Grep":47 "Bash":47; .ms 30 to 8919; .error null:131 "timed out":19
 ```
 
-The outline covers the whole file and not a sample. A log of 1 GB takes about 7 seconds and 14 MB of memory. YAML and TOML files are read as a whole, which takes more memory, so the limit for them is 256 MB, and for YAML also 40 million keys and values.
+- Each [kind](#kinds) has a real record of each form, with the lines where that form first and last stands. So you see names, types, and nesting as they are in the file.
+- `values` has the values of a field with their counts if they are few, and otherwise the range of its numbers or the form of its texts.
+- The first line says whether records repeat an earlier one exactly.
+- `all different` means that no value comes twice. `all different per .session` means that the number is counted anew in each session, so it is no ID alone.
+- If the texts of one field stand in another, as the ID of a call stands in its answer, the top of the page says which, and how many of them do.
+
+All of this counts for the whole file and not for a sample. Some facts need every value to be compared. If there are too many to keep, the page says nothing of them.
+
+The first page names every kind. If a kind has more than fits, its line starts with `*`, and the next pages have more of it. To see the types and counts path by path, give a part as the `key_path`, such as `.message`.
+
+#### Time and memory
+
+A log of 350 MB takes about 2 seconds on 4 cores, and the program less than 100 MB of memory. Many fields with very many different values can take up to 300 MB. YAML and TOML files are read as a whole, which takes more memory, so the limit for them is 256 MB, and for YAML also 40 million keys and values.
+
+#### Values and paths
 
 Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`. A text stands as JSON, so `"\u00e9"` in the file is `"é"` in the outline.
 
@@ -128,9 +156,9 @@ The paths are in the language of `jq` and yq. `[]` stands for all items of a lis
 
 #### Kinds
 
-Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. Records without the field are the kind `null`. If the value takes more than 256 bytes in the file, the outline counts the record but does not describe it. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
+Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. In a log, a second field can split the records that lack the first one. Records without the field are the kind `null`. If the value takes more than 256 bytes in the file, the outline counts the record but does not describe it. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
 
-If the records with the same ID repeat other fields, such as the cost of one request on several lines, the outline says so, because a sum over the records counts them more than once.
+If the records with the same ID repeat other fields, such as the cost of one request on several lines, the outline says so, because a sum over the records counts them more than once. In the [log above](#logs), this is the message of an answer.
 
 #### Names that are data
 
@@ -138,7 +166,7 @@ Some objects have names that are data, such as IDs or the versions of a package.
 
 #### Pages
 
-A page has less than 10,000 characters. `pages` says how many there are, and no path is left out. Instead of the next page, you can ask for a part: each path at the start of a line is also a `key_path`.
+A page has less than 10,000 characters, and the first page about a [log](#logs) up to 20,000. `pages` says how many there are. Instead of the next page, you can ask for a part: each path at the start of a line is also a `key_path`.
 
 An outline has at most 20,000 paths, and 64 levels below the part that the key path names. It says if the file has more.
 
@@ -435,7 +463,7 @@ The [check after each edit](after-edit-check.md) sends the same note once, when 
 
 A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Blank lines are allowed.
 
-- The outline of `data` describes the [kinds](#kinds) of lines.
+- The outline of `data` describes the [records](#logs) and their [kinds](#kinds).
 - If some lines are not JSON, such as a last line that is cut off, `data` uses the others. The `advisory` names the first five that it left out, and counts the rest.
 - `document_index` does not work with these files.
 

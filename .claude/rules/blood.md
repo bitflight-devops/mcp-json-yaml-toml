@@ -23,7 +23,7 @@ uv run pytest --no-cov -k test_outline
 
 ## Where a test goes
 
-What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline` and `jyt.schema.show`. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. Break the code on purpose to see that a new test notices.
+What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline` and `jyt.schema.show`. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. A test in `blood/` that reads a file says `provide { std.tasks.PoolTasks }`. Break the code on purpose to see that a new test notices.
 
 After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare the outlines of real files with what `yq`, `json`, and `tomllib` read in them. The tests in the repository do not cover what 23,000 YAML files from public repositories have. `docs/research/blood.md` says how that went, and which differences are on purpose.
 
@@ -31,11 +31,13 @@ After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare t
 
 Python passes the path of the file, the key path, and the other parameters as text. The program reads the file and writes the finished outline as `{"text", "page", "pages", "notes", "names"}`, where `names` is the schema that the file names itself. For a schema, it writes `{"value"}` if the part is short, or else the outline with `title` and `description`, and it ends with 3 if the file holds no schema. It ends with 1 and a message for the agent if there is no outline, and with 2 if it was called in a wrong way. Put no rule about outlines into Python, because it goes when the program is the whole server.
 
-Numbers are never parsed for the outline. They are compared and written as they stand in the file.
+The outline writes each number as it stands in the file. `numbers.worth` parses one only to compare it, and only if it has at most 15 digits, so that a long ID is never rounded.
 
 ## Memory
 
-A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memory. Everything that grows with the file has a limit: `MOST_…` in `describe.blood`, `distinct.blood`, and `repeats.blood`. Give a new table one too, and say in the outline when it was reached.
+A JSON file is read in pieces of 1 MB. A log is also cut into at most 32 parts, which are read on all cores and joined in the order of the file, 8 at a time. So a log of 350 MB needs less than 100 MB of memory. Everything that grows with the file has a limit: a `MOST…` in its module, or `spare`, which is the room that all counts share. Give a new table one too. When it is reached, leave the fact out or say so in the outline, and never give a wrong one.
+
+The outline must not depend on how the file was cut, or on the number of cores. So a fact about a log is kept for each part, and has a `join` with a test in which only the join can see that the fact does not hold.
 
 ## A new version of Blood
 
