@@ -11,6 +11,8 @@
 5. **`data_diff` does not move.** It is removed, because agents [compared as well without it](removed-tools.md).
 6. **The check covers JSON Schema draft 7 and 2020-12 first.** We read `$schema` in 357 of the 714 schemas that SchemaStore hosts: 332 name draft 7, 20 name 2020-12, and 5 name another version or none. A file whose schema uses another version is reported as "not checked". The Python check goes only when the Blood one passes the official tests for both versions.
 7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
+8. **YAML that breaks the indentation rule of YAML 1.2 is read as `yq` reads it.** Two examples are a closing bracket and a quoted line that are not indented enough. The outline then adds a note with the line.
+9. **The Python outline goes when both outlines are the same on the real files that we collected.** The pull request lists each difference that is left, and the maintainer approves the list. The comparison runs again when the version of Blood changes.
 
 ## What Blood offers
 
@@ -23,11 +25,36 @@ We ran small programs with Blood 0.0.28 on Linux, except where the table says ot
 | TOML                                  | Works, with the line of an error. It refuses integers of more than 64 bits                                                                |
 | JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we accept                                                |
 | Regular expressions of JSON Schema    | Work with limits: `\d` and `\w` also match characters outside ASCII                                                                       |
-| A JSON Schema validator               | Missing. We found none in its library, packages, and tools                                                                                |
+| A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). One covers both of our versions                                  |
 | Downloads over HTTPS                  | Work with the certificates of the system. They ignore the proxy settings, and the library for encryption has no build for our Linux wheel |
 | File locks, safe writes, starting Git | Work                                                                                                                                      |
 | Windows                               | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on x86_64. Blood calls Windows experimental                               |
 | Intel Macs                            | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on macOS 15. Blood can build for them and does not test it                |
+
+### Validators in Blood
+
+An earlier version of this page said that there is none, which was wrong. On 31 December 2026 we ran four of the five that we found with Blood 0.0.29 on the [official tests](https://github.com/json-schema-org/JSON-Schema-Test-Suite/tree/b662859). All five have the MIT license and were less than two weeks old.
+
+| Package                                                                                                                         | Versions of JSON Schema | Required tests passed                      | Lines  |
+| ------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------ | ------ |
+| [Blood-Libs/jsonschema](https://github.com/Blood-Libs/jsonschema/tree/0fcf9ad8a7ec6db8a77f07e6e7286fdcdef1add4)                 | Draft 4 to 2020-12      | All 1,036 of draft 7, all 1,402 of 2020-12 | 6,861  |
+| [Miskoto/blood-jsonschema](https://github.com/Miskoto/blood-jsonschema/tree/8326a14b906324d432ffe3d3b80487dae59c9c62)           | 2020-12                 | All 1,402                                  | 2,541  |
+| [Hebilicious/jsonschema-blood](https://github.com/Hebilicious/jsonschema-blood/tree/bde1caf5a0e5d50e7a187567c44383391bc44581)   | 2020-12                 | All 1,402, after we changed it to compile  | 5,259  |
+| [BunhourLong/blood-json-schema](https://github.com/BunhourLong/blood-json-schema/tree/7accb0bb83e55d3b99e41981c079c9ee24b7234e) | 2020-12                 | 1,349 of 1,402                             | 11,169 |
+| [NusretOzates/blood-jsonschema](https://github.com/NusretOzates/blood-jsonschema/tree/ad7d15f)                                  | A part of it            | Not run                                    | 557    |
+
+On the 4,886 test files of SchemaStore, Blood-Libs and the Rust library behind our check both gave an answer for 4,837, and the same one for 4,825. The other 12 are all files for Azure IoT Edge, where the Rust library also checks `contentMediaType`.
+
+Our check needs two things that Blood-Libs does not do:
+
+- **Say "not checked".** None of the four has such an answer. Blood-Libs reads a schema with an unknown version as 2020-12 and can then call the file valid. Miskoto and BunhourLong refuse such a schema.
+- **Say why each form of a `oneOf` failed.** Of the four, only BunhourLong does.
+
+We did not compare the places that their errors name.
+
+### A YAML reader that follows `yq`
+
+[`uq`](https://github.com/kaumnen/uq/tree/851182519615f53894bdc3751a257d0e173c9008e45f33f837b250e36aa6c5ba/src/yaml) is a program in Blood with the MIT license. Its YAML reader is a port of `go-yaml` 4.0.0, the library that reads YAML in `yq` 4.55.1. If it agrees with `yq` on our files, it is a shorter way to points 7 and 8 than changing the reader of Blood's library. We have only read it.
 
 ## The first part
 
@@ -68,6 +95,6 @@ We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh
 ## What we do not know
 
 - **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, the comparison with Python covers 400 generated documents in each test run, and 24,000 once, without a difference. When the Python code is gone, nothing takes over from a program that fails, so each part needs its own proof before that.
-- **How much work the validator is.** Our guess is 4,000 to 9,000 lines of Blood. The outline has about 500.
+- **Whether we write the validator or take one.** All of them are too new to trust without our own tests.
 - **How much each release of Blood breaks.** It promises no compatibility before 1.0. We pin the compiler by its SHA-256 and choose when to move.
 - **How the outline does on other data.** The times come from one kind of record.
