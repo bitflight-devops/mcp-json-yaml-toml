@@ -54,6 +54,8 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Run the tests with `uv run pytest`. For some of the tests, use `uv run pytest --no-cov -k <pattern>`, because a run fails below the required coverage.
 - Commit and pull request titles have the form `<type>(<scope>): <description>`, and the scope is required.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
+- Before you ask for a merge, let an agent that did not write the description try to disprove it. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
+- A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description found.
 - Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, and `.claude/rules/yq-wrapper.md` before you change how the server runs yq.
 
 ## When the maintainer corrects you
@@ -65,8 +67,8 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
-| A change in the release says why                     | `pull-request.yml` checks that it is there. Review reads the text   |
-| A feature names the projects it was compared with    | `pull-request.yml` checks the links. Review reads the comparison    |
+| A change in the release says why                     | `pull-request.yml` checks its form, and the audit checks its truth  |
+| A feature names the projects it was compared with    | `pull-request.yml` checks the links, and the audit opens them       |
 | A schema that is only implied is marked as implied   | The required field `SchemaInfo.implied`                             |
 | A breaking change starts no major release for now    | `.github/scripts/next_version.py`, with a test                      |
 
