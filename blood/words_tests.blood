@@ -129,6 +129,28 @@ test "what is sure is not said again for the closest form" {
     for rule in ["{\"required\": [\"b\"], $forms}", "{$forms, \"required\": [\"b\"]}"] { assert of(rule, "{}")? == ".a does not have \"b\", which the schema requires." }
 }
 
+test "a name that a part of the schema takes is not blamed for another fault in that part" {
+    let part = "{\"allOf\": [{\"properties\": {\"b\": {}}, \"required\": [\"c\"]}]}"
+    for rule in ["\"if\": {}, \"then\": $part", "\"if\": false, \"else\": $part", "\"dependentSchemas\": {\"b\": $part}", "\"$$ref\": \"#/$$defs/p\"", "\"$$dynamicRef\": \"#p\"", "\"anyOf\": [$part, {\"required\": [\"d\", \"e\"]}]"] {
+        assert said("{$rule, \"unevaluatedProperties\": false, \"$$defs\": {\"p\": {\"$$dynamicAnchor\": \"p\", \"$$ref\": \"#/$$defs/q\"}, \"q\": $part}}", "{\"b\": 1}")? == ["The file does not have \"c\", which the schema requires."]
+    }
+    assert said("{\"additionalProperties\": {\"type\": \"string\"}, \"unevaluatedProperties\": false}", "{\"b\": 1, \"c\": \"x\"}")? == ["Line 1: .b is 1, and the schema takes a string."]
+}
+
+test "what a value holds says which form is meant" {
+    for (rule, value, want) in [
+        // what fits inside of a value
+        ("{\"oneOf\": [{\"properties\": {\"at\": {\"properties\": {\"host\": {}}}}, \"required\": [\"user\"]}, {\"properties\": {\"at\": {\"required\": [\"path\"]}}, \"required\": [\"token\"]}]}", "{\"at\": {\"host\": 1}}", ".a does not have \"user\", which the closest of 2 forms in the schema requires."),
+        // true is not 1
+        ("{\"oneOf\": [{\"properties\": {\"b\": {\"enum\": [1]}}, \"required\": [\"c\"]}, {\"properties\": {\"b\": {\"type\": \"boolean\"}}, \"required\": [\"d\"]}]}", "{\"b\": true}", ".a does not have \"d\", which the closest of 2 forms in the schema requires."),
+        // a condition without which the form takes nothing
+        ("{\"oneOf\": [${std.text.join(["{\"if\": {\"properties\": {\"type\": {\"const\": \"$k\"}}}, \"then\": {\"required\": [\"$k\"]}, \"else\": false}" for k in ["b", "c"]], ", ")}]}", "{\"type\": \"c\"}", ".a does not have \"c\", which the schema requires."),
+        // the form that forbids fewer of the names
+        ("{\"oneOf\": [{\"required\": [\"uses\"], \"properties\": {\"run\": false, \"shell\": false}}, {\"required\": [\"run\"], \"properties\": {\"run\": {}, \"shell\": {}, \"uses\": false}}]}", "{\"run\": 1, \"shell\": 2, \"uses\": 3}", ".a.uses is not allowed by the closest of 2 forms in the schema."),
+        ("{\"anyOf\": [false, false]}", "1", ".a is not allowed by the schema."),
+    ] { assert of(rule, value)? == want }
+}
+
 test "a value that fits several forms is told which ones" {
     assert of("{\"oneOf\": [{\"required\": [\"directory\"]}, {\"required\": [\"directories\"]}, {\"required\": [\"x\"]}]}", "{\"directory\": 1, \"directories\": 2}")? == ".a fits 2 forms, and the schema takes only one of them: an object with \"directory\" and an object with \"directories\"."
     assert of("{\"oneOf\": [{\"not\": {\"required\": [\"b\"]}}, {\"$$ref\": \"#/$$defs/c\"}], \"$$defs\": {}}".replace("{\"$$ref\": \"#/$$defs/c\"}", "{\"type\": [\"object\", \"null\"]}"), "{}")? == ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object or null."
