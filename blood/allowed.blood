@@ -94,8 +94,8 @@ pub fn Run.allowed_behind(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
 }
 
 /// The rows of names, or of patterns for names, in an object of the schema that the object which `a` is about may
-/// have. No more than `most` are read
-pub fn Run.usable(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, place: jyt.rules.Place, by_pattern: bool, most: u64) -> Vec<u64> {
+/// have. No more than `most` are read, and `more` says that some were left
+pub fn Run.usable(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, place: jyt.rules.Place, by_pattern: bool, most: u64, mut more: bool) -> Vec<u64> {
     let names = r.allowed_names(s, t, a, a.at)
     let own = s.tape_of(place)
     let out: Vec<u64> = []
@@ -105,6 +105,7 @@ pub fn Run.usable(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed,
         if !std.bytes.eq(own.value(i), "false") && (by_pattern || takes_name(mut r, s, names, own.key(i))) { out.push(i) }
         i = own.after(i)
     }
+    if i < own.after(place.row.to_u64()) { more = true }
     out
 }
 

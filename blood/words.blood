@@ -436,8 +436,10 @@ priv fn without(f: jyt.check.Fault, rows: Vec<u64>) -> jyt.check.Fault {
     jyt.check.Fault { at: f.at, place: f.place, broken: .NoForm { forms: move left, others: others.clone(), more, only }, chosen: f.chosen, forms: f.forms.clone(), scope: f.scope.clone(), times: f.times, id: f.id }
 }
 
-/// The rows of the names and patterns that forms allow, if a name is all that they refuse
-priv fn refuse(f: jyt.check.Fault, mut names: Vec<(jyt.rules.Place, bool)>) -> bool {
+/// The rows of the names and patterns that forms allow, if a name is all that they refuse. `more` says that forms
+/// which are not listed can allow others
+priv fn refuse(f: jyt.check.Fault, mut names: Vec<(jyt.rules.Place, bool)>, mut more: bool) -> bool {
+    if f.broken is .NoForm { more: left, .. } && left > 0 { more = true }
     match f.broken {
         .Never => true,
         .Unknown { names: n, patterns: p } => {
@@ -445,7 +447,7 @@ priv fn refuse(f: jyt.check.Fault, mut names: Vec<(jyt.rules.Place, bool)>) -> b
             if p is .Some(row) { names.push((.{ file: f.place.file, row }, true)) }
             true
         },
-        .NoForm { forms, .. } => { for form in forms { if form.more > 0 { return false }; for g in form.faults { if !refuse(g, mut names) { return false } } }; !forms.is_empty() },
+        .NoForm { forms, .. } => { for form in forms { if form.more > 0 { return false }; for g in form.faults { if !refuse(g, mut names, mut more) { return false } } }; !forms.is_empty() },
         _ => false,
     }
 }
@@ -615,8 +617,8 @@ priv fn tell(mut out: Vec<Told>, who: Who, move whole: str, of: Vec<u64>, rule: 
 /// Why an object may not have a name
 priv enum Reason {
     Never,
-    /// It may have only the names and patterns in these rows of the schema
-    Only(Vec<(jyt.rules.Place, bool)>),
+    /// It may have only the names and patterns in these rows of the schema, or `more`
+    Only { rows: Vec<(jyt.rules.Place, bool)>, more: bool },
     /// No rule is about the name
     Unseen,
     /// The name itself breaks these rules
@@ -639,7 +641,7 @@ priv fn same_rules(a: Vec<jyt.check.Fault>, b: Vec<jyt.check.Fault>) -> bool {
 priv fn same(a: Reason, b: Reason) -> bool {
     match (a, b) {
         (.Never, .Never) | (.Unseen, .Unseen) => true,
-        (.Only(x), .Only(y)) => x == y,
+        (.Only { rows: x, more: m }, .Only { rows: y, more: n }) => x == y && m == n,
         (.Name(x), .Name(y)) => same_rules(x, y),
         _ => false,
     }
@@ -652,11 +654,11 @@ priv struct Draft { who: Who, of: Vec<u64>, rule: jyt.rules.Place, text: str, ob
 /// The reason, if all that is wrong is the name of the value at `at`
 priv fn unwanted(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault) -> Option<Reason> {
     if f.broken is .Name(faults) { return .Some(.Name(faults.clone())) }
-    let others: Vec<(jyt.rules.Place, bool)> = []
-    if (f.broken is .Never && beside(s, f.place)) || (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut others) { return .None }
-    if !others.is_empty() { return .Some(.Only(move others)) }
+    let (rows, more) = (Vec<(jyt.rules.Place, bool)>.new(), false)
+    if (f.broken is .Never && beside(s, f.place)) || (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut rows, mut more) { return .None }
+    if !rows.is_empty() { return .Some(.Only { rows: move rows, more }) }
     if !(f.broken is .Unknown { .. }) { return .Some(.Never) }
-    .Some(if std.bytes.eq(s.tape_of(f.place).key(f.place.row.to_u64()), "unevaluatedProperties") { .Unseen } else { .Only([]) })
+    .Some(if std.bytes.eq(s.tape_of(f.place).key(f.place.row.to_u64()), "unevaluatedProperties") { .Unseen } else { .Only { rows: [], more } })
 }
 
 priv fn Draft.whole(d: Draft, mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part) -> str {
@@ -668,7 +670,7 @@ priv fn Draft.whole(d: Draft, mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.
     let who = d.who
     let takes = match d.reason {
         .Never | .Unseen => "",
-        .Only(others) => allowed(mut r, s, t, d.around, names, others),
+        .Only { rows: others, more } => allowed(mut r, s, t, d.around, names, others, more),
         .Name(faults) => {
             let k = Takes.new()
             let here = r.allowed_names(s, t, d.around, d.names[0])
@@ -719,9 +721,9 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, s: jyt.rules.Schema, 
         let who = who_of(s, f, part)
         let rows = if at == f.at { refused_by_all(f) } else { [] }
         for row in rows {
-            let others: Vec<(jyt.rules.Place, bool)> = []
-            if f.broken is .NoForm { forms, .. } { for form in forms { for g in form.faults { if g.at == row { let _ = refuse(g, mut others) } } } }
-            refuse_name(mut drafts, who, here, row, if others.is_empty() { .Never } else { .Only(move others) }, std.mem.take(mut of), f.place)
+            let (others, left) = (Vec<(jyt.rules.Place, bool)>.new(), false)
+            if f.broken is .NoForm { forms, more, .. } { left = more > 0; for form in forms { for g in form.faults { if g.at == row { let _ = refuse(g, mut others, mut left) } } } }
+            refuse_name(mut drafts, who, here, row, if others.is_empty() { .Never } else { .Only { rows: move others, more: left } }, std.mem.take(mut of), f.place)
         }
         let rest = if rows.is_empty() { f.clone() } else { without(f, rows) }
         if !rows.is_empty() && rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
@@ -814,22 +816,24 @@ priv fn says(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt
     }
 }
 
-/// The names that the object which `a` is about may have, in the words behind some that it may not have
-priv fn allowed(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt.check.Allowed, names: [str], others: Vec<(jyt.rules.Place, bool)>) -> str {
+/// The names that the object which `a` is about may have, in the words behind some that it may not have. `rest` says
+/// that there are others
+priv fn allowed(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt.check.Allowed, names: [str], others: Vec<(jyt.rules.Place, bool)>, rest: bool) -> str {
+    let more = rest
     let all: Set<str> = Set.new()
     let patterns: Set<str> = Set.new()
     for (place, by_pattern) in others {
         let own = s.tape_of(place)
-        for row in r.usable(s, t, a, place, by_pattern, MOST_READ - all.len() - patterns.len()) {
+        for row in r.usable(s, t, a, place, by_pattern, MOST_READ - all.len() - patterns.len(), mut more) {
             if by_pattern { let _ = patterns.insert("names that match ${pattern(std.text.from_utf8_lossy(own.key(row)))}") } else { let _ = all.insert(key_at(own, row)) }
         }
     }
-    if all.is_empty() && patterns.is_empty() { return "no names here" }
+    if all.is_empty() && patterns.is_empty() { return if more { "" } else { "no names here" } }
     let few = likely(all.items_view().to_vec(), names)
-    let text = if few.len() < all.len() { "${if all.len() + patterns.len() == MOST_READ { "at least " } else { "" }}${all.len()} other names, such as ${listed(few, "and")}" } else { "" }
+    let text = if few.len() < all.len() || (more && !few.is_empty()) { "${if more { "at least " } else { "" }}${counted(all.len(), "other name")}, such as ${listed(few, "and")}" } else { "" }
     let shown = patterns.items_view()[0..std.num.min(patterns.len(), MOST_FORMS)].to_vec()
-    if patterns.len() > MOST_FORMS { shown.push("names that match ${counted(patterns.len() - MOST_FORMS, "more pattern")}") }
-    if text.is_empty() { few.append_move(move shown); return "only ${listed(few, "and")}" }
+    if patterns.len() > MOST_FORMS { shown.push("names that match ${if more { "at least " } else { "" }}${counted(patterns.len() - MOST_FORMS, "more pattern")}") }
+    if text.is_empty() { few.append_move(move shown); return "${if more { "" } else { "only " }}${listed(few, "and")}" }
     for i in 0..shown.len() { text.push(", ${if i + 1 == shown.len() { "and " } else { "" }}${shown[i]}") }
     text
 }

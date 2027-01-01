@@ -457,3 +457,22 @@ test "a type is not named if a condition refuses it" {
         ("{\"type\": [\"string\", \"integer\"], \"if\": {\"required\": [\"b\"]}, \"else\": {\"type\": \"integer\"}}", "{}", "a string or a whole number"),
     ] { assert of(rule, value)? == ".a is $value, and the schema takes $want.".replace("is {}", "is an object") }
 }
+
+priv fn closed(rule: str) -> str { "{$rule, \"additionalProperties\": false}" }
+priv fn forms(n: u64, kind: str, name: str) -> str { "{\"anyOf\": [${std.text.join([closed("\"$kind\": {\"$name$i\": {}}") for i in 0..n], ", ")}]}" }
+
+test "names are only counted exactly if all of them were read" {
+    let such = "such as \"n0\", \"n1\", \"n2\", \"n3\", and \"n4\"."
+    let same = closed("\"properties\": {\"b\": {}, \"c\": {}}")
+    let many = "\"properties\": {${std.text.join(["\"n$i\": {}" for i in 0..10_001], ", ")}}"
+    for (rule, want) in [
+        (forms(64, "properties", "n"), "64 other names, $such"),
+        (forms(65, "properties", "n"), "at least 64 other names, $such"),
+        ("{\"anyOf\": [$same, $same]}", "only \"b\" and \"c\"."),
+        ("{\"anyOf\": [${std.text.join([same.clone() for _ in 0..65], ", ")}]}", "at least 2 other names, such as \"b\" and \"c\"."),
+        (forms(64, "patternProperties", "^n"), "only names that match ^n0, names that match ^n1, names that match ^n2, names that match ^n3, and names that match 60 more patterns."),
+        (forms(65, "patternProperties", "^n"), "names that match ^n0, names that match ^n1, names that match ^n2, names that match ^n3, and names that match at least 60 more patterns."),
+        (closed("$many, \"propertyNames\": {\"not\": {\"const\": \"n9\"}}"), "at least 9999 other names, $such"),
+    ] { assert of(rule, "{\"x\": 1}")? == ".a.x is not allowed by the schema, which takes $want" }
+    assert of(forms(65, "properties", "n"), "{\"x\": 1, \"y\": 2}")? == ".a has \"x\" and \"y\", which the schema does not allow: it takes at least 64 other names, $such"
+}
