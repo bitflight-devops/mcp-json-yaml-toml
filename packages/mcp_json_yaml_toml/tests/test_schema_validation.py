@@ -19,7 +19,7 @@ from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
-from mcp_json_yaml_toml.schemas.config_file import load_config
+from mcp_json_yaml_toml.schemas.config_file import change_config, load_config
 from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
@@ -640,6 +640,21 @@ def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
     for text in (added, checked, searched, listed, capsys.readouterr().out):
         assert shown in text
         assert "hunter2" not in text
+
+
+@pytest.mark.integration
+def test_list_when_a_saved_address_has_one_slash_then_still_hides_the_login(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    with change_config(manager.config_path) as config:
+        address = "https:/user:hunter2@c.example/c.json?next=https://d.example"
+        config.custom_catalogs["team"] = address
+
+    shown = data_schema("list")["config"].custom_catalogs["team"]
+
+    assert shown == "https://..."
 
 
 @pytest.mark.integration

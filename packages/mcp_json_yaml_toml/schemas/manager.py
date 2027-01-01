@@ -126,9 +126,11 @@ def is_url(reference: str) -> bool:
 HIDDEN = "..."
 
 
-def names_a_host(uri: str) -> bool:
-    """Tell an address with a host from a path and a file URL."""
+def can_hold_login(uri: str) -> bool:
+    """Tell an address with a host, also a mistyped one, from a path and a file URL."""
     scheme, _, rest = uri.partition(":")
+    if scheme.lower() in {"http", "https"}:
+        return True
     return rest.startswith("//") and scheme.lower() != "file"
 
 
@@ -137,7 +139,7 @@ def shown_address(uri: str) -> str:
 
     That is a login, a query, and what comes after an unescaped "#" in a query.
     """
-    if not names_a_host(uri):
+    if not can_hold_login(uri):
         return uri
     unclear = f"{uri.partition(':')[0]}://{HIDDEN}"
     try:
@@ -853,7 +855,7 @@ class SchemaManager:
         with change_config(self.config_path) as config:
             saved = config.custom_catalogs.get(name, "")
             # The caller may know only the form without the login
-            if names_a_host(uri) and hides_a_part(uri):
+            if can_hold_login(uri) and hides_a_part(uri):
                 if uri != shown_address(saved):
                     raise ValueError(
                         f"{shown_address(uri)} stands for an address that is not saved as "
