@@ -60,8 +60,8 @@ pub struct Run {
 }
 
 /// Nodes that can be inside each other, for the parts of a value or for the value itself. On Windows, a program has
-/// 1 MB for its calls. On Linux, the worst schema found, `anyOf` in `anyOf`, needs 460 KB, and the same functions
-/// compiled for Windows take a fifth more. Files of SchemaStore need 25 nodes
+/// 1 MB for its calls. On Linux, the worst schema found, `anyOf` in `anyOf`, needs 520 KB for its sentence and
+/// 460 KB for the check. Compiled for Windows, the functions of the check take about a fifth more. Files of SchemaStore need 25 nodes
 priv const MOST_DEPTH: u64 = 200
 /// Steps for one value. A step is a node that is put to a value, or other work that takes about as long. Forms inside
 /// forms can need any number, and no file of SchemaStore needs more than 105,000. It is a count and no time, so that

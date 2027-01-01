@@ -26,6 +26,8 @@ priv const LIKELY: u64 = 5
 priv const MOST_READ: u64 = 10_000
 /// Forms that are described in one sentence
 priv const MOST_FORMS: u64 = 4
+/// Rules that are described for one of them, beside the names of an object
+priv const MOST_NEEDS: u64 = 2
 /// Of the forms inside of these, fewer
 priv const MOST_BELOW: u32 = 3
 /// Schemas inside each other that are looked at to describe one
@@ -166,8 +168,8 @@ priv fn Takes.value(mut k: Takes, own: jyt.tape.Tape, row: u64, list: bool) {
     }
 }
 
-/// All of it, joined by "or". `is` is the value in the file.
-priv fn Takes.text(k: Takes, is: str) -> str {
+/// All of it, joined by "or". `is` is the value in the file, and `start` stands before two or more.
+priv fn Takes.text(k: Takes, is: str, start: str = "") -> str {
     // A value says nothing beside its own type
     let values = [v.clone() for (v, type) in k.values.entries() if type & k.types == 0]
     let few = likely(values.clone(), is)
@@ -178,7 +180,7 @@ priv fn Takes.text(k: Takes, is: str) -> str {
     for o in k.others[0..shown] { out.push(o.clone()) }
     let more = k.others.len() - shown + k.more
     if more > 0 { out.push(if out.is_empty() { "another form" } else { counted(more, "more form") }) }
-    listed(out, "or")
+    "${if out.len() > 1 { start } else { "" }}${listed(out, "or")}"
 }
 
 /// A name that stands in a list of the schema
@@ -361,6 +363,14 @@ priv fn each(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault,
     if f.at == at { for g in others { instead(s, t, at, g.faults, g.more, mut k, what) } }
 }
 
+/// What the forms inside a form take, which needs something else too.
+@inline(never)
+priv fn choice(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault, what: str) -> str {
+    let one = Takes.new()
+    each(s, t, at, f, mut one, what)
+    one.text("", "either ")
+}
+
 /// Add what a form takes instead of the value at `at`, which breaks these of its rules and `more` others.
 /// `what` is a string, or a name.
 priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.check.Fault>, more: u64, mut k: Takes, what: str) {
@@ -370,12 +380,17 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
     let without: Set<str> = Set.new()
     let others: Set<str> = Set.new()
     let inner: Set<str> = Set.new()
+    let choices: Vec<str> = []
     let most: Option<u64> = .None
+    let least: Option<(u64, str)> = .None
     let hidden = more
     for f in faults {
         let own = s.tape_of(f.place)
         let row = f.place.row.to_u64()
-        if f.broken is .NoForm { .. } && (f.at == at || place_of(f) == at) { each(s, t, at, f, mut k, what); continue }
+        if f.broken is .NoForm { .. } && (f.at == at || place_of(f) == at) {
+            if faults.len() + more > 1 { choices.push(choice(s, t, at, f, what)) } else { each(s, t, at, f, mut k, what) }
+            continue
+        }
         if f.at != at {
             let way = jyt.way.Way.new(at)
             way.go(t, f.at)
@@ -408,6 +423,11 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
             .Contains { found, least, .. } => { let _ = others.insert(if found == 0 && least == 1 && rule_at(s, f.place) is .Some(.Contains { node, .. }) { "a list with an item that is ${form(s, node, 0)}" } else { "a list with other items" }) },
             .Twice(_) => { let _ = others.insert("another item") },
             .Hidden { .. } => { let _ = others.insert("another value") },
+            .MinItems | .MaxItems | .MinMembers | .MaxMembers => {
+                let text = limit(own, row, "")
+                let with = text[text.find("with") ?? 0..].clone()
+                if rule_at(s, f.place) is .Some(.MinMembers(n)) { least = .Some((n.to_u64(), with)) } else { let _ = inner.insert(with) }
+            },
             _ => { let _ = others.insert(limit(own, row, what, f.broken is .Above | .Below)) },
         }
     }
@@ -415,13 +435,25 @@ priv fn instead(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, faults: Vec<jyt.
     if exact { return }
     if typed is .Some(bits) { k.types |= bits; return }
     if most is .Some(n) { let _ = inner.insert("with at most ${counted(n, "item")}") }
-    if !names.is_empty() || !without.is_empty() || !inner.is_empty() || hidden > 0 {
-        let out = if t.rows[at].type is .Object { object(names, without) } else { "a list" }
-        let shown = std.num.min(inner.len(), 2)
-        if shown > 0 { out.push("${if names.is_empty() && without.is_empty() { "" } else { " and" }} ${std.text.join(inner.items_view()[0..shown].to_vec(), " and ")}") }
-        if inner.len() + hidden > shown { out.push("${if shown > 0 || !names.is_empty() || !without.is_empty() { " and" } else { " with" }} ${counted(inner.len() + hidden - shown, "other change")}") }
-        k.add(move out)
-    } else if !others.is_empty() { k.add(std.text.join(others.items_view().to_vec(), " and ")) }
+    // The names that it needs can be enough
+    if least is .Some((n, with)) && jyt.check.size(t, at) + names.len() < n { let _ = inner.insert(with) }
+    let named = !names.is_empty() || !without.is_empty()
+    let out = if !named && inner.is_empty() { "" } else if t.rows[at].type is .Object { object(names, without) } else { "a list" }
+    let needs = inner.items_view().to_vec()
+    needs.append_move(others.items_view().to_vec())
+    needs.append_move(move choices)
+    add_needs(mut k, move out, named, move needs, hidden)
+}
+
+/// Add a form that needs all of these, and `hidden` more. `out` is the start, with names of an object if `named`.
+@inline(never)
+priv fn add_needs(mut k: Takes, move out: str, named: bool, move needs: Vec<str>, hidden: u64) {
+    let shown = std.num.min(needs.len(), MOST_NEEDS)
+    for i in 0..shown { out.push("${if out.is_empty() { "" } else if i == 0 && !named { " " } else { " and " }}${needs[i]}") }
+    let rest = needs.len() - shown + hidden
+    if out.is_empty() { if rest > 0 { k.more += 1 }; return }
+    if rest > 0 { out.push(" and ${counted(rest, "other change")}") }
+    k.add(move out)
 }
 
 /// Whether the schema at a place is for objects that have the name which is its key

@@ -207,6 +207,20 @@ test "a value that fits several forms is told which ones" {
     assert of("{\"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
 }
 
+test "all that one form needs is told together, and a choice inside it stays a choice" {
+    let (ab, cd) = ("{\"anyOf\": [{\"pattern\": \"^a\"}, {\"pattern\": \"^b\"}]}", "{\"anyOf\": [{\"pattern\": \"c$\"}, {\"pattern\": \"d$\"}]}")
+    for (form, value, want) in [
+        ("{\"required\": [\"b\"], \"anyOf\": [{\"required\": [\"c\"]}, {\"required\": [\"d\"]}]}", "{}", "null or an object with \"b\" and either an object with \"c\" or an object with \"d\""),
+        ("{\"allOf\": [$ab, $cd]}", "\"x\"", "null or either a string that matches ^a or a string that matches ^b and either a string that matches c$ or a string that matches d$"),
+        ("{\"required\": [\"b\"], \"minProperties\": 2}", "{}", "null or an object with \"b\" and with at least 2 names"),
+        ("{\"required\": [\"b\"], \"minProperties\": 2}", "{\"k\": 1}", "null or an object with \"b\""),
+        ("{\"required\": [\"b\"], \"not\": {\"required\": [\"k\"]}}", "{\"k\": 1}", "null or an object with \"b\" and an object without \"k\""),
+        // Of a wrong type, the choice says nothing
+        ("{\"type\": \"object\", \"anyOf\": [{\"type\": \"object\", \"required\": [\"c\"]}, {\"const\": 1}]}", "\"x\"", "an object or null"),
+        ("{\"allOf\": [${std.text.join(["{\"pattern\": \"^$c\"}" for c in ["a", "b", "c", "d"]], ", ")}]}", "\"x\"", "null or a string that matches ^a and a string that matches ^b and 2 other changes"),
+    ] { assert of("{\"anyOf\": [{\"type\": \"null\"}, $form]}", value)?.ends_with(", and the schema takes $want.") }
+}
+
 /// A schema for objects that need 50 long names
 priv fn needy(c: str) -> str { "{\"required\": [${std.text.join(["\"${c.repeat(40)}$i\"" for i in 0..50], ", ")}]}" }
 
