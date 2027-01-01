@@ -41,6 +41,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     extract_schema_url_from_content,
     turns_schema_off,
 )
+from mcp_json_yaml_toml.schemas.manager import name_problems
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.exact_multiples import LatestValidator
 from mcp_json_yaml_toml.services.first_check import (
@@ -178,7 +179,7 @@ def no_schema_message(path: Path, unavailable: dict[str, str]) -> str:
 
 def missed_schema(unavailable: dict[str, str]) -> str:
     """Say that a list of schemas is missing, as the end of a sentence about a file."""
-    problems = "; ".join(f"{uri}: {why}" for uri, why in unavailable.items())
+    problems = "; ".join(name_problems(unavailable))
     return (
         "it can have a schema that was not found, because a list of schemas could not "
         f"be loaded ({problems})"

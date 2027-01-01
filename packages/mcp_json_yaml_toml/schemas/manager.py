@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from mcp_json_yaml_toml.downloads import open_download
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.json_utils import dump_json, load_json
 from mcp_json_yaml_toml.schemas.catalog_files import (
@@ -131,6 +133,60 @@ def editor_cache_filenames(url: str) -> tuple[str, str]:
     )
 
 
+# Stands for a part of an address that can be a secret
+HIDDEN = "..."
+
+
+def can_hold_login(uri: str) -> bool:
+    """Tell an address with a host, also a mistyped one, from a path and a file URL."""
+    scheme, _, rest = uri.partition(":")
+    if scheme.lower() in {"http", "https"}:
+        return True
+    return rest.startswith("//") and scheme.lower() != "file"
+
+
+def shown_address(uri: str) -> str:
+    """Get the address of a catalog without what can be a secret.
+
+    That is a login, a query, and what comes after an unescaped "#" in a query.
+    """
+    if not can_hold_login(uri):
+        return uri
+    unclear = f"{uri.partition(':')[0]}://{HIDDEN}"
+    try:
+        parts = urlsplit(uri)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
+        return unclear
+    login, at, place = parts.netloc.rpartition("@")
+    # An unescaped "/" in a login makes its start look like a host, or a host and a port.
+    # With an "@" before it, the start even looks like a login and a host
+    after_host = f"{parts.path}{parts.query}{parts.fragment}"
+    if "@" in after_host and (login or port is not None or "." not in host):
+        return unclear
+    return parts._replace(
+        netloc=f"{at and f'{HIDDEN}@'}{place}",
+        query=parts.query and HIDDEN,
+        fragment=parts.fragment and HIDDEN,
+    ).geturl()
+
+
+def hides_a_part(address: str) -> bool:
+    """Tell whether ``shown_address`` made an address, also if it was edited since."""
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        return False
+    login = parts.netloc.rpartition("@")[0]
+    pieces = [parts.netloc, parts.fragment, *re.split(r"[&=]", parts.query)]
+    return HIDDEN in {piece.strip() for piece in [*pieces, *login.split(":")]}
+
+
+def name_problems(catalog_problems: dict[str, str]) -> list[str]:
+    """Say which catalogs were unavailable, and why, in a form that replies can show."""
+    return [f"{shown_address(uri)}: {why}" for uri, why in catalog_problems.items()]
+
+
 def declared_id(schema: Schema) -> str:
     """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
@@ -157,9 +213,7 @@ def download_json(url: str) -> Schema:
     """
     deadline = time.monotonic() + DOWNLOAD_SECONDS
     body = bytearray()
-    with httpx.stream(
-        "GET", url, follow_redirects=True, timeout=DOWNLOAD_SECONDS
-    ) as response:
+    with open_download(url, timeout=DOWNLOAD_SECONDS) as response:
         response.raise_for_status()
         for chunk in response.iter_bytes():
             body += chunk
@@ -195,6 +249,8 @@ def download_problem(error: Exception) -> str:
             return f"the server answered HTTP {error.response.status_code}"
         case httpx.TimeoutException() | TimeoutError():
             return "the server took too long"
+        case httpx.InvalidURL():  # Its text can quote a part of a password
+            return "the web address is not valid"
         case NotACatalogError():
             return str(error)
         case ValueError():
@@ -810,14 +866,30 @@ class SchemaManager:
 
         Args:
             name: Friendly name for the catalog. The same name replaces its URI.
-            uri: URL or file path to catalog.json.
+            uri: URL or file path to catalog.json. The shown address of the catalog that
+                already has the name stands for the whole one.
 
         Returns:
             The URI that was saved, with the full path of a file.
+
+        Raises:
+            ValueError: If the URI can be no address of a catalog.
         """
-        if "://" not in uri:
+        scheme, _, rest = uri.partition(":")
+        if not rest.startswith("//"):
+            if scheme.lower() in {"http", "https"}:
+                raise ValueError("A web address starts with https:// or http://")
             uri = str(Path(uri).expanduser().resolve())
         with change_config(self.config_path) as config:
+            saved = config.custom_catalogs.get(name, "")
+            # The caller may know only the form without the login
+            if can_hold_login(uri) and hides_a_part(uri):
+                if uri != shown_address(saved):
+                    raise ValueError(
+                        f"{shown_address(uri)} stands for an address that is not saved as "
+                        f"{name}. Pass the whole address"
+                    )
+                uri = saved
             config.custom_catalogs[name] = uri
         self.failed_catalog_requests.pop(uri, None)
         self.catalog_problems.clear()
