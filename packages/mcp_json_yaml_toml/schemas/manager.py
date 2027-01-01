@@ -122,6 +122,19 @@ def is_url(reference: str) -> bool:
     return "://" in reference
 
 
+def shown_address(uri: str) -> str:
+    """Get the address of a catalog without what can be a secret: a login or a query."""
+    scheme, mark, rest = uri.partition("://")
+    if scheme not in {"http", "https"}:
+        return uri
+    login, _, place = rest.rpartition("@")
+    # A password can hold the marks that end a host, so all before the last "@" goes
+    if ":" in login or "@" in rest.partition("/")[0]:
+        rest = f"...@{place}"
+    address, query, _ = rest.partition("?")
+    return f"{scheme}{mark}{address}{query and '?...'}"
+
+
 def declared_id(schema: Schema) -> str:
     """Get the URL or URN that a schema gives itself, but not a relative one."""
     schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
@@ -378,7 +391,8 @@ class SchemaManager:
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
         self.failed_catalog_requests: dict[str, tuple[float, Exception]] = {}
         self.failed_downloads: dict[str, tuple[float, Exception]] = {}
-        # Why each catalog that the last lookup needed was unavailable, by its URL
+        # Why each catalog that the last lookup needed was unavailable, by its address as
+        # replies show it
         self.catalog_problems: dict[str, str] = {}
 
     def load_catalog(self, uri: str) -> SchemaCatalog | None:
@@ -392,11 +406,11 @@ class SchemaManager:
         catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
         if catalog is None:
             _, error = self.failed_catalog_requests.get(uri, (0.0, None))
-            self.catalog_problems[uri] = (
+            self.catalog_problems[shown_address(uri)] = (
                 download_problem(error) if error else NOT_A_CATALOG
             )
         else:
-            self.catalog_problems.pop(uri, None)
+            self.catalog_problems.pop(shown_address(uri), None)
         return catalog
 
     def load_custom_catalogs(self) -> list[SchemaCatalog]:
@@ -409,8 +423,9 @@ class SchemaManager:
             return []
         uris = dict.fromkeys(config.custom_catalogs.values())
         # Another server can have removed a catalog that was missing
-        for uri in self.catalog_problems.keys() - {SCHEMA_STORE_CATALOG_URL, *uris}:
-            self.catalog_problems.pop(uri, None)
+        in_use = {SCHEMA_STORE_CATALOG_URL, *map(shown_address, uris)}
+        for address in self.catalog_problems.keys() - in_use:
+            self.catalog_problems.pop(address, None)
         if not uris:
             return []
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:

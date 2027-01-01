@@ -279,7 +279,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-The reply has the settings in `config`.
+The reply has the settings in `config`. The web address of a catalog is shown without its login and query, which can hold a token.
 
 ## JSON with comments
 

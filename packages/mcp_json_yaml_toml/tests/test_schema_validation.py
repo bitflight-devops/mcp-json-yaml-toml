@@ -15,6 +15,7 @@ from referencing import Resource
 from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
+from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
@@ -586,6 +587,42 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
     response = data_schema("add_catalog", name="mine", uri=uri)
 
     assert "could not be loaded" in response["message"]
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("schemas_unavailable")
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        ("https://user:hunter2@c.example/c.json", "https://...@c.example/c.json"),
+        ("https://hunter2@c.example/c.json", "https://...@c.example/c.json"),
+        ("https://user:hunter2/?@c.example/c.json", "https://...@c.example/c.json"),
+        ("https://c.example/c.json?token=hunter2", "https://c.example/c.json?..."),
+        ("https://c.example/@scope/c.json", "https://c.example/@scope/c.json"),
+    ],
+)
+def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    address: str,
+    shown: str,
+) -> None:
+    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
+    mocker.patch("mcp_json_yaml_toml.check.schema_manager", manager)
+    path = tmp_path / "a.json"
+    path.write_text("{}", encoding="utf-8")
+    data_schema("add_catalog", name="team", uri=address)
+
+    checked = data_schema("validate", str(path))["schema_message"]
+    searched = data_schema("find", schema_name="x")["not_searched"]
+    listed = str(data_schema("list")["config"])
+    check_files([str(path)])
+
+    for text in (checked, searched, listed, capsys.readouterr().out):
+        assert shown in text
+        assert "hunter2" not in text
 
 
 @pytest.mark.integration

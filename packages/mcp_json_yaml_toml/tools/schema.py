@@ -28,6 +28,7 @@ from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.loading import search_entries
+from mcp_json_yaml_toml.schemas.manager import shown_address
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -356,6 +357,8 @@ def handle_schema_find(
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:
     """Handle list action."""
     config = load_config(schema_manager.config_path)
+    catalogs = config.custom_catalogs.items()
+    config.custom_catalogs = {name: shown_address(uri) for name, uri in catalogs}
     return {"success": True, "action": "list", "config": config}
 
 
