@@ -235,6 +235,20 @@ def test_source_when_it_is_missing_and_shared_catalogs_have_it_then_they_are_nam
     ) in message
 
 
+@pytest.mark.parametrize(
+    "start", ["http://localhost:4873/@acme/schemas/", "http://[::1]:8080/schemas/"]
+)
+def test_source_when_its_start_has_a_port_then_it_fits(
+    shop: Path, web: dict[str, str], start: str
+) -> None:
+    web[f"{start}order.json"] = id_is("integer")
+    write(shop / "contracts/order.json", id_is("string"))
+    add_source(shop, start=start)
+    name_in_file(shop, f"{start}order.json")
+
+    assert validate(shop)["schema_message"] == BROKEN
+
+
 def test_source_when_another_part_starts_alike_then_it_does_not_fit(
     shop: Path, web: dict[str, str]
 ) -> None:
@@ -902,6 +916,40 @@ def test_side_file_when_two_starts_are_equal_then_it_is_invalid_and_no_address_c
         assert why in text
     assert about_data["schema_check"] == "not checked"
     assert why in about_data["schema_message"]
+
+
+@pytest.mark.parametrize(
+    "secret", ["me:hunter2@{}", "me:hunter2/3@{}", "hunter2@{}", "{}?key=hunter2"]
+)
+def test_side_file_when_equal_starts_hold_a_secret_then_no_message_repeats_it(
+    shop: Path, capsys: pytest.CaptureFixture[str], secret: str
+) -> None:
+    write(shop / "contracts/order.json", id_is("string"))
+    place = secret.format("schemas.example.com")
+    starts = f"https://{place}", f"http://{place}"
+    write(shop / SIDE_FILE, side_file(dict.fromkeys(starts, "../contracts")))
+    name_in_file(shop)
+
+    texts = all_checks(shop, capsys, SIDE_FILE)
+
+    assert validate(shop, SIDE_FILE)["schema_check"] == "invalid"
+    for text in (*texts, *all_checks(shop, capsys)):
+        assert "$.sources" in text
+        assert "hunter2" not in text
+
+
+def test_side_file_when_sources_is_a_list_then_only_its_form_is_reported(
+    shop: Path,
+) -> None:
+    starts = [START, START.replace("https", "http")]
+    write(shop / SIDE_FILE, json.dumps({"sources": starts}))
+
+    result = validate(shop, SIDE_FILE)
+
+    assert (
+        result["schema_message"]
+        == f"$.sources: {{{START!r}: '../contracts/'}} was expected"
+    )
 
 
 @pytest.mark.parametrize(
