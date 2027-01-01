@@ -104,8 +104,8 @@ test "a date in TOML is the text that a format for dates asks for" {
             let a = checked("/a.toml", "v = $date\n", "{\"properties\": {\"v\": {$rule}}}")?
             assert a.verdict == .Some(verdict.clone()) && a.undecided.len() == if verdict == "valid" { 0 } else { 1 }
         }
-        for (most, verdict) in [(0u64, "not checked"), (1, "valid")] {
-            assert checked("/a.toml", "v = [$date]\n", "{\"properties\": {\"v\": {\"contains\": $d, \"minContains\": 0, \"maxContains\": $most}}}")?.verdict == .Some(verdict.clone())
+        for (least, most, verdict) in [(0u64, 0u64, "not checked"), (0, 1, "valid"), (1, 1, "valid"), (2, 2, "invalid")] {
+            assert checked("/a.toml", "v = [$date]\n", "{\"properties\": {\"v\": {\"contains\": $d, \"minContains\": $least, \"maxContains\": $most}}}")?.verdict == .Some(verdict.clone())
         }
     }
     // Also where the answer for a large value was found before
