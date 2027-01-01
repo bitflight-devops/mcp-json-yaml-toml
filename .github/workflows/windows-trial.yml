@@ -8,49 +8,55 @@ permissions:
   contents: read
 
 jobs:
-  certificates:
+  times:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    env:
+      UV_PYTHON: "3.15"
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: claude/certificates, fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run pytest --no-cov -n0 -k test_certificates --durations=40 --durations-min=0.3 -q
+      - if: always()
+        shell: bash
+        run: |
+          cat > /tmp/t.py <<'P'
+          import socket, ssl, time
+          def timed(name, fn, n=3):
+              for _ in range(n):
+                  t = time.perf_counter()
+                  try: r = fn()
+                  except Exception as e: r = type(e).__name__
+                  print(f"{name}: {time.perf_counter()-t:.3f} s", r if isinstance(r, str) else "")
+          t = time.perf_counter()
+          from mcp_json_yaml_toml import downloads
+          print(f"import downloads: {time.perf_counter()-t:.3f} s")
+          timed("getfqdn 127.0.0.1", lambda: socket.getfqdn("127.0.0.1"))
+          timed("first context", lambda: next(iter(downloads.trusting_contexts())))
+          timed("both contexts", lambda: list(downloads.trusting_contexts()))
+          def get(url):
+              with downloads.open_download(url, timeout=30) as a: return str(a.status_code)
+          timed("raw.githubusercontent.com", lambda: get("https://raw.githubusercontent.com/SchemaStore/schemastore/master/src/schemas/json/package.json"))
+          P
+          uv run python /tmp/t.py
+  extension:
+    runs-on: macos-latest
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, python: "3.15", broken: "no" }
-          - { os: windows-latest, python: "3.11", broken: "no" }
-          - { os: macos-latest, python: "3.15", broken: "no" }
-          - { os: macos-latest, python: "3.11", broken: "no" }
-          - { os: ubuntu-latest, python: "3.15", broken: "no" }
-          - { os: windows-latest, python: "3.15", broken: "ready-made loader" }
-          - { os: windows-latest, python: "3.11", broken: "ready-made loader" }
-    runs-on: ${{ matrix.os }}
+        ref: [main, claude/certificates]
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      UV_PYTHON: ${{ matrix.python }}
+      UV_PYTHON: "3.15"
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: claude/certificates
-          fetch-depth: 0
+        with: { ref: "${{ matrix.ref }}", fetch-depth: 0 }
       - uses: astral-sh/setup-uv@v10.4.2
-      - if: matrix.broken != 'no'
-        shell: bash
+      - shell: bash
         run: |
-          python3 - "${{ matrix.broken }}" <<'P'
-          import sys
-          path = "packages/mcp_json_yaml_toml/downloads.py"
-          text = open(path).read()
-          start = text.index('    if sys.platform == "win32":\n')
-          old = text[start:text.index("    context.load_verify_locations(capath", start)]
-          new = "    with contextlib.suppress(ssl.SSLError):\n        context.load_default_certs()\n"
-          assert text.count(old) == 1
-          open(path, "w").write(text.replace(old, new))
-          P
-      - timeout-minutes: 3
-        run: uv run pytest --no-cov -k test_certificates -rA
-      - if: matrix.broken == 'no' && !cancelled()
-        shell: bash
-        run: |
-          uv build --wheel
-          uv tool install dist/*.whl
-          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
-      - if: matrix.broken == 'no' && !cancelled()
-        timeout-minutes: 10
-        run: uv run pytest -m e2e --no-cov
+          uv build -q --wheel; uv tool install -q dist/*.whl; export MCP_SERVER_DIR=$(uv tool dir --bin)
+          (sleep 2; while true; do :; done) & B=$!; (while true; do :; done) & C=$!
+          for i in 1 2 3 4 5 6 7 8 9 10; do uv run pytest --no-cov -n0 -q -k test_extension_when_another_uvx_is_first_on_path --durations=3 2>&1 | grep "s call\| passed\| failed" | tr '\n' ' '; echo; done
+          kill $B $C
