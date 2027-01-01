@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 
     from mcp_json_yaml_toml.schemas.catalog_files import Catalog, SideFile
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry, Source
+    from mcp_json_yaml_toml.schemas.models import FolderSource, SchemaEntry
 
 
 class Fit(IntEnum):
@@ -174,7 +174,7 @@ class Folder(NamedTuple):
 
     catalog: Path
     start: Path
-    source: Source
+    source: FolderSource
     problem: str
 
     @property
@@ -210,13 +210,13 @@ def folders_for(folder: Path | None) -> list[Folder]:
     above = [folder, *folder.parents] if folder else []
     top = top_of(folder) if folder else None
     end = above.index(top) + 1 if top else len(above)
-    is_shared = top is not None and home.is_relative_to(top)
-    places: list[tuple[Path, Path, Source]] = [
+    home_is_inside = top is not None and home.is_relative_to(top)
+    places: list[tuple[Path, Path, FolderSource]] = [
         (path, path, "project" if n < end else "computer")
         for n, path in enumerate(above)
-        if is_shared or path != home
+        if home_is_inside or path != home
     ]
-    if not is_shared:
+    if not home_is_inside:
         # So one pattern there fits the same file in each repository
         start = top or (above[-1] if above and home not in above else home)
         places.append((home, start, "computer"))
@@ -268,7 +268,7 @@ class Beside(NamedTuple):
 
 
 class Catalogs:
-    """The catalogs of a project that count for a file, each read only once.
+    """The catalogs in folders that count for a file, each read only once.
 
     The next ones are only read once a reader asks for them, so a search that ends early
     asks no repository for the rest.
@@ -277,7 +277,7 @@ class Catalogs:
         file: The file, which need not exist. None if the search is not about one. Then
             all catalogs that others extend count, whatever files they are for.
         folder: The folder whose project counts, if any.
-        for_everyone: Whether the search leaves out what only this computer has.
+        for_everyone: Whether the search leaves out what is outside the project.
     """
 
     def __init__(
@@ -288,7 +288,7 @@ class Catalogs:
         Args:
             place: The file or folder. Without one, only the home folder counts.
             git_lookup: Reads the catalogs in other repositories.
-            for_everyone: Whether to leave out what only this computer has.
+            for_everyone: Whether to leave out what is outside the project.
         """
         place = place.resolve() if place else None
         self.file = None if place is None or place.is_dir() else place
@@ -304,7 +304,7 @@ class Catalogs:
             if not (for_everyone and folder.source == "computer")
         }
 
-    def levels(self, *sources: Source) -> Iterator[Level]:
+    def levels(self, *sources: FolderSource) -> Iterator[Level]:
         """Get the catalogs at each distance, the nearest first, up to a root.
 
         Args:
@@ -335,7 +335,7 @@ class Catalogs:
         """Get the side file of a folder. Nothing that it extends is read."""
         return self.sides([folder.place])[0]
 
-    def find_root(self, *sources: Source) -> Stop | None:
+    def find_root(self, *sources: FolderSource) -> Stop | None:
         """Find the root that keeps another folder from the file, if one does.
 
         Args:
@@ -439,8 +439,8 @@ class Catalogs:
         if schema.problem or not is_address(schema.url):
             return schema
         missing: list[str] = []
-        sources: tuple[Source, ...] = (
-            ("project", "computer") if schema.only_here else ("project",)
+        sources: tuple[FolderSource, ...] = (
+            ("project", "computer") if schema.is_outside else ("project",)
         )
         for level in self.levels(*sources):
             found = self.find_beside(level, schema.url)
@@ -533,7 +533,7 @@ class Catalogs:
             )
         return Beside(place)
 
-    def looked_in(self, *sources: Source) -> str:
+    def looked_in(self, *sources: FolderSource) -> str:
         """Say in which folders no file has an address, after a search in all of them.
 
         If a root keeps others away, one of those can have the file, so that is said too.
@@ -559,6 +559,15 @@ def folder_of(catalog: str) -> str:
     return str(replace(address, path=folder)) if folder else address.source
 
 
+def project_folders(folder: Path) -> list[Folder]:
+    """Get the folders of a project that can count for a folder, the nearest first."""
+    return [
+        found
+        for found in folders_for(folder)
+        if found.source == "project" and not found.problem
+    ]
+
+
 def catalog_to_edit(folder: Path) -> Path | None:
     """Get the project's catalog whose entries count first for the files of a folder.
 
@@ -566,9 +575,8 @@ def catalog_to_edit(folder: Path) -> Path | None:
         The closest one, or the place for one at the top of the Git repository. None
         without any of the two.
     """
-    for found in folders_for(folder):
-        if found.source == "project" and not found.problem:
-            return found.catalog
+    if own := project_folders(folder):
+        return own[0].catalog
     top = top_of(folder)
     if not top:
         return None
@@ -583,12 +591,8 @@ def top_of_project(folder: Path) -> Path | None:
         The top of the Git repository, or else the furthest folder that holds a catalog or
         a side file. None without any of the two.
     """
-    own = [
-        found.catalog.parents[1]
-        for found in folders_for(folder)
-        if found.source == "project" and not found.problem
-    ]
-    return top_of(folder) or next(reversed(own), None)
+    own = project_folders(folder)
+    return top_of(folder) or (own[-1].catalog.parents[1] if own else None)
 
 
 def equal_entries(file: Path, catalog: Path) -> list[str]:
@@ -642,7 +646,7 @@ def address_in(catalog: Path, reference: str) -> tuple[str, str]:
 
 
 def named_in(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
-    """Get the schema that an entry of a project's or a shared catalog names."""
+    """Get the schema that an entry names, in the catalog of a folder or a shared one."""
     named_by = written_in(catalog.url)
     address = parse_git_address(catalog.url)
     if not address:

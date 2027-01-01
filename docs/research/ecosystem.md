@@ -71,7 +71,7 @@ We read the source or docs of these tools, and ran none of them.
 
 - **One text with a version and a path** is enough, as in Renovate and go-getter. It fits into `url`, so the catalog keeps its format.
 - **A version that moves is allowed.** A shared schema has to reach every project without a change there. pre-commit has another aim, because its repositories hold programs that it runs.
-- **If a refresh fails, the saved copy counts, and no message says so.** A check that stops when the network does would leave files unchecked. An installed tool says nothing of a failed update either, and nobody knows whether the original has changed.
+- **If a refresh fails, the saved copy counts, and no message says so.** A check that stops when the network does would leave files unchecked. Nobody knows then whether the original has changed.
 - **Git gets none of the variables that it sets for its hooks.** [pre-commit](https://github.com/pre-commit/pre-commit/blob/v4.7.0/pre_commit/git.py#L27-L48) removes them too. In a commit from a linked worktree, our first prototype kept them, and put files of the shared repository into the user's commit.
 - **Nothing in an address or a version is an option for Git.** With git 2.43.0 and a repository on the same disk, `git fetch origin "--upload-pack=<command>"` ran the command. With `--` before `origin`, it did not.
 

@@ -16,7 +16,7 @@ The server uses the first of these that gives a schema:
 
 An explicit schema is one that somebody assigned to the file. An implied schema fits only because of a pattern in a public list or an extension. Different products use the same file names, so it can be the wrong one. [Each message about an implied schema](#what-a-message-says-about-an-implied-schema) says so. In the reply of `validate`, `schema_info.implied` is then `true`, also when the file fits the schema. A project or a whole team can [leave row 5 out](#explicit-only-files-that-get-no-implied-schema) for some files.
 
-Row 4 is outside the project, so somebody else with the same project need not have it. The command [`check`](commit-hook.md#schemas-from-outside-the-project) does not use it, and names what it left out. If the schema of a file is assigned there, `validate` says so in `only_on_this_computer`, and the check after an edit says so when the file breaks it.
+Row 4 is outside the project, so somebody else with the same project need not have it. The command [`check`](commit-hook.md#schemas-from-outside-the-project) does not use it, and names what it left out. If the schema of a file is assigned there, `validate` says so in `outside_the_project`, and the check after an edit says so when the file breaks it.
 
 For `.schemas/config.json`, only row 1 counts. Otherwise it has the schema of this server, because the server is what reads it.
 
@@ -306,6 +306,7 @@ The key `root` in `.schemas/config.json` ends the search at the folder that hold
 Then no `.schemas` folder further up counts, and not the one in the home folder. Their `explicitOnly` has no effect, and no address is looked up there. The default is `false`.
 
 - What the side file names in `extends` still counts. The `root` of a side file there has no effect.
+- In the side file of the home folder, `root` has no effect, because that folder comes last. A `/home/.schemas` still counts before it.
 - A user schema association, a catalog that you added, and an implied schema still count, because `root` is only about folders.
 - A side file that cannot be read ends the search too, because it could have the key. A file without a schema up to there is `not checked`.
 

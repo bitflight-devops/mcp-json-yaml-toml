@@ -322,10 +322,8 @@ def catalog_schemas(
     return found
 
 
-def assigned_by_this_computer(
-    manager: SchemaManager, file_path: Path
-) -> list[SchemaInfo]:
-    """Get the schemas that only this computer assigns to a file, for a note about them.
+def assigned_outside(manager: SchemaManager, file_path: Path) -> list[SchemaInfo]:
+    """Get the schemas that something outside its project assigns to a file, for a note.
 
     They do not count for the result. So no Git repository is asked for them, and what
     the search comes across is not told.
@@ -480,7 +478,7 @@ class SchemaManager:
                 asked any more. Without it, this search has FETCH_SECONDS.
             looks_for_catalogs: Whether to find out which of the catalogs and folders
                 that the file itself names cannot be used, if it is a side file.
-            for_everyone: Whether to leave out what only this computer has, so that
+            for_everyone: Whether to leave out what is outside the project, so that
                 somebody else with the same files gets the same schema.
 
         Returns:
@@ -498,13 +496,13 @@ class SchemaManager:
             schemas = [
                 self.with_copy(schemas[0], git_lookup, for_everyone=for_everyone)
             ]
-        if len(schemas) == 1 and schemas[0].only_here and not step.unread:
+        if len(schemas) == 1 and schemas[0].is_outside and not step.unread:
             [used] = schemas
-            git_lookup.told["only_on_this_computer"][used.url] = (
+            git_lookup.told["outside_the_project"][used.url] = (
                 catalog_of(used) or "saved for this file"
             )
         if for_everyone and not step.is_assigned():
-            left_out = assigned_by_this_computer(self, file_path)
+            left_out = assigned_outside(self, file_path)
             if left_out:
                 shown = "; ".join(map(shown_place, left_out))
                 git_lookup.told["left_out"][str(file_path)] = shown
@@ -606,7 +604,7 @@ class SchemaManager:
     def computer_steps(
         self, file_path: Path | None, catalogs: Catalogs
     ) -> Iterator[Step]:
-        """Search what only this computer has. Without a file, all schemas count.
+        """Search what is outside the project. Without a file, all schemas count.
 
         No other place says what belongs to it. A local copy of a schema does not: it has
         the content of an address, and links no file to it.

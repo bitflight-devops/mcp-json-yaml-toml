@@ -238,7 +238,7 @@ SEARCH_NOTES = {
         "What assigns a schema to this file is not in its project, and the check leaves "
         "that out"
     ),
-    "only_on_this_computer": (
+    "outside_the_project": (
         "What assigns this schema to the file is not in its project, and the commit check "
         "leaves that out"
     ),
