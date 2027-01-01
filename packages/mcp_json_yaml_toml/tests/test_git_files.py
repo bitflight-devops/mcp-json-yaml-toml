@@ -3049,30 +3049,18 @@ def test_find_when_a_named_catalog_is_missing_in_the_top_folder_then_others_coun
     assert (found["name"], found["used"]) == ("Own", True)
 
 
+@pytest.mark.parametrize("file", ["README.md", "shared", "shared/own.json"])
 def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still_counts(
-    shop: Path, manager: SchemaManager
+    shop: Path, manager: SchemaManager, file: str
 ) -> None:
+    """Its path can be a mistake, so a schema in its folder does not count either."""
     extend(shop, {"catalog": "../shared/catalog.json", "files": ["x/**"]})
     url = "https://example.com/own.json"
+    write(shop / file, json.dumps({"$id": url}))
     write(manager.get_cache_path_for_url(url), id_is("string"))
     associate(shop, entry("Own", url, "data/**"))
 
     assert validate(shop)["schema_check"] == "invalid"
-
-
-def test_check_when_a_catalog_is_missing_then_the_schemas_in_its_folder_still_count(
-    shop: Path,
-) -> None:
-    extend(shop, "../shared/catalog.json")
-    url = "https://example.com/own.json"
-    own = json.dumps({"$id": url, **json.loads(id_is("string"))})
-    file = write(shop / "shared/own.json", own)
-    associate(shop, entry("Own", url, "data/**"))
-
-    result = validate(shop)
-
-    assert result["schema_check"] == "invalid"
-    assert result["schema_info"]["file"] == file
 
 
 @pytest.mark.parametrize("refs", [("v1", "main"), ("main", "v1")])
