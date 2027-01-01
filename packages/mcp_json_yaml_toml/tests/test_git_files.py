@@ -140,6 +140,13 @@ class GitHost:
             for line in log.splitlines()
         )
 
+    def was_asked_for_contents(self) -> int:
+        """Count the times that Git fetched the content of a file that it did not have."""
+        return sum(
+            "run_command" in line and " fetch " in line and " --stdin" in line
+            for line in self.log.read_text("utf-8").splitlines()
+        )
+
 
 def start_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
     """Let Git find the repositories of HOST in a folder."""
@@ -1445,8 +1452,8 @@ def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
 
     [folder] = manager.git_files.cache.glob("*")
     files = [path for path in folder.rglob("*") if path.is_file()]
-    # Git writes the files in objects/pack to the disk by itself
-    ours = {path for path in files if path.parent.name != "pack"}
+    # Git writes the files in objects/pack to the disk by itself, and a lock holds nothing
+    ours = {p for p in files if p.parent.name != "pack" and p.suffix != ".lock"}
     assert {"HEAD", "config"} < {path.name for path in ours}
     assert {path for path in ours if path.stat().st_ino not in on_the_disk} == set()
 
@@ -2549,6 +2556,9 @@ def test_check_when_many_start_without_a_copy_then_all_get_the_same_answer(
 
     assert "7 is not of type 'string'" in printed[0]
     assert set(printed) == {printed[0]}
+    # Two programs that fetch the same content write the same file, which Windows refuses
+    files_fetched = 2
+    assert host.was_asked_for_contents() == files_fetched
 
 
 @pytest.mark.e2e
