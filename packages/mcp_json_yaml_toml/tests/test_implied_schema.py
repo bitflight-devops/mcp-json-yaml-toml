@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
@@ -419,7 +419,7 @@ def test_file_when_its_schema_is_explicit_then_no_reader_gets_the_note(
     path = write(project / "data/version.json", "{}")
     url = (project / "own.json").as_uri()
 
-    validated: dict[str, Any] = data_schema("validate", path)
+    validated = data_schema("validate", path)
 
     assert hook_report(path) == f"{path} breaks its schema ({url}): {BROKEN}."
     assert validated["schema_message"] == BROKEN
