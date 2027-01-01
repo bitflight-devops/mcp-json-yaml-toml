@@ -154,6 +154,17 @@ def test_validate_when_a_copy_is_deleted_then_uses_the_download(
     assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
 
 
+def test_validate_when_the_extension_with_a_copy_is_gone_then_uses_the_download(
+    home: Path, config: Path
+) -> None:
+    copy = save(home / EXTENSION / "bundled.json", {"$id": URL, "type": "array"})
+    before = data_schema("validate", str(config))
+    copy.unlink()
+    after = data_schema("validate", str(config))
+
+    assert (before["schema_check"], after["schema_check"]) == ("invalid", "valid")
+
+
 def test_validate_when_another_server_has_a_copy_then_it_does_not_count(
     home: Path, config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
