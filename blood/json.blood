@@ -76,9 +76,10 @@ pub fn line_at(bytes: [u8], place: u64, line: u64) -> u64 { line + std.bytes.cou
 
 /// The column of a place in bytes, in characters. The line has `before` of them in front of the bytes.
 pub fn column(bytes: [u8], place: u64, before: u64 = 0) -> u64 {
-    let (at, count) = (place, 1u64)
-    while at > 0 && bytes[at - 1] != '\n' { at -= 1; if bytes[at] & 0xc0 != 0x80 { count += 1 } }
-    if at > 0 { count } else if std.bytes.starts_with(bytes, BOM) { count - 1 } else { count + before }
+    let last = std.bytes.rfind_byte(bytes[0..place], '\n')
+    let count: u64 = 1
+    for c in bytes[if last is .Some(at) { at + 1 } else { 0 }..place] { if c & 0xc0 != 0x80 { count += 1 } }
+    if last is .Some(_) { count } else if std.bytes.starts_with(bytes[0..place], BOM) { count - 1 } else { count + before }
 }
 
 priv fn Comma.line(c: Comma, bytes: [u8], line: u64) -> u64 { match c { .None => 0, .At(place) => line_at(bytes, place, line), .Line(known) => known } }
