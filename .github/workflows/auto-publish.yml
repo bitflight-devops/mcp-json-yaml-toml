@@ -39,11 +39,10 @@ jobs:
       - name: Refuse a commit that is not on main
         run: git merge-base --is-ancestor HEAD origin/main
 
-      # git-cliff prints the current version when no commit calls for a release.
       - name: Pick the version, unless there is nothing to release
         id: version
         run: |
-          TAG=$(uv run --locked --only-group release git-cliff --bumped-version)
+          TAG=$(uv run --locked --only-group release .github/scripts/next_version.py)
           if [ -n "$(git tag --contains HEAD --list 'v*')" ] || [ -n "$(git tag --list "$TAG")" ]; then
             echo "Nothing to release" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -72,8 +71,10 @@ jobs:
       # GitHub refuses a release text of about 125,000 characters.
       - name: Write the notes
         if: steps.version.outputs.tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          uv run --locked --only-group release git-cliff --bump --unreleased --output "$RUNNER_TEMP/notes.md"
+          uv run --locked --only-group release git-cliff --tag "$TAG" --unreleased --output "$RUNNER_TEMP/notes.md"
           jq --raw-input --slurp --join-output '.[:120000]' "$RUNNER_TEMP/notes.md" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
 
