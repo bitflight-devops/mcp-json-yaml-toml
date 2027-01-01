@@ -1293,6 +1293,20 @@ def test_refresh_when_it_works_then_the_schemas_of_other_files_are_there_too(
     assert new in result["schema_info"]["url"]
 
 
+def let_it_send_once(host: GitHost, folder: Path) -> Path:
+    """Let HOST send one pack and then no more. The file that it makes says that it did."""
+    sent = folder / "sent"
+    once = Path(
+        write(
+            folder / "once.sh",
+            f"#!/bin/sh\ntest ! -e '{sent}' && touch '{sent}' && exec \"$@\"\n",
+        )
+    )
+    once.chmod(0o755)
+    write(host.settings, f"{SETTINGS}packObjectsHook = {once}")
+    return sent
+
+
 def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_counts(
     host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
@@ -1300,15 +1314,7 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     extend(shop, f"git+{HOST}/orders.git")
     validate(shop)
     new = host.publish("orders", {"contracts/order.schema.json": id_is("boolean")})
-    sent = shop / "sent"
-    once = Path(
-        write(
-            shop / "once.sh",
-            f"#!/bin/sh\ntest ! -e '{sent}' && touch '{sent}' && exec \"$@\"\n",
-        )
-    )
-    once.chmod(0o755)
-    write(host.settings, f"{SETTINGS}packObjectsHook = {once}")
+    sent = let_it_send_once(host, shop)
     wait(HOUR)
 
     result = validate(shop)
@@ -1321,6 +1327,47 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     assert later == result
     assert f"commit {old}, " in result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
     assert new in validate(shop)["schema_info"]["url"]
+
+
+@pytest.mark.parametrize(
+    ("added", "others_checked"),
+    [(".schemas/other.json", 0), (".schemas/other.json", 1), (SIDE_FILE, 0)],
+)
+def test_refresh_when_it_ends_before_an_added_file_is_there_then_the_old_commit_counts(
+    host: GitHost,
+    shop: Path,
+    wait: Callable[[float], None],
+    added: str,
+    others_checked: int,
+) -> None:
+    address = "https://schemas.example.com/order.json"
+    files = {
+        ".schemas/catalog.json": catalog(entry("Order", address, "data/orders/*")),
+        ".schemas/order.json": json.dumps(
+            {"$id": address} | json.loads(id_is("string"))
+        ),
+    }
+    old = host.publish("orders", files)
+    extend(shop, f"git+{HOST}/orders.git")
+    validate(shop)
+    write(shop / "other.json", "{}")
+    for _ in range(others_checked):
+        old = host.publish("orders", {})
+        wait(HOUR)
+        validate(shop, "other.json")
+    new = host.publish("orders", {added: '{"extends": []}'})
+    sent = let_it_send_once(host, shop)
+    wait(HOUR)
+
+    result = validate(shop)
+    write(host.settings, SETTINGS)
+    wait(61)
+
+    assert sent.exists()
+    assert f"commit {old}, " in result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert old in result["schema_info"]["file"]
+    assert new in validate(shop)["schema_info"]["file"]
 
 
 @pytest.mark.parametrize(("minutes", "then"), [(50, "boolean"), (60, "string")])

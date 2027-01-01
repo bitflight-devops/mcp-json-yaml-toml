@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -724,6 +725,22 @@ def test_shared_folder_when_it_has_many_schemas_then_one_fetch_gets_them(
     assert copies == {file: inode(file) for file in copies}
 
 
+def test_shared_folder_when_names_differ_in_bytes_that_are_no_text_then_each_file_counts(
+    host: GitHost, shop: Path
+) -> None:
+    names = {"null": b"r\xe9gle.json", "string": b"r\xe8gle.json"}
+    files = {
+        f".schemas/{os.fsdecode(name)}": with_id(f"{COMPANY}{kind}.json", kind)
+        for kind, name in names.items()
+    }
+    host.publish("product", standard_form() | files)
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+
+    for kind in names:
+        name_in_file(shop, f"{COMPANY}{kind}.json")
+        assert validate(shop)["schema_message"] == BROKEN.replace("string", kind)
+
+
 @pytest.mark.parametrize("address", [ADDRESS, f"{COMPANY}nowhere.json"])
 def test_shared_catalog_when_it_was_read_before_then_a_new_process_starts_no_git_program(
     host: GitHost, shop: Path, tmp_path: Path, mocker: MockerFixture, address: str
@@ -739,15 +756,41 @@ def test_shared_catalog_when_it_was_read_before_then_a_new_process_starts_no_git
     assert host.log.read_text("utf-8") == started
 
 
-def test_shared_folder_when_the_cache_lost_a_copy_then_it_is_fetched_again(
-    host: GitHost, shop: Path, manager: SchemaManager
+@pytest.mark.parametrize(
+    "lost",
+    [["*/*.git/HEAD", "*/contents/*", f"*/*/{copy_name(OWN_ORDER)}"], ["*/*/*.list"]],
+)
+def test_shared_folder_when_the_cache_is_damaged_then_it_is_read_again(
+    host: GitHost, shop: Path, manager: SchemaManager, lost: list[str]
 ) -> None:
-    commit = host.publish("product", standard_form())
+    host.publish("product", standard_form())
     write(shop / SIDE_FILE, side_file(None, PRODUCT))
     name_in_file(shop)
     first = validate(shop)
-    for copy in manager.git_files.cache.glob(f"*/{commit}/{copy_name(OWN_ORDER)}"):
-        copy.unlink()
+    for file in [file for form in lost for file in manager.git_files.cache.glob(form)]:
+        file.unlink()
+        if file.suffix == ".list":
+            file.touch()
+
+    assert first["schema_message"] == BROKEN
+    assert validate(shop) == first
+
+
+def test_shared_folder_when_its_list_cannot_be_kept_then_the_check_goes_on(
+    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish("product", standard_form())
+    write(shop / SIDE_FILE, side_file(None, PRODUCT))
+    name_in_file(shop)
+    first = validate(shop)
+    for file in manager.git_files.cache.glob("*/*/*"):
+        if file.suffix in {".list", ".absent"}:
+            file.unlink()
+
+    def refuse(*_: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.replace_file", refuse)
 
     assert first["schema_message"] == BROKEN
     assert validate(shop) == first
