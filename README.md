@@ -129,11 +129,11 @@ uv run prek install  # Check every commit
 uv run pytest
 ```
 
-The tests of the outline need the program `jyt-core`, so build it first.
+Many tests need the program `jyt-core`, so build it first.
 
 ### Build jyt-core
 
-The tool `data` runs `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, `data` cannot show a file or a schema, and `data_schema` works.
+The tools and the command `check` read files with `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, they cannot show or check a file.
 
 You can build it on those systems, except on an Intel Mac, which has no Blood compiler. On Debian and Ubuntu, install `musl-dev` first. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
 

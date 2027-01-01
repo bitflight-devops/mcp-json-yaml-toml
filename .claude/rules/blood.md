@@ -4,6 +4,8 @@ paths:
   - "hatch_build.py"
   - "scripts/*.sh"
   - "packages/mcp_json_yaml_toml/backends/core.py"
+  - "packages/mcp_json_yaml_toml/services/file_check.py"
+  - "packages/mcp_json_yaml_toml/tests/test_linked_schemas.py"
   - "packages/mcp_json_yaml_toml/tests/test_outline.py"
 ---
 
@@ -23,7 +25,7 @@ uv run pytest --no-cov -k test_outline
 
 ## Where a test goes
 
-What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline`, `jyt.schema.show`, and `jyt.verdict.check`. `main_tests.blood` makes whole calls, with arguments and standard input. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. Break the code on purpose to see that a new test notices.
+What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline`, `jyt.schema.show`, and `jyt.verdict.check`. `main_tests.blood` makes whole calls, with arguments and standard input. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. For a check, Python adds the schema that counts, the download of linked schemas, and one time limit for both. `test_linked_schemas.py`, `test_schema_validation.py`, and `test_check.py` test these. Break the code on purpose to see that a new test notices.
 
 After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare the outlines of real files with what `yq`, `json`, and `tomllib` read in them. The tests in the repository do not cover what 23,000 YAML files from public repositories have. `docs/research/blood.md` says how that went, and which differences are on purpose.
 
