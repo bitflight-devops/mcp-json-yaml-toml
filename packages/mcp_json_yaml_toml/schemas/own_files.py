@@ -16,6 +16,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     GENERIC_SCHEMA_NAMES,
     normalize_schema_url,
 )
+from mcp_json_yaml_toml.schemas.shared_folders import distrust
 
 if TYPE_CHECKING:
     from strong_typing.core import Schema
@@ -68,7 +69,11 @@ class OwnFiles:
 
 
 def read_own_files(catalog: Path) -> OwnFiles:
-    """Read the schema files beside a project's catalog, but not those in subfolders."""
+    """Read the schema files beside a project's catalog, but not those in subfolders.
+
+    Somebody can name a catalog that lies in a folder such as /tmp itself. Then files that
+    other users added beside it do not count.
+    """
     side_file = catalog.parent.parent / SIDE_FILE_PATH
     side_file = side_file.parent.resolve() / side_file.name
     catalog = catalog.resolve()  # As for a path in the catalog, which can be a link
@@ -81,6 +86,8 @@ def read_own_files(catalog: Path) -> OwnFiles:
         return own
     for file in files:
         if not ENDING.search(file.name) or file in {catalog, side_file}:
+            continue
+        if distrust(file):
             continue
         try:
             state = file.stat()

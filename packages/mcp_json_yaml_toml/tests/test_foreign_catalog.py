@@ -231,6 +231,28 @@ def test_validate_when_my_side_file_names_the_one_of_another_user_then_it_counts
     assert "catalogs_not_trusted" not in checked
 
 
+@pytest.mark.parametrize(
+    ("owner", "result"), [(ANOTHER, "valid"), (ME, "invalid")], ids=["another", "me"]
+)
+def test_validate_when_my_catalog_is_in_the_shared_folder_itself_then_only_my_schemas_count(
+    tmp_path: Path, mocker: MockerFixture, owner: int, result: str
+) -> None:
+    """Only the schema beside the catalog refuses the file, not the one from the web."""
+    owners = {".schemas": ANOTHER}
+    app = write_with_owners(tmp_path, mocker, owners)
+    shared = app.parents[1]
+    for name in ("catalog.json", "settings.json"):
+        (shared / ".schemas" / name).rename(shared / name)
+    owners |= {"catalog.json": ME, "settings.json": owner}
+    side_file = app.parent / ".schemas" / "config.json"
+    side_file.parent.mkdir()
+    side_file.write_text('{"extends": ["../../catalog.json"]}', "utf-8")
+
+    checked = data_schema("validate", str(app))
+
+    assert checked["schema_check"] == result
+
+
 def test_validate_when_the_catalog_goes_away_during_the_search_then_it_is_not_used(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
