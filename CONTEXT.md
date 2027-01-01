@@ -57,6 +57,10 @@ The way to all values that share it, such as `.users[].role`.
 An object whose keys are data, such as IDs, and whose entries are alike. An outline describes its entries together.
 _Avoid_: map, collection
 
+**Kind**:
+The records of a data file that have the same value in one field, such as all lines of a log with `"type": "user"`. An outline describes each kind separately.
+_Avoid_: shape, variant
+
 ### Where a schema comes from
 
 **Schema catalog**:

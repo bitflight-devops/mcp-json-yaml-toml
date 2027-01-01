@@ -1,10 +1,10 @@
 # Why the server has each dependency
 
-Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions of the Python packages. [The yq program that the server runs](yq-wrapper.md) has the version of yq.
+The outline comes from [`jyt-core`](research/blood.md), which needs none of these. Each dependency of the server does something that yq and the Python standard library do not do, or do wrong. [`pyproject.toml`](../pyproject.toml) has the versions of the Python packages. [The yq program that the server runs](yq-wrapper.md) has the version of yq.
 
 | Dependency           | Why the server has it                                                                                                                                                                                                                  |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `yq`                 | Reads all YAML, and JSON that Python cannot read the same way. It also runs the path of an outline. It is a program and not a Python package.                                                                                          |
+| `yq`                 | Reads YAML for the schema check, and schema files. It is a program and not a Python package.                                                                                                                                           |
 | `fastmcp`            | Speaks the Model Context Protocol with the client.                                                                                                                                                                                     |
 | `jsonschema`         | Checks data against a JSON schema. `referencing`, which comes with it, finds the schemas that a schema links to.                                                                                                                       |
 | `attrs`              | Reads the fields of a `jsonschema` validator, so that the server can copy it with rules that can also answer "it depends on the value". The check of [dates in TOML and tags in YAML](research/uncertain-values.md) needs these rules. |
@@ -12,7 +12,7 @@ Each dependency of the server does something that yq and the Python standard lib
 | `httpx`              | Downloads schemas, schema catalogs, and yq.                                                                                                                                                                                            |
 | `truststore`         | Asks macOS whether it trusts a certificate, because Python does not read its keychains. No other system needs it.                                                                                                                      |
 | `certifi`            | Holds public CA certificates, for a computer without any, such as a small container.                                                                                                                                                   |
-| `tomli`              | Reads TOML for the outline. It is the library that Python's `tomllib` comes from, and it reads TOML 1.1 on every Python. `tomllib` does so only from Python 3.15 on.                                                                   |
+| `tomli`              | Reads a schema file in TOML. It is the library that Python's `tomllib` comes from, and it reads TOML 1.1 on every Python. `tomllib` does so only from Python 3.15 on.                                                                  |
 | `tomlkit`            | Reads TOML for the schema check, and knows a date in it from text.                                                                                                                                                                     |
 | `json-strong-typing` | Turns a schema catalog and the saved settings into Python objects, and refuses data with another shape.                                                                                                                                |
 | `portalocker`        | Lets one server at a time download yq or save settings, when several servers share a home folder.                                                                                                                                      |
@@ -61,7 +61,7 @@ We compared five compiled libraries with yq in December 2026. [Issue #92](https:
 
 If yq no longer does what the server needs, `pyyaml` with those rules is the next choice.
 
-yq has faults of its own when it turns YAML into JSON. It fails on infinity and NaN, and it drops tags. For the schema check, `yaml_utils.py` marks those values first and restores them afterward. The outline does not do that, so there infinity is an error.
+yq has faults of its own when it turns YAML into JSON. It fails on infinity and NaN, and it drops tags. So `yaml_utils.py` marks those values first and restores them afterward.
 
 When `yaml_utils.py` loads YAML, it also refuses six kinds that yq accepts:
 

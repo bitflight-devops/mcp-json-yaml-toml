@@ -32,16 +32,15 @@ The ending of the file name decides the format:
 
 ### Errors
 
-A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call can take up to 60 seconds, and one run of yq up to 30.
+A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call of `data` can take up to 5 minutes, and one of `data_schema` up to 60 seconds. In `data_schema`, one run of yq can take up to 30 seconds.
 
 If a file is not UTF-8 text, the result depends on the tool and the format:
 
-| Tool          | Format        | Result                                                                  |
-| ------------- | ------------- | ----------------------------------------------------------------------- |
-| `data`        | JSON          | `U+FFFD` stands in place of each byte that cannot be read.              |
-| `data`        | JSON Lines    | The lines with such a byte are left out, and the `advisory` names them. |
-| `data`        | YAML and TOML | An error                                                                |
-| `data_schema` | Any           | The file does not parse.                                                |
+| Tool          | Format              | Result                                                                  |
+| ------------- | ------------------- | ----------------------------------------------------------------------- |
+| `data`        | JSON Lines          | The lines with such a byte are left out, and the `advisory` names them. |
+| `data`        | JSON, YAML and TOML | An error with the line                                                  |
+| `data_schema` | Any                 | The file does not parse.                                                |
 
 ## `data`
 
@@ -55,6 +54,8 @@ Shows the structure of a file as an outline, or returns the schema that the file
 | `key_path`       | string  | None     | The [path of the part](#key-paths) to outline. Without it, the outline covers the whole file. |
 | `data_type`      | enum    | `data`   | `data` for the outline, `schema` for the schema of the file, or `meta` for server details     |
 | `document_index` | integer | None     | One [YAML document](#several-yaml-documents)                                                  |
+| `page`           | integer | 1        | The [page](#pages) of a long outline                                                          |
+| `kinds_by`       | string  | None     | The field that tells the [kinds](#kinds) apart, such as `.type`                               |
 
 With `data_type` `schema`, the reply has the `schema`, and where it comes from in `schema_info`. If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
 
@@ -62,54 +63,104 @@ With `data_type` `meta`, the reply has the version and the uptime of the server.
 
 ### Outlines
 
-An outline shows each path once, with its type, how often it occurs, and its size. It also shows the values, if there are only a few and none is long:
+An outline shows each path once, with its type and how often it occurs. If a path has few different values, and short ones, the outline shows them with their counts. Otherwise it says how many different values there are, and shows one:
 
 ```json
 {
-  "file_path": "sessions.json"
+  "file_path": "events.jsonl"
 }
 ```
 
 The `result` is text with one line for each path:
 
 ```text
-.projects  object, 1x, 7887542 chars, keys: /code/api, /code/web and 118 more
-.projects[]  object, 120x, 7883702 chars
-.projects[].trusted  boolean, 120x, 520 chars, values: true (80x), false (40x)
+.  object, 900x; 3 kinds by .type, which is a guess; described for all kinds together: .type .id
+select(.type == "answer")  450x; holds: .message
+select(.type == "user")  300x; holds: .text
+select(.type == "tool")  150x; holds: .call .tool .ms .error
+.type  string, 900x: "answer" 450x, "user" 300x, "tool" 150x
+.id  number, 900x, all different, such as 0
+select(.type == "answer").message  object, 450x; holds: .id .model .tokens
+select(.type == "user").text  string, 300x, all different, such as "question 0"
+select(.type == "tool").call  string, 150x, all different, such as "msg_0000"
+select(.type == "tool").tool  string, 150x: "Read" 56x, "Bash" 49x, "Grep" 45x
+select(.type == "tool").ms  number, 150x, 148 different, such as 4190
+select(.type == "tool").error  null 128x or string 22x, 150x: null 128x, "timed out" 22x
+select(.type == "answer").message.id  string, 450x, 300 different, such as "msg_0000"
+select(.type == "answer").message.model  string, 450x: "small" 234x, "large" 216x
+select(.type == "answer").message.tokens  number, 450x, all different, such as 6
 ```
 
-`[]` stands for all items of a list, and for all entries of an object with many entries that are alike. The paths are in the language of yq. But yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there. In `jq`, a key with a hyphen needs quotes, as in `.["api-key"]`, and `kind`, which stands in some paths of a list with mixed items, does not exist.
+The outline covers the whole file and not a sample. A log of 1 GB takes about 7 seconds and 14 MB of memory. YAML and TOML files are read as a whole, which takes more memory, so the limit for them is 256 MB, and for YAML also 40 million keys and values.
 
-JSON cannot hold both of a repeated key, or a list as a key. If a YAML file of up to 100 kB has such keys, the `advisory` names the first five and counts the rest. They can be outside the part at the `key_path`.
+Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`. A text stands as JSON, so `"\u00e9"` in the file is `"é"` in the outline.
 
-An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
+The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Four things differ there:
+
+- In `jq`, a step into values of several types needs a `?`, as in `.items[]?.name?`.
+- yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there.
+- yq names other types than `jq`: `select(.type | type == "object")` needs `"!!map"` there, and `"array"` is `"!!seq"`.
+- If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so.
+
+#### Kinds
+
+Records of a log often have a field that says what they are, such as `type`. If one splits them into groups with different fields, the outline describes each group, a kind, separately. Records without the field are the kind `null`. If the value takes more than 256 bytes in the file, the outline counts the record but does not describe it. It says that its choice of the field is a guess. To choose another field, name it in `kinds_by`. With a `key_path`, `kinds_by` counts for the objects at that path.
+
+If the records with the same ID repeat other fields, such as the cost of one request on several lines, the outline says so, because a sum over the records counts them more than once.
+
+#### Names that are data
+
+Some objects have names that are data, such as IDs or the versions of a package. The outline then describes all their values together, at the path with `[]`, and says how many names there are. With the path of such an object as `key_path`, it lists them all.
+
+#### Pages
+
+A page has less than 10,000 characters. `pages` says how many there are, and no path is left out. Instead of the next page, you can ask for a part: each path at the start of a line is also a `key_path`.
+
+An outline has at most 20,000 paths, and 64 levels below the part that the key path names. It says if the file has more.
 
 ### Key paths
 
-The same rules apply to JSON, YAML, and TOML:
+The same rules apply to all formats:
 
-| Key path              | Part of the file                                        |
-| --------------------- | ------------------------------------------------------- |
-| `project.name`        | The key `name` in `project`. A leading `.` is optional. |
-| `servers[0].name`     | An item of a list. `[-1]` is the last one.              |
-| `servers.0.name`      | The same item, or the key `0` if `servers` is a mapping |
-| `files["a.txt"].size` | The key `a.txt`. Single quotes also work.               |
-| `.` or empty text     | The whole file                                          |
+| Key path                       | Part of the file                                        |
+| ------------------------------ | ------------------------------------------------------- |
+| `project.name`                 | The key `name` in `project`. A leading `.` is optional. |
+| `servers[0].name`              | An item of a list. `[-1]` is the last one.              |
+| `servers.0.name`               | The same item, or the key `0` if `servers` is a mapping |
+| `servers[].name`               | The names of all servers                                |
+| `files["a.txt"].size`          | The key `a.txt`. Single quotes also work.               |
+| `select(.type == "user").text` | The texts of one [kind](#kinds)                         |
+| `.` or empty text              | The whole file                                          |
 
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
-- For a path that matches nothing, `result` is `null`.
-- A negative index before the start of a list gives an error. So does `[-1]` on an empty list or on a key that does not exist.
-- A key path is not a yq or `jq` expression.
+- A path that matches nothing gives an error.
+- A key path is not a yq or `jq` expression. Only the forms in this table work.
+
+### Faults in a file
+
+| What the file has                                             | What `data` does                                                        |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A line in JSON Lines that cannot be read                      | Leaves it out, and names it in the `advisory`                           |
+| One JSON value on each line, in a file that ends in `.json`   | Reads it as JSON Lines, and says so in the `advisory`                   |
+| A key that is twice in one object                             | Describes both values, and names the key and the line in the `advisory` |
+| A list or an object as a key in YAML, such as `{{ name }}: 1` | Describes the rest, and says so in the `advisory`                       |
+| YAML that is not indented enough for YAML 1.2                 | Reads it as yq does, and names the lines in the `advisory`              |
+| An alias in YAML without its anchor, or inside its own value  | Gives an error that names the alias                                     |
+| Anything else that its format does not allow                  | Gives an error with the line                                            |
 
 ### Reply
 
-| Field               | Meaning                                                                                                                                                                                                                                                                                                      |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `result`            | The outline, or `null` if there is nothing to describe                                                                                                                                                                                                                                                       |
-| `structure_summary` | Why `result` is `null`                                                                                                                                                                                                                                                                                       |
-| `file`              | The absolute path of the file                                                                                                                                                                                                                                                                                |
-| `advisory`          | What to know about the outline, such as parts or lines that were left out                                                                                                                                                                                                                                    |
-| `schema_info`       | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). `problem` says why it cannot be used, if the server knows that already. `named_by` is the [shared catalog](schema-choice.md#schemas-in-other-repositories) that names it, if one does. |
+| Field           | Meaning                                                                                                                                                                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `result`        | The page of the outline                                                                                                                                                                                                                                                                                      |
+| `page`, `pages` | The number of the page, and how many there are                                                                                                                                                                                                                                                               |
+| `file`          | The absolute path of the file                                                                                                                                                                                                                                                                                |
+| `advisory`      | What to know about the file, such as lines that were left out                                                                                                                                                                                                                                                |
+| `schema_info`   | The name and URL of the schema that the file has, where it comes from, and whether it is a [guess](schema-choice.md). `problem` says why it cannot be used, if the server knows that already. `named_by` is the [shared catalog](schema-choice.md#schemas-in-other-repositories) that names it, if one does. |
+
+### Systems with an outline
+
+The outline comes from `jyt-core`, a program that the packages for Linux, Windows, and macOS 15 or newer contain. On another system, `data` says that there is no outline, and `data_schema` works.
 
 ## `data_schema`
 
@@ -306,8 +357,8 @@ The [check after each edit](after-edit-check.md) sends the same note once, when 
 
 A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Blank lines are allowed.
 
-- The outline of `data` describes all lines together, such as `.type  string, 50000x`.
-- If some lines are not JSON, such as a last line that is cut off, `data` uses the others. The `advisory` names the lines that it left out.
+- The outline of `data` describes the [kinds](#kinds) of lines.
+- If some lines are not JSON, such as a last line that is cut off, `data` uses the others. The `advisory` names the first five that it left out, and counts the rest.
 - `document_index` does not work with these files.
 
 `validate` checks each line against the one schema of the file:
@@ -322,12 +373,9 @@ If the lines have several shapes, give each shape a constant in its option of `o
 
 ## Long integers
 
-yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. The server reads JSON and JSON Lines without yq where it can, so such an integer stays exact in an outline and in `validate`. These are the exceptions:
+yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. An outline shows it as it is in the file. `validate` reads JSON and JSON Lines without yq, so it stays exact there too. There is one exception: if a schema file has the same key twice in one object, or half of a surrogate pair, yq reads it. Its integers are then rounded, and nothing says so.
 
-- yq reads a file that has the same key twice in one object, or half of a surrogate pair. It also reads the file if the `key_path` has a quoted key with `*` or `?`. `data` then names the first integer above 2^53 in the `advisory`. If a schema file is like that, its integers are rounded, and nothing says so.
-- A number with a fraction or an exponent is a 64-bit float, which is exact to about 16 digits. The `advisory` does not name it.
-
-In YAML, yq reads an integer that needs more than 64 bits as a float, and refuses one from 2^63 to 2^64-1. An outline shows the first as a float, such as `1.2345678901234568e+29`, and gives an error for the second.
+If a TOML file has an integer that needs more than 64 bits, `data` refuses the file, and `validate` reads it.
 
 ## Prompts and skills
 

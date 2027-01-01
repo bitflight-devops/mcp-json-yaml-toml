@@ -1,0 +1,48 @@
+namespace jyt.distinct
+
+priv fn filled(n: u64, mut spare: u64) -> Distinct {
+    let d = Distinct.new(MOST)
+    for _ in 0..2 {
+        for i in 0..n {
+            let text = "v${(i * 7919) % n}"
+            let _ = d.add(std.hash.xxh64(text, 0), text, mut spare)
+        }
+    }
+    d
+}
+
+test "exact while few, and near when many" {
+    for n in [1u64, 10, 65_000, 300_000, 2_000_003] {
+        let spare: u64 = 1_000_000
+        let c = filled(n, mut spare).count()
+        let near = c.number * 100 >= n * 95 && c.number * 100 <= n * 105
+        assert c.exact == (n <= MOST)
+        assert if c.exact { c.number == n } else { near }
+    }
+}
+
+test "a rising value is exact without memory" {
+    let d = Distinct.new(MOST)
+    let spare: u64 = 1_000_000
+    for i in 0..200_000u64 { let text = "$i"; let _ = d.add(std.hash.xxh64(text, 0), text, mut spare) }
+    assert d.count() == Count { number: 200_000, exact: true }
+    let _ = d.add(std.hash.xxh64("7", 0), "7", mut spare)
+    assert !d.count().exact
+}
+
+test "an estimate is near from the first value on" {
+    for n in [650u64, 1000, 3000, 9000, 11_000, 20_000] {
+        // Without room, a field changes to an estimate behind 640 values
+        let spare: u64 = 0
+        let c = filled(n, mut spare).count()
+        assert !c.exact
+        assert c.number * 100 >= n * 95 && c.number * 100 <= n * 105
+    }
+}
+
+test "no room makes an estimate, and gives the room back" {
+    let spare: u64 = 3000
+    let c = filled(5000, mut spare).count()
+    assert !c.exact
+    assert spare == 3000
+}

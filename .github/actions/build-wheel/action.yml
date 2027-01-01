@@ -41,7 +41,7 @@ runs:
       run: |
         uv pip install --system --no-deps --target "$RUNNER_TEMP/wheel" dist/*.whl
         PYTHONPATH="$RUNNER_TEMP/wheel" uv run --no-project python -c '
-        from mcp_json_yaml_toml.backends.core import CORE_PATH, run_core
-        print(CORE_PATH)
-        assert run_core("outline", [[{}], []])
+        from pathlib import Path
+        from mcp_json_yaml_toml.backends.core import CORE_PATH, outline
+        print(CORE_PATH, outline(Path("manifest.json")))
         '

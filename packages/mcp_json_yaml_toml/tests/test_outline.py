@@ -1,180 +1,120 @@
-"""Tests for the outline of a file, which data returns."""
+"""Tests of how Python hands a file to ``jyt-core`` and passes on its outline.
+
+What an outline says is tested in ``blood/``. ``scripts/build_core.sh`` builds the program.
+"""
 
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends import core
 from mcp_json_yaml_toml.backends.base import FormatType
-from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
+from mcp_json_yaml_toml.backends.yq import execute_yq
 from mcp_json_yaml_toml.models.responses import DataResponse
-from mcp_json_yaml_toml.services.get_operations import (
-    MAX_KEY_CHECK_BYTES,
-    UNAPPLIED_MERGE_KEY,
-)
-from mcp_json_yaml_toml.tools.data import data
+from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Callable
+
+    from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
+
+LOG = "".join(
+    json.dumps(
+        {"type": "user", "lang": "en", "text": f"t{n}"}
+        if n % 3
+        else {"type": "tool", "lang": "en", "ms": n}
+    )
+    + "\n"
+    for n in range(60)
+)
 
 
-@pytest.fixture(autouse=True, params=["blood", "python"])
-def language(
-    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Run each test with the program, and with the Python that takes its place."""
-    if request.param == "python":
-        monkeypatch.setattr(core, "CORE_PATH", tmp_path / "no program")
-    elif not core.CORE_PATH.is_file():
-        pytest.skip("scripts/build_core.sh did not build jyt-core")
-
-
-def outline(path: Path, content: Any, key_path: str | None = None) -> list[str]:
+def outline(path: Path, content: Any, **options: Any) -> DataResponse:
     text = content if isinstance(content, str) else json.dumps(content)
     path.write_text(text, encoding="utf-8")
-    response = data(str(path), key_path=key_path)
+    response = data(str(path), **options)
     assert isinstance(response, DataResponse)
-    return response.result.splitlines()
+    return response
 
 
-def test_outline_when_entries_are_alike_then_describes_them_once(
+def test_outline_when_a_log_has_kinds_then_describes_each(tmp_path: Path) -> None:
+    lines = outline(tmp_path / "a.jsonl", LOG).result.splitlines()
+
+    assert lines[0].startswith(".  object, 60x; 2 kinds by .type, which is a guess")
+    assert 'select(.type == "user")  40x; holds: .text' in lines
+    assert 'select(.type == "tool")  20x; holds: .ms' in lines
+
+
+def test_outline_when_the_caller_names_a_field_then_it_tells_the_kinds_apart(
     tmp_path: Path,
 ) -> None:
-    projects = {
-        f"/code/p{i}": {"trusted": i % 2 == 0, "servers": [{"port": i}]}
-        for i in range(500)
+    response = outline(tmp_path / "a.jsonl", LOG, kinds_by=".lang")
+
+    assert "1 kinds by .lang, as asked" in response.result
+
+
+def test_outline_when_it_is_long_then_each_page_has_the_rest(tmp_path: Path) -> None:
+    content = {
+        f"part{i}": {f"p{i}k{j}": j % 2 or "x" * j for j in range(40)}
+        for i in range(12)
     }
+    path = tmp_path / "a.json"
 
-    lines = outline(tmp_path / "a.json", {"projects": projects})
+    first = outline(path, content)
+    texts = [outline(path, content, page=n + 1).result for n in range(first.pages)]
 
-    assert [line.split("  ")[0] for line in lines] == [
-        ".",
-        ".projects",
-        ".projects[]",
-        ".projects[].trusted",
-        ".projects[].servers",
-        ".projects[].servers[]",
-        ".projects[].servers[].port",
-    ]
-    assert "/code/p0" in lines[1]
-    assert "490 more" in lines[1]
-    assert "true (250x), false (250x)" in lines[3]
+    assert first.pages > 1
+    assert texts[0] == first.result
+    assert all(len(text) < 10_000 for text in texts)
+    found = {line.split("  ")[0] for text in texts for line in text.splitlines()}
+    assert found >= {f".part{i}.p{i}k{j}" for i in range(12) for j in range(40)}
+    with pytest.raises(ToolError, match=f"The last one is {first.pages}"):
+        outline(path, content, page=first.pages + 1)
 
 
-def test_outline_when_a_field_is_rare_then_shows_it_with_its_count(
+def test_outline_when_the_file_has_faults_then_the_advisory_names_them(
     tmp_path: Path,
 ) -> None:
-    items = [{"id": i} for i in range(50)] + [{"id": 50, "limit": 9}]
+    response = outline(tmp_path / "a.yaml", "a: 1\nb: [1,\n2\n]\na: 2\n")
 
-    lines = outline(tmp_path / "a.json", {"items": items})
+    assert ".a is there twice in one object: see line 5." in str(response.advisory)
+    assert "Not indented enough for YAML 1.2" in str(response.advisory)
 
-    assert any(line.startswith(".items[].limit  number, 1x") for line in lines)
 
-
-def test_outline_when_fields_of_a_record_differ_then_keeps_them_apart(
-    tmp_path: Path,
+def test_outline_when_the_file_is_sound_then_there_is_no_advisory(
+    tmp_path: Path, empty_schema_store: None
 ) -> None:
-    lines = outline(tmp_path / "a.toml", '[build]\nout = "dist"\n[test]\nretries = 2\n')
-
-    assert '.build.out  string, 1x, 6 chars, values: "dist"' in lines
-    assert ".test.retries  number, 1x, 1 chars, values: 2" in lines
-
-
-def test_outline_when_values_are_short_then_shows_them_under_any_key(
-    tmp_path: Path,
-) -> None:
-    content = {"env": {"LOG_LEVEL": "debug2"}, "primary_key": "id", "monkey": 7}
-
-    lines = outline(tmp_path / "a.json", content)
-
-    assert '.env.LOG_LEVEL  string, 1x, 8 chars, values: "debug2"' in lines
-    assert '.primary_key  string, 1x, 4 chars, values: "id"' in lines
-    assert ".monkey  number, 1x, 1 chars, values: 7" in lines
-
-
-def test_outline_when_values_need_too_much_room_then_still_names_all_paths(
-    tmp_path: Path,
-) -> None:
-    content = {f"host_{i}": f"10.0.0.{i}:8080" for i in range(250)}
-
-    lines = outline(tmp_path / "a.json", content)
-
-    assert ".host_0  string, 1x, 15 chars" in lines
-    assert ".host_249  string, 1x, 17 chars" in lines
-
-
-def test_outline_when_values_are_many_or_differ_then_leaves_them_out(
-    tmp_path: Path,
-) -> None:
-    words = ["a", "b", "c", "d", "e", "f", "g"]
-    items = [
-        {"seven": w, "six": min(w, "f"), "id": i, "long": "x" * 25, "author": "Ann"}
-        for i, w in enumerate(words * 2)
-    ]
-
-    lines = outline(tmp_path / "a.json", items)
-
-    assert "values" not in next(line for line in lines if line.startswith(".[].seven"))
-    assert "values" not in next(line for line in lines if line.startswith(".[].id"))
-    assert "values" not in next(line for line in lines if line.startswith(".[].long"))
-    assert lines[-1].endswith('values: "Ann" (14x)')
-    assert 'values: "f" (4x)' in next(
-        line for line in lines if line.startswith(".[].six")
-    )
-
-
-SERVERS = {f"server {i}": {"port": i, "tls": True} for i in range(2000)}
+    assert outline(tmp_path / "a.json", [1]).advisory is None
 
 
 @pytest.mark.parametrize(
-    "content",
+    ("name", "content", "options", "message"),
     [
-        SERVERS,
-        {**SERVERS, "new": {}},
-        {**SERVERS, "new": None, "old": "off", "": {"link": True}},
-        {f"user {i}": {f"option{i % 90}": 1} for i in range(2000)},
-        {f"name {i}": {} for i in range(2000)},
-        {f"name {i}": i if i % 2 else i / 7 for i in range(2000)},
-        {f"name {i}": None if i % 2 else "on" for i in range(2000)},
-        {f"{i} {'x' * 5000}\n": {"port": i} for i in range(20)},
+        ("a.json", "{", {}, "Line 1 cannot be read"),
+        ("a.json", '{"a": 1}', {"key_path": "b"}, "The file has nothing at b"),
+        (
+            "a.json",
+            '{"a": 1}',
+            {"key_path": "a | keys"},
+            "The key path a | keys cannot",
+        ),
+        ("a.json", '{"a": 1}', {"document_index": 0}, "Only a YAML file has documents"),
+        ("a.yaml", "a: 1\n", {"document_index": 1}, "it has 1 documents"),
     ],
 )
-def test_outline_when_a_collection_has_odd_entries_then_stays_short(
-    tmp_path: Path, content: Any
+def test_outline_when_there_is_none_then_the_error_is_that_of_the_program(
+    tmp_path: Path, name: str, content: str, options: dict[str, Any], message: str
 ) -> None:
-    lines = outline(tmp_path / "a.json", {"all": content})
-
-    assert len("\n".join(lines)) < 6000
-    assert lines[1].startswith(".all  object")
-    assert "and 19" in lines[1] or "and 10 more" in lines[1]
-    assert lines[2].startswith(".all[]  ")
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        {"database": {"host": "a"}, "server": {"host": "b"}, "logging": {"host": "c"}},
-        {f"option{i}": i % 3 == 0 for i in range(40)},
-        {f"tool{i}": {f"setting{i}": 1} for i in range(12)},
-        {f"option{i}": [1, "a", None, {}][i % 4] for i in range(200)},
-        {
-            f"part{i}": {"enabled": True, **{f"p{i}s{j}": j for j in range(5)}}
-            for i in range(12)
-        },
-        {f"field{i}": "text" for i in range(60)},
-        {f"field{i}": "text" for i in range(10)} | {"author": {"name": "Ann"}},
-    ],
-)
-def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
-    tmp_path: Path, content: dict[str, Any]
-) -> None:
-    lines = outline(tmp_path / "a.json", content)
-
-    assert all(any(line.startswith(f".{key}  ") for line in lines) for key in content)
-    assert "keys:" not in lines[0]
+    with pytest.raises(ToolError, match=message.replace("|", r"\|")):
+        outline(tmp_path / name, content, **options)
 
 
 @pytest.mark.integration
@@ -182,12 +122,11 @@ def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
     ("content", "key_path"),
     [
         ([{"n": 1}, {"n": 2}], None),
-        ({f"s {i}": {"n": i} for i in range(9)}, None),
+        ({f"s {i}": {"n": i} for i in range(25)}, None),
         ({"a": {"b c": [{"n": 1}, {"n": 2}]}}, "a"),
-        ({"items": [{"a": 1}, "s", 3, [1, 2]], "x": [[{"a": 1}], {"a": 2}]}, None),
-        ([[1], {"a": 1}], None),
+        ({"items": [{"a": 1}, "s", 3], "x": [[[1]], [[{"a": 2}]]]}, None),
         ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, "a[-1]"),
-        ({"a": [{"id": 1, "b": [1]}, {"id": 2, "b": [2, 3]}]}, '["a"][1].b'),
+        ([json.loads(line) for line in LOG.splitlines()], None),
         (
             {
                 "a.b": {"with space": [1, 2], "1": "x", "it's": False, 'q"': 1},
@@ -197,484 +136,178 @@ def test_outline_when_the_parts_of_a_record_are_alike_then_keeps_them_apart(
         ),
     ],
 )
-def test_outline_paths_when_used_in_a_query_then_find_as_many_values_as_they_say(
+def test_outline_paths_when_yq_follows_them_then_it_finds_as_many_values(
     tmp_path: Path, content: Any, key_path: str | None
 ) -> None:
     path = tmp_path / "a.json"
 
-    for line in outline(path, content, key_path):
+    for line in outline(path, content, key_path=key_path).result.splitlines():
         yq_path, described = line.split("  ", 1)
-        count = int(described.split("x,")[0].split(", ")[-1])
+        count = re.search(r"(?:^|, )(\d+)x", described)
+        assert count, line
+        # yq gives null where an object has not the field
         query = f"[{yq_path} | select(. != null)] | length"
         found = execute_yq(query, input_file=path, input_format=FormatType.JSON)
-        assert found.data == count, line
-
-
-@pytest.mark.integration
-def test_outline_when_yaml_has_several_documents_then_describes_them_as_one(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "a.yaml"
-    content = "kind: Pod\n---\nkind: Service\nport: 1\n---\n[]\n"
-
-    assert outline(path, content)[1:] == [
-        '. | select(kind == "map") | .kind  string, 2x, 14 chars',
-        '. | select(kind == "map") | .port  number, 1x, 1 chars, values: 1',
-    ]
-    only = data(str(path), document_index=1)
-    assert isinstance(only, DataResponse)
-    assert ".port  number, 1x, 1 chars, values: 1" in only.result
-
-
-def test_outline_when_one_of_a_hundred_entries_is_odd_then_stays_short(
-    tmp_path: Path,
-) -> None:
-    content = {f"server {i}": {"port": i} for i in range(99)} | {"default": "on"}
-
-    assert len(outline(tmp_path / "a.json", content)) == 3
-
-
-def test_outline_when_data_is_deeply_nested_then_describes_it(tmp_path: Path) -> None:
-    depth = 50
-
-    lines = outline(tmp_path / "a.json", '{"a":' * depth + "1" + "}" * depth)
-
-    assert len(lines) == depth + 1
-
-
-def test_outline_when_entries_are_lists_of_like_objects_then_describes_them_once(
-    tmp_path: Path,
-) -> None:
-    releases = {f"1.{i}": [{"url": i, "size": i}] * (i % 3) for i in range(12)}
-
-    lines = outline(tmp_path / "a.json", {"releases": releases})
-
-    assert [line.split("  ")[0] for line in lines[2:]] == [
-        ".releases[]",
-        ".releases[][]",
-        ".releases[][].url",
-        ".releases[][].size",
-    ]
-
-
-PARTS = {
-    f"part{i}": {f"p{i}k{j}": {f"v{k}": 1 for k in range(8)} for j in range(8)}
-    for i in range(8)
-}
+        assert found.data == int(count[1]), line
 
 
 @pytest.mark.parametrize(
-    "content",
+    ("program", "message"),
     [
-        PARTS,
-        list(PARTS.values()) * 20,
-        {f"{i} {'é' * 90}": {f"p{i}k{j}": 1 for j in range(20)} for i in range(200)},
+        pytest.param("no program", "has no outline program for", id="there is none"),
+        pytest.param(__file__, "could not be run", id="it cannot run"),
     ],
 )
-def test_outline_when_data_is_large_and_varied_then_stays_short(
-    tmp_path: Path, content: Any
+def test_outline_when_the_program_is_missing_then_says_what_can_be_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str, message: str
 ) -> None:
-    path = tmp_path / "a.json"
+    monkeypatch.setattr(core, "CORE_PATH", Path(program))
 
-    lines = outline(path, content)
+    with pytest.raises(ToolError, match=message):
+        outline(tmp_path / "a.json", {"a": 1})
+    assert data_schema("validate", str(tmp_path / "a.json"))["parses"] is True
 
-    assert len("\n".join(lines)) < 10_000
+
+def test_outline_when_the_program_breaks_down_then_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def crash(arguments: list[Any], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(arguments, -6, b"", b"blood trap: x")
+
+    monkeypatch.setattr(subprocess, "run", crash)
+
+    with pytest.raises(ToolError, match="exit code -6: blood trap: x"):
+        outline(tmp_path / "a.json", {"a": 1})
 
 
-def test_outline_when_a_record_is_wide_then_names_all_its_keys(tmp_path: Path) -> None:
-    path = tmp_path / "a.json"
-    settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(300)}
-    content = {"spec": {"production": settings}}
+def test_outline_when_the_program_takes_too_long_then_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(core, "CORE_SECONDS", 0)
 
-    lines = outline(path, content, "spec.production")
+    with pytest.raises(ToolError, match="took longer than 0 seconds"):
+        outline(tmp_path / "a.json", {"a": 1})
 
-    assert len(lines) == 1
-    assert all(f" {name}" in lines[0] for name in settings)
-    assert outline(path, content, "spec.production.setting_299")[1].startswith(
-        ".spec.production.setting_299.option_299  string, 1x"
+
+ODD_KEY = 'Zürich ✓ "a\\b\\" %PATH% $HOME \' ^&|<>'
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("suffix", ["json", "yaml"])
+def test_outline_when_names_are_hard_to_pass_to_a_program_then_finds_them(
+    home: Path, start_server: Callable[..., MCPClient], suffix: str
+) -> None:
+    path = home / f"Ordner ü ✓ 'x' %TEMP% ^&.{suffix}"
+    path.write_text(json.dumps({ODD_KEY: {"port": 80}}), encoding="utf-8")
+    key_path = f"[{json.dumps(ODD_KEY, ensure_ascii=False)}].port"
+
+    found = start_server().call_tool(
+        "data", {"file_path": str(path), "key_path": key_path}
     )
 
+    assert found["result"] == f".{key_path}  number, 1x: 80\n"
 
-def test_outline_when_a_key_is_too_long_to_show_then_marks_the_cut(
-    tmp_path: Path,
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("levels", [245, 300])
+def test_outline_when_aliases_add_many_levels_then_the_stack_is_large_enough(
+    tmp_path: Path, levels: int
 ) -> None:
-    content = {"é" * 70: 1} | {f"k{i}": i for i in range(400)}
+    """The stack is smallest on Windows. Each level here is a mapping that merges another one."""
+    lines = ["l0: &l0 {end: 1}"]
+    for i in range(1, levels):
+        lines += [f"m{i}: &m{i} {{c: *l{i - 1}}}", f"l{i}: &l{i} {{<<: *m{i}}}"]
+    path = tmp_path / "chained.yaml"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    command = [str(core.CORE_PATH), "outline", str(path), "--key"]
 
-    assert f"keys: {'é' * 60}..., k0, " in outline(tmp_path / "a.json", content)[0]
-
-
-def test_outline_when_parts_are_left_out_then_they_can_be_reached(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "a.json"
-    content = {"parts of all": [PARTS]}
-    lines = outline(path, content)
-
-    response = data(str(path))
-
-    assert isinstance(response, DataResponse)
-    key_path = str(response.advisory).split("such as ")[1]
-    described = "object, 1x, 57 chars, keys: v0, v1, v2, v3, v4, v5, v6, v7"
-    assert f"{key_path.replace('[0]', '[]')}  {described}" in lines
-    assert f"{key_path}.v7  number, 1x, 1 chars, values: 1" in outline(
-        path, content, key_path
+    done = subprocess.run(
+        [*command, ".c".join([f"l{levels - 1}"] + [""] * (levels - 1)) + ".end"],
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
-
-def test_outline_when_all_is_shown_then_says_nothing_about_more(tmp_path: Path) -> None:
-    path = tmp_path / "a.json"
-    path.write_text("[1]", "utf-8")
-
-    response = data(str(path))
-
-    assert isinstance(response, DataResponse)
-    assert response.advisory is None
+    if levels < 250:
+        assert "  number, 1x: 1" in done.stdout
+    else:
+        assert "make more than 500 levels" in done.stderr
 
 
-def test_outline_when_a_wide_object_starts_with_plain_values_then_names_a_full_one(
-    tmp_path: Path,
+@pytest.mark.e2e
+def test_outline_when_the_file_has_windows_line_ends_then_lines_are_right(
+    home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
-    path = tmp_path / "a.json"
-    settings = {f"setting_{i}": {f"option_{i}": "x" * i} for i in range(290)}
-    path.write_text(json.dumps({"plain": 1, "empty": {}} | settings), "utf-8")
+    log = home / "app.jsonl"
+    log.write_bytes(b'\xef\xbb\xbf{"a": 1}\r\n\r\n{"a": 2}\r\n{"a"')
+    toml = home / "app.toml"
+    toml.write_bytes(b"[a]\r\nb = 1\r\n")
+    server = start_server()
 
-    response = data(str(path))
+    of_log = server.call_tool("data", {"file_path": str(log)})
+    of_toml = server.call_tool("data", {"file_path": str(toml)})
 
-    assert isinstance(response, DataResponse)
-    assert str(response.advisory).endswith("such as .setting_0")
-
-
-def test_outline_when_the_key_path_is_almost_a_page_then_describes_the_value(
-    tmp_path: Path,
-) -> None:
-    key = "a" * 9_600
-
-    assert outline(tmp_path / "a.json", {key: 1}, key) == [
-        f".{key}  number, 1x, 1 chars, values: 1"
-    ]
+    assert ".a  number, 2x: 1 1x, 2 1x" in of_log["result"].split("\n")
+    assert "Line 4 is left out" in of_log["advisory"]
+    assert ".a.b  number, 1x: 1" in of_toml["result"].split("\n")
 
 
-BAD_KEYS = {
-    "repeated": ("a: 1\na: 2\nok: 9\n", "The key 'a' is twice in the top level"),
-    "repeated-in-a-merged-mapping": (
-        "base: &b\n  x: 1\n  x: 2\nm:\n  <<: *b\nok: 9\n",
-        "The key 'x' is twice in '.base'",
-    ),
-    "two-merge-keys": (
-        "one: &a\n  x: 1\ntwo: &b\n  y: 2\nm:\n  <<: *a\n  <<: *b\nok: 9\n",
-        "There are two merge keys in '.m'",
-    ),
-    "a-repeated-key-that-looks-like-a-merge-key": (
-        'a:\n  "<<": 1\n  "<<": 2\nok: 9\n',
-        "The key '<<' is twice in '.a'",
-    ),
-    "a-list-as-a-key": ("? [1, 2]\n: value\nok: 9\n", "A list or mapping is a key"),
-    "a-list-with-infinity-as-a-key": (
-        "? [1, .inf]\n: value\nok: 9\n",
-        "A list or mapping is a key",
-    ),
-    "an-alias-to-a-list-as-a-key": (
-        "base: &b [1]\nm:\n  *b : 1\nok: 9\n",
-        "A list or mapping is a key in '.m'",
-    ),
-}
+MEMORY_KB = 50_000
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize(("content", "problem"), BAD_KEYS.values(), ids=BAD_KEYS)
-def test_outline_when_yq_cannot_keep_the_keys_then_the_advisory_says_so(
-    tmp_path: Path, content: str, problem: str
-) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text(content, encoding="utf-8")
+def outline_in_little_memory(log: Path) -> str:
+    """The limit is set only on Linux."""
+    command = [str(core.CORE_PATH), "outline", str(log)]
+    if sys.platform == "linux":
+        command = ["sh", "-c", f'ulimit -v {MEMORY_KB}; exec "$@"', "sh", *command]
 
-    whole = data(str(source))
-    one_value = data(str(source), "ok")
-
-    assert problem in str(whole["advisory"])
-    assert problem in str(one_value["advisory"])
-    assert "values: 9" in one_value["result"]
+    return subprocess.run(command, capture_output=True, check=True, text=True).stdout
 
 
-@pytest.mark.integration
-def test_outline_when_an_alias_to_text_is_a_key_then_the_advisory_is_quiet(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text("base: &b name\nmap:\n  *b : 1\n", encoding="utf-8")
-
-    result = data(str(source))
-
-    assert ".map.name" in result["result"]
-    assert result["advisory"] is None
-
-
-@pytest.mark.integration
-def test_outline_when_another_document_has_the_repeated_key_then_the_advisory_is_quiet(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text("ok: 9\n---\ndup: 1\ndup: 2\n", encoding="utf-8")
-
-    sound = data(str(source), document_index=0)
-    faulty = data(str(source), document_index=1)
-
-    assert sound["advisory"] is None
-    assert "The key 'dup' is twice" in str(faulty["advisory"])
-
-
-@pytest.mark.integration
-def test_outline_when_several_keys_are_faulty_then_the_advisory_names_five(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.yaml"
-    repeated = "".join(f"m{n}:\n  k: 1\n  k: 2\n" for n in range(6))
-    source.write_text(f"? [a, b]\n: v\n{repeated}", encoding="utf-8")
-
-    advisory = data(str(source), "m0")["advisory"]
-
-    assert advisory.startswith("A list or mapping is a key in the top level")
-    assert [f"twice in '.m{n}'" in advisory for n in range(6)] == [True] * 4 + [
-        False
-    ] * 2
-    assert advisory.endswith("More such keys: 2.")
-
-
-@pytest.mark.integration
-def test_outline_when_a_key_holds_a_tab_then_the_advisory_names_the_key(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text('outer:\n  "a\\tb":\n    k: 1\n    k: 2\n', encoding="utf-8")
-
-    result = data(str(source))
-
-    assert result["advisory"] == (
-        "The key 'k' is twice in '.outer[\"a\\tb\"]'. "
-        "An outline shows only the last one."
-    )
-
-
-@pytest.mark.integration
-def test_outline_when_the_file_is_over_the_limit_then_the_keys_are_not_checked(
-    tmp_path: Path,
-) -> None:
-    """The check is a second pass over the whole file, so a large file is skipped."""
-    repeated = "dup: 1\ndup: 2\n"
-    small = tmp_path / "small.yaml"
-    small.write_text(repeated, encoding="utf-8")
-    large = tmp_path / "large.yaml"
-    filler = "".join(f"key_{n}: value {n}\n" for n in range(MAX_KEY_CHECK_BYTES // 10))
-    large.write_text(repeated + filler, encoding="utf-8")
-
-    assert large.stat().st_size > MAX_KEY_CHECK_BYTES
-    assert "The key 'dup' is twice" in str(data(str(small), "dup")["advisory"])
-    assert data(str(large), "dup")["advisory"] is None
-
-
+@pytest.mark.e2e
 @pytest.mark.parametrize(
-    ("content", "key_path"),
-    [('{"a": 1}', "b"), ('{"a": {"b": null}}', "a.b"), ("null", None)],
-)
-def test_outline_when_there_is_nothing_to_show_then_says_so(
-    tmp_path: Path, content: str, key_path: str | None
-) -> None:
-    source = tmp_path / "source.json"
-    source.write_text(content, encoding="utf-8")
-
-    reply = data(str(source), key_path)
-
-    assert reply["result"] is None
-    assert reply["structure_summary"] == "There is no data here, or only null"
-
-
-@pytest.mark.integration
-def test_outline_when_numbers_are_long_then_leaves_them_out(tmp_path: Path) -> None:
-    source = tmp_path / "source.jsonl"
-    numbers = [str(digit) * 2000 for digit in range(1, 7)] * 2
-    source.write_text("\n".join(numbers), encoding="utf-8")
-
-    assert data(str(source))["result"] == ".  number, 12x, 24000 chars"
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("content", "advisory"),
+    ("before", "times", "records"),
     [
-        (
-            "a: 1\na: 2\nb: 3\nb: 4\n",
-            (
-                "The key 'a' is twice in the top level. An outline shows only the last one. "
-                "The key 'b' is twice in the top level. An outline shows only the last one."
-            ),
-        ),
-        (
-            "x: &x {p: 1}\ny: &y {q: 1}\nz:\n  <<: *x\n  <<: *y\n",
-            "There are two merge keys in '.z', and yq merges both.",
-        ),
-        (
-            "? [a]\n: 1\n? [b]\n: 2\n",
-            (
-                "A list or mapping is a key in the top level. "
-                'An outline has "" for all such keys there, and shows only the last one.'
-            ),
-        ),
-        (
-            "? [1, 2]\n: x\n? [3]\n: y\na: 1\na: 2\n",
-            (
-                "A list or mapping is a key in the top level. "
-                'An outline has "" for all such keys there, and shows only the last one. '
-                "The key 'a' is twice in the top level. An outline shows only the last one."
-            ),
-        ),
-        (
-            "x: &x [1]\ny: &y [2]\nz:\n  *x : 1\n  *y : 2\n",
-            (
-                "A list or mapping is a key in '.z'. "
-                'An outline has "" for all such keys there, and shows only the last one.'
-            ),
-        ),
-    ],
-    ids=[
-        "two-repeated-keys",
-        "two-merge-keys",
-        "two-list-keys",
-        "list-and-repeated",
-        "two-aliases-to-lists",
+        pytest.param("", 20_000, 1_200_000, id="sound"),
+        pytest.param("x\n" * 5_000_000, 1, 60, id="mostly-broken-lines"),
     ],
 )
-def test_outline_when_one_mapping_has_faulty_keys_then_the_advisory_has_no_other_text(
-    tmp_path: Path, content: str, advisory: str
+def test_outline_when_the_file_is_large_then_memory_stays_small(
+    tmp_path: Path, before: str, times: int, records: int
 ) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text(content, encoding="utf-8")
-
-    assert data(str(source))["advisory"] == advisory
-
-
-@pytest.mark.integration
-def test_outline_when_faulty_keys_are_long_then_the_advisory_shortens_them(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.yaml"
-    key = "k" * 1000
-    source.write_text(f"{key}:\n  {key}: 1\n  {key}: 2\n", encoding="utf-8")
-
-    advisory = data(str(source))["advisory"]
-
-    assert advisory == (
-        f"The key '{'k' * 200}...' is twice in '.{'k' * 199}...'. "
-        "An outline shows only the last one."
-    )
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("key_path", "merged"),
-    [(None, ".web"), (".web", ".web"), (".stacks", ".stacks[].main.web")],
-    ids=["file", "key-path", "aliases-in-aliases"],
-)
-def test_outline_when_an_alias_points_to_a_merged_mapping_then_shows_its_keys(
-    tmp_path: Path, key_path: str | None, merged: str
-) -> None:
-    """In a list, yq leaves a merge key below an alias as a key named ``<<``."""
-    content = (
-        "base: &base {restart: always}\n"
-        "app: &app {<<: *base, image: app}\n"
-        "web: *app\n"
-        "services: &services {web: *app}\n"
-        "stack: &stack {main: *services}\n"
-        "stacks: [*stack]\n"
-    )
-
-    lines = outline(tmp_path / "compose.yaml", content, key_path=key_path)
-
-    assert f'{merged}.restart  string, 1x, 8 chars, values: "always"' in lines
-    assert not any("<<" in line for line in lines)
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("key_path", "advisory", "expected"),
-    [
-        (".port", None, ".port  number, 1x, 2 chars, values: 80"),
-        (
-            ".web",
-            UNAPPLIED_MERGE_KEY,
-            '.web["<<"].restart  string, 1x, 8 chars, values: "always"',
-        ),
-    ],
-    ids=["sound-part", "merge-key-behind-an-alias"],
-)
-def test_outline_when_another_part_has_a_bad_merge_key_then_shows_what_yq_can_read(
-    tmp_path: Path, key_path: str, advisory: str | None, expected: str
-) -> None:
-    source = tmp_path / "compose.yaml"
-    source.write_text(
-        "port: &port 80\n"
-        "bad: {<<: *port}\n"
-        "base: &base {restart: always}\n"
-        "app: &app {<<: *base}\n"
-        "web: *app\n",
-        encoding="utf-8",
-    )
-
-    response = data(str(source), key_path=key_path)
-
-    assert response["advisory"] == advisory
-    assert expected in response["result"].splitlines()
-
-
-@pytest.mark.integration
-def test_outline_when_a_quoted_key_looks_like_a_merge_key_then_shows_it_as_it_is(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "operators.yaml"
-    source.write_text('operators: {"<<": {label: shift}}\n', encoding="utf-8")
-
-    response = data(str(source))
-
-    assert response["advisory"] is None
+    """The sound file is larger than the limit."""
+    log = tmp_path / "large.jsonl"
+    log.write_text(before + LOG * times, encoding="utf-8")
     assert (
-        '.operators["<<"].label  string, 1x, 7 chars, values: "shift"'
-        in response["result"].splitlines()
+        f'"text":".  object, {records}x; 2 kinds by .type'
+        in outline_in_little_memory(log)
     )
 
 
-@pytest.mark.integration
-def test_outline_when_the_aliases_of_a_large_file_are_not_checked_then_notes_a_merge_key(
+def test_outline_when_many_fields_have_one_long_text_then_memory_stays_small(
     tmp_path: Path,
 ) -> None:
-    """Replacing aliases that multiply took yq more than 6 GB."""
-    source = tmp_path / "compose.yaml"
-    source.write_text(
-        f"note: {'x' * MAX_ALIAS_CHECK_BYTES}\n"
-        "base: &base {restart: always}\n"
-        "app: &app {<<: *base}\n"
-        "web: *app\n",
+    log = tmp_path / "long.jsonl"
+    log.write_text(
+        "".join(f'{{"text{i}": "{"x" * 5_000_000}"}}\n' for i in range(19)),
         encoding="utf-8",
     )
 
-    response = data(str(source), key_path=".web")
-
-    assert response["advisory"] == UNAPPLIED_MERGE_KEY
-    assert '.web["<<"].restart' in response["result"]
+    assert ".text18  string, 1x (of 19), 5000000 bytes" in outline_in_little_memory(log)
 
 
-@pytest.mark.integration
-def test_outline_when_the_key_path_goes_through_a_merge_key_then_shows_what_is_there(
-    tmp_path: Path,
+@pytest.mark.parametrize("first", ["{x: 1}", "{}"])
+def test_outline_when_a_few_merge_keys_ask_for_endless_work_then_refuses(
+    tmp_path: Path, first: str
 ) -> None:
-    source = tmp_path / "compose.yaml"
-    source.write_text(
-        "root: &root {restart: always}\n"
-        "base: &base {<<: *root}\n"
-        "app: &app {<<: *base}\n"
-        "web: *app\n",
+    path = tmp_path / "doubled.yaml"
+    path.write_text(
+        f"a0: &a0 {first}\n"
+        + "".join(
+            f"a{i}: &a{i} {{<<: [*a{i - 1}, *a{i - 1}]}}\n" for i in range(1, 41)
+        ),
         encoding="utf-8",
     )
 
-    response = data(str(source), key_path='.web["<<"]')
-
-    assert response["advisory"] == UNAPPLIED_MERGE_KEY
-    assert '.web["<<"]["<<"].restart' in response["result"]
+    with pytest.raises(ToolError, match="merge keys bring in more than 50000000"):
+        outline(path, path.read_text(encoding="utf-8"))

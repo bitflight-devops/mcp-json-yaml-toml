@@ -66,67 +66,6 @@ def validate(path: Path, *lines: str) -> dict[str, Any]:
     return result
 
 
-def test_outline_when_records_have_several_shapes_then_describes_them_together(
-    log: Path,
-) -> None:
-    result = data(write(log, USER, "", TOOL, TOOL))["result"]
-
-    assert '.type  string, 3x, 18 chars, values: "tool" (2x), "user" (1x)' in result
-    assert ".ms  number, 2x" in result
-
-
-def test_outline_when_a_key_path_is_given_then_describes_it_in_each_record(
-    log: Path,
-) -> None:
-    lines = ['{"a": {"b": 1}}', '{"a": {"b": 2}}']
-
-    result = data(write(log, *lines), "a")["result"]
-
-    assert ".a.b  number, 2x" in result
-
-
-@pytest.mark.parametrize("key_path", [None, "type"])
-def test_outline_when_a_line_is_cut_off_then_uses_the_others_and_names_it(
-    log: Path, key_path: str | None
-) -> None:
-    path = write(log, USER, "", TOOL, '{"type": "us')
-
-    result = data(path, key_path)
-
-    assert ".type  string, 2x" in result["result"]
-    assert (
-        "1 of 3 lines are not JSON. "
-        "Line 4: Unterminated string starting at column 10" in result["advisory"]
-    )
-
-
-@pytest.mark.parametrize("key_path", [None, "type"])
-def test_outline_when_no_line_is_json_then_says_why_it_is_empty(
-    log: Path, key_path: str | None
-) -> None:
-    result = data(write(log, "x", "y"), key_path)
-
-    assert result["result"] is None
-    assert "2 of 2 lines are not JSON" in result["advisory"]
-
-
-@pytest.mark.parametrize(
-    ("lines", "bad"),
-    [
-        ([f"{USER} {USER}", TOOL], "Line 1: "),
-        (['{"type":', '"user"}', TOOL], "Line 2: "),
-    ],
-    ids=["two values on a line", "a value on two lines"],
-)
-def test_outline_when_yq_would_accept_the_lines_then_still_leaves_them_out(
-    log: Path, lines: list[str], bad: str
-) -> None:
-    result = data(write(log, *lines), "type")
-
-    assert result["result"] == '.type  string, 1x, 6 chars, values: "tool"'
-    assert bad in result["advisory"]
-
-
 def test_validate_when_a_json_file_has_several_values_then_does_not_parse(
     tmp_path: Path,
 ) -> None:
@@ -283,6 +222,24 @@ def test_outline_when_formats_are_limited_then_json_lines_follow_json(
             data(path)
 
 
+@pytest.mark.e2e
+def test_validate_when_a_log_has_windows_line_ends_then_names_the_line(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    log = home / "app.jsonl"
+    log.write_bytes(f'{USER}\r\n\r\n{{"type": "tool", "ms": "x"}}\r\n'.encode())
+    schema = home / "log.schema.json"
+    schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
+
+    checked = start_server().call_tool(
+        "data_schema",
+        {"action": "validate", "file_path": str(log), "schema_path": str(schema)},
+    )
+
+    assert "Line 3: $.ms: " in checked["schema_message"]
+    assert "'x' is not of type 'integer'" in checked["schema_message"]
+
+
 def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> None:
     write(log, USER, "", "{", '{"type": "tool", "ms": "x"}')
 
@@ -290,27 +247,6 @@ def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> No
 
     assert "line 4: $.ms: " in result
     assert "'x' is not of type 'integer'" in result
-
-
-@pytest.mark.e2e
-def test_server_when_a_log_has_windows_line_ends_then_checks_and_outlines_it(
-    home: Path, start_server: Callable[..., MCPClient]
-) -> None:
-    log = home / "app.jsonl"
-    log.write_bytes(f'{USER}\r\n\r\n{{"type": "tool", "ms": "x"}}\r\n'.encode())
-    schema = home / "log.schema.json"
-    schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
-    server = start_server()
-
-    found = server.call_tool("data", {"file_path": str(log), "key_path": "type"})
-    checked = server.call_tool(
-        "data_schema",
-        {"action": "validate", "file_path": str(log), "schema_path": str(schema)},
-    )
-
-    assert ".type  string, 2x" in found["result"]
-    assert "Line 3: $.ms: " in checked["schema_message"]
-    assert "'x' is not of type 'integer'" in checked["schema_message"]
 
 
 def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(

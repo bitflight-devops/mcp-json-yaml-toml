@@ -54,13 +54,6 @@ class JsonLines:
             shown.append(f"and {len(self.bad_lines) - MAX_BAD_LINES:,} more")
         return f"{len(self.bad_lines):,} of {total:,} lines are not JSON. {'; '.join(shown)}"
 
-    @property
-    def left_out(self) -> str:
-        """Say that a result is without the lines that are not JSON, if there are any."""
-        return (
-            f"The result leaves out some lines. {self.problem}." if self.problem else ""
-        )
-
 
 def parse_json_lines(content: bytes) -> JsonLines:
     """Parse each line on its own, so that a bad one does not affect the others."""

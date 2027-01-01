@@ -12,8 +12,8 @@
 6. **The check covers JSON Schema draft 7 and 2020-12 first.** We read `$schema` in 357 of the 714 schemas that SchemaStore hosts: 332 name draft 7, 20 name 2020-12, and 5 name another version or none. A file whose schema uses another version is reported as "not checked". The Python check goes only when the Blood one passes the official tests for both versions.
 7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
 8. **YAML that breaks the indentation rule of YAML 1.2 is read as `yq` reads it.** Two examples are a closing bracket and a quoted line that are not indented enough. The outline then adds a note with the line.
-9. **The Python code is a reference and not a contract.** The version in Blood can give a better answer, and need not give the same one. We run both on the real files that we collected, to find faults. The pull request that deletes the Python outline lists the kinds of differences, with the reason for each. The comparison runs again when the version of Blood changes.
-10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. In a try-out, a log of 1 GB took 4.8 seconds and 17 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
+9. **The Python code is a reference and not a contract.** The version in Blood can give a better answer, and need not give the same one. We ran the program on real files that we collected, to find faults. [A list](#what-differs-from-the-python-outline) has the kinds of differences, with the reason for each. The comparison runs again when the version of Blood changes.
+10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. A log of 1 GB takes 7 seconds and 14 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
 
 ## What the outline of a log has to show
 
@@ -48,6 +48,29 @@ The outline in Blood therefore starts with the kinds:
 - It says which fields repeat on all records with the same ID. It works this out from the whole file and not from a sample, and leaves it out if there are too many IDs to hold.
 - It has pages, because the whole outline of this log needs about ten.
 
+### Two designs
+
+Two agents designed this outline without knowing of each other, and we built both. They gave the same kinds of lines, and read the file differently:
+
+- **One read.** The program reads the file once, on three threads, and decides on the kinds while it reads. It keeps a description for each field that could tell the kinds apart. That took 4.9 seconds and 106 MB for 1 GB.
+- **Two reads.** The first read takes a sample of the whole file, which includes each kind of record that is rare. From it, the program decides which field tells the kinds apart, which names are data, and which IDs repeat. The second read describes the file by that plan, and starts again if it meets something that the plan does not fit. That took 6 seconds and 11 MB.
+
+Then 12 agents with a small model used them, three for each design and set of questions. With two reads, 24 of 24 answers were right, and with one read 22 of 24. Two answers are too few to call one design better for agents. We chose two reads because the plan is one value that a test can write by hand, and because it needs a tenth of the memory.
+
+The sentence on repeated IDs has to give the consequence. "Lines with the same ID repeat the same token counts" led one of three agents to the right sum. With "so a sum over these records counts them more than once" added, three of three got it right.
+
+### What other projects do
+
+We compared how other projects describe data without a schema:
+
+| Project                                                                                                                                                                                                        | What it does                                                                                                              | What we took                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [schemata](https://github.com/asfer/schemata/blob/cd78e9b1df3019b59348f80082b1680622f66214/src/stats.rs)                                                                                                       | Keeps one table of paths. It counts different values exactly up to a limit, and estimates beyond it                       | Both, for each path                                                                          |
+| [JSONoid](https://github.com/dataunitylab/jsonoid-discovery/blob/3ac6bd3d8bf4d1658d44e677deac22f33b7934ba/src/main/scala/io/github/dataunitylab/jsonoid/discovery/transformers/DynamicObjectTransformer.scala) | Takes names for data if all values have one type and the names differ much from object to object                          | The same two signs, with a count in place of the entropy                                     |
+| [Tagger](https://github.com/sdbs-uni-p/tagger-edbt2023/blob/62857eb0f5909443d01e1630f05c95361e71fd3a/tools/Tagger/Tagger-main/ite.py)                                                                          | Finds the field whose value decides which other fields a record has. It leaves out fields that always have the same value | That such a field is no choice                                                               |
+| [quicktype](https://github.com/glideapps/quicktype/blob/18a1ad8b4e546cfe0bcb2193d3ae5e7f2c66aab9/packages/quicktype-core/src/rewrites/InferMaps.ts)                                                            | Takes an object for a dictionary from 20 names on if all values have one type, and from 50 names on if they are texts     | The 20, also for texts. Most such objects with 20 to 49 texts that we read were translations |
+| [mongodb-schema](https://github.com/mongodb-js/mongodb-schema/blob/33be111cbc0f091ffcccb39786925248ee3d8595/bin/mongodb-schema)                                                                                | Its command describes a random sample of 1,000 records, all kinds together                                                | Nothing: a rare kind is not in such a sample                                                 |
+
 ## What Blood offers
 
 We ran small programs with Blood 0.0.28 on Linux, except where the table says otherwise.
@@ -55,7 +78,7 @@ We ran small programs with Blood 0.0.28 on Linux, except where the table says ot
 | Need                                  | State                                                                                                                                                                                                     |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | MCP over standard input and output    | Works with `fastmcp` 4.2.11 as the client: tools, output schemas, prompts, resources, and progress                                                                                                        |
-| YAML                                  | Agrees with `yq` on our inputs, and keeps integers that `yq` rounds. It does not apply merge keys (`<<`)                                                                                                  |
+| YAML                                  | Agrees with `yq` on our inputs, and keeps integers that `yq` rounds. We apply merge keys (`<<`) ourselves                                                                                                 |
 | TOML                                  | Works, with the line of an error. It refuses integers of more than 64 bits                                                                                                                                |
 | JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we accept                                                                                                                |
 | Regular expressions of JSON Schema    | Work with limits: `\d` and `\w` also match characters outside ASCII                                                                                                                                       |
@@ -88,23 +111,67 @@ We did not compare the places that their errors name.
 
 ### A YAML reader that follows `yq`
 
-[`uq`](https://github.com/kaumnen/uq/tree/851182519615f53894bdc3751a257d0e173c9008e45f33f837b250e36aa6c5ba/src/yaml) is a program in Blood with the MIT license. Its YAML reader is a port of `go-yaml` 4.0.0, the library that reads YAML in `yq` 4.55.1. If it agrees with `yq` on our files, it is a shorter way to points 7 and 8 than changing the reader of Blood's library. We have only read it.
+The outline reads YAML with Blood's own library. `yaml.blood` adds what was missing: it applies merge keys, it takes each number that `yq` takes, such as `1_000` and `0b11`, and it gives a line that is not indented enough more spaces and reads the file again. [`uq`](https://github.com/kaumnen/uq/tree/851182519615f53894bdc3751a257d0e173c9008e45f33f837b250e36aa6c5ba/src/yaml), a program in Blood with the MIT license, has a port of `go-yaml` 4.0.0, the library that reads YAML in `yq` 4.55.1. We have only read it.
 
 ## The first part
 
-The outline was the slowest part. Today Python still reads the file and hands the data to the program as compact JSON.
+The whole tool `data` is in the program now, from the file to the finished outline. Python passes on the parameters and looks for the schema of the file.
 
-These are times on one Linux machine with four cores, for records with the same keys. The program and Python gave the same text each time.
+These are the times of a whole call on one Linux machine with four cores. Before, Python alone made the outline:
 
-| File   | Outline in Python | Outline in Blood | Whole call before | Whole call after |
-| ------ | ----------------- | ---------------- | ----------------- | ---------------- |
-| 1 KB   |                   |                  | 14 ms             | 15 ms            |
-| 157 KB |                   |                  | 45 ms             | 23 ms            |
-| 1.6 MB |                   |                  | 398 ms            | 91 ms            |
-| 10 MB  | 2.3 s             | 0.14 s           | 2.8 s             | 0.64 s           |
-| 95 MB  | 25 s              | 1.3 s            | 31 s              | 6.8 s            |
+| File               | Before | Now    |
+| ------------------ | ------ | ------ |
+| 1 KB, JSON Lines   | 20 ms  | 21 ms  |
+| 157 KB, JSON Lines | 84 ms  | 31 ms  |
+| 1.6 MB, JSON Lines | 0.81 s | 95 ms  |
+| 10 MB, JSON Lines  | 6.6 s  | 0.18 s |
+| 100 MB, JSON Lines |        | 0.88 s |
 
-What is left of a call is Python that reads the file and looks for its schema. A library that Python loads was the other option. A fault in it ends the server, and Blood cannot build such a library for the C library that lets one file run on every Linux distribution.
+The program alone needs these, without Python:
+
+| File             | Time   | Memory |
+| ---------------- | ------ | ------ |
+| 12.9 MB, JSON    | 0.11 s | 14 MB  |
+| 9.7 MB, YAML     | 0.27 s | 89 MB  |
+| 1 GB, JSON Lines | 7.0 s  | 14 MB  |
+
+### How we know that the outlines are right
+
+On 1 January 2027, a script read each line of an outline and counted in the same file, with `yq` 4.55.1 for YAML, and with `json` and `tomllib` of Python. It compared the types, the counts, and the values. The files come from public repositories:
+
+| Format | Files | Right on every line | Refused by both | The rest                                                                                                                                          |
+| ------ | ----- | ------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| JSON   | 4,000 | 3,995               | 2               | 2 have a key twice in one object, and Python keeps one of them. Python refuses 1                                                                  |
+| TOML   | 950   | 398                 | 552             |                                                                                                                                                   |
+| YAML   | 2,100 | 2,034               | 39              | 13 have a list or an object as a key, which JSON cannot name. 2 have a key twice. 8 have only comments. `yq` refuses 2, and the program refuses 2 |
+
+We also let the program read all 23,492 YAML files that we had. `yq` reads 9 of them that the program refuses. Each has one of four things: a `%YAML` line of an odd form, an anchor behind `---` on the line of the first key, an empty line in a block of text that is wider than the block, or UTF-16.
+
+Then we broke the program in 16 places on purpose. Its tests noticed each one.
+
+### What differs from the Python outline
+
+Each of these is on purpose, except the one with a link to an issue:
+
+| What                                                       | Python                                       | The program                                                                          | Why                                                                                      |
+| ---------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| A key path that matches nothing                            | `null`                                       | An error that says how to see what is there                                          | An agent took `null` for a value                                                         |
+| A long outline                                             | Left out the deepest paths                   | Has pages                                                                            | Nothing is lost                                                                          |
+| Values                                                     | At most six, if there are no more            | The most frequent ones, with counts, or the number of different ones and an example  | The kinds of a log were not named                                                        |
+| A number                                                   | As Python or `yq` wrote it                   | As it is in the file                                                                 | An ID with 19 digits was rounded in some files                                           |
+| A key that is twice in one object                          | Showed the last value                        | Shows both, and names the line, in every format                                      | The file is ambiguous                                                                    |
+| A list or an object as a key in YAML                       | Named `""`                                   | Named `{...}` or `[...]`                                                             | `""` can be a real key                                                                   |
+| A `.json` file with a value on each line                   | Read as several documents                    | Read as JSON Lines, and says so                                                      | Exports of databases and logs have this form                                             |
+| A `.json` file that is not UTF-8                           | `U+FFFD` for each wrong byte                 | An error with the line                                                               | The data is not what the outline would show                                              |
+| YAML in UTF-16                                             | Read                                         | Refused, with the line                                                               | Not built yet: [#327](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/327) |
+| An empty `.json` file                                      | `null`                                       | An error                                                                             | It is not JSON                                                                           |
+| TOML with `inf` or `nan`                                   | An error                                     | Shown                                                                                | TOML allows both                                                                         |
+| YAML that is not indented enough                           | Read, without a word                         | Read, with the lines                                                                 | Other programs refuse it                                                                 |
+| A text that JSON can write in two ways, such as `"\u00e9"` | As Python or `yq` wrote it                   | As JSON with the character itself, `"é"`. Above 256 characters, as it is in the file | Two spellings are one value                                                              |
+| An alias inside its own value                              | Refused up to 1 MB, cut off in a larger file | Refused                                                                              | The size does not change what it means                                                   |
+| YAML with a key of more than 1,024 characters              | Read                                         | Refused                                                                              | YAML does not allow it without a `?`                                                     |
+| A key of more than 64 KB                                   | Read                                         | Refused, with the line. A log is read without that line                              | No outline can show it, and 48 such names of 4 MB took more than 1 GB of memory          |
+| A system without the program                               | The same outline                             | A message that says so                                                               | The code exists once                                                                     |
 
 ## What `uv` does to build its wheels, and what we take from it
 
@@ -120,7 +187,7 @@ We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh
 | Another job installs each finished wheel and runs it, for Linux in old distributions               | The build installs the wheel in an empty folder and runs the program. The Linux program also ran with an empty folder as its whole system |
 | The release uses no caches, waits for all wheels, and publishes without a stored password          | The same                                                                                                                                  |
 | A check compares the files in a wheel with an exact list                                           | Not yet. It pays when the wheel holds only the program                                                                                    |
-| The source package builds the program, and a job tests that                                        | Not yet. Without Blood, our source package gives a wheel without the program, so it has to go before the Python code does                 |
+| The source package builds the program, and a job tests that                                        | No. Without Blood, our source package gave a wheel without the program, so a release has no source package                                |
 | Programs signed for macOS and Windows, a list of what each one contains, and a proof of its origin | Not planned. Signing needs accounts with Apple and Microsoft                                                                              |
 | 32-bit systems, ARM on Windows, and processors such as s390x and riscv64                           | Blood builds for none of them, or does not run what it builds                                                                             |
 
@@ -128,7 +195,7 @@ We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh
 
 ## What we do not know
 
-- **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, the comparison with Python covers 400 generated documents in each test run, and 24,000 once, without a difference. When the Python code is gone, nothing takes over from a program that fails, so each part needs its own proof before that.
+- **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, [the comparison with other readers](#how-we-know-that-the-outlines-are-right) found no line that is wrong. Nothing takes over from a program that fails, so each part needs such a proof, and a new version of Blood needs it again.
 - **Whether we write the validator or take one.** All of them are too new to trust without our own tests.
 - **How much each release of Blood breaks.** It promises no compatibility before 1.0. We pin the compiler by its SHA-256 and choose when to move.
 - **How the outline does on other data.** The times come from one kind of record.

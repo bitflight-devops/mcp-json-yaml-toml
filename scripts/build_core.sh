@@ -25,8 +25,11 @@ else
     blood build -o "${program}"
 fi
 
-outline=$(echo '[[{"a":1}],[]]' | "${program}" outline)
-[ "${outline}" = '{"text":".  object, 1x, 7 chars\n.a  number, 1x, 1 chars, values: 1","deeper":null}' ] || {
+example=$(mktemp -d)
+echo 'a = 1' >"${example}/a.toml"
+outline=$("${program}" outline "${example}/a.toml" --key a)
+rm -r "${example}"
+[ "${outline}" = '{"text":".a  number, 1x: 1\n","page":1,"pages":1,"notes":[]}' ] || {
     echo "jyt-core gave a wrong outline: ${outline}" >&2
     exit 1
 }

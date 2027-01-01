@@ -71,7 +71,7 @@ async def test_data_when_json_via_mcp_protocol_then_returns_outline(
     response = extract_text_response(result)
 
     assert response["success"] is True
-    assert '.users[0].name  string, 1x, 7 chars, values: "Alice"' in response["result"]
+    assert '.users[0].name  string, 1x: "Alice"' in response["result"]
 
 
 @pytest.mark.asyncio

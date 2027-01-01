@@ -83,8 +83,8 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           git tag "$TAG"
-          uv build
-          test -f "dist/mcp_json_yaml_toml-${TAG#v}.tar.gz"
+          uv build --wheel
+          test -f "dist/mcp_json_yaml_toml-${TAG#v}-py3-none-any.whl"
 
       - name: Keep the package
         if: steps.version.outputs.tag

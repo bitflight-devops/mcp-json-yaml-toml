@@ -1,365 +1,212 @@
-/// Outline of a data structure: each path once, however large the data is.
+/// The outline of a data file: what it holds, so that a caller knows what to ask for.
 namespace jyt.outline
 
-/// An outline has to fit on one page of a response.
-priv const MAX_CHARS: u64 = 9500
-priv const MAX_TEXT_CHARS: u64 = 24
-priv const MAX_NUMBER_CHARS: u64 = 100
-priv const MAX_NAMES: u64 = 10
-priv const MAX_NAME_CHARS: u64 = 60
-priv const MAX_VALUES: u64 = 6
-/// An object with more keys than this can be a collection of entries.
-priv const MAX_SECTIONS: u64 = 8
-/// With more keys than this, it is a collection whatever it holds.
-priv const MAX_KEYS: u64 = 300
-
-/// The outline, and the path of a value to go on from if anything was left out.
-@derive(std.Json, std.Eq, std.Show)
-pub struct Outline { pub text: str, pub deeper: Option<str> }
-
-/// The data, and the path that leads to it.
-priv struct Data { table: jyt.table.Table, documents: u32, start: str }
-
-/// The values below one key of the objects at a path. The key is as in the text, with its quotes.
-priv struct Field { key: jyt.table.Span, found: Vec<u32> }
-
-/// All values at one path, with the line that describes them.
-priv struct Entry {
-    path: str
-    /// The rows of the values.
-    found: Vec<u32>
-    /// What is one level below: the values of each key, and the items of lists.
-    fields: Vec<Field>
-    items: Vec<u32>
-    mixed: bool
-    line_start: str
-    /// The part of the line that lists the values, which can be left out.
-    values: str
-    /// Whether the keys are named in the line, and get no lines of their own.
-    folded: bool
-    max_names: u64
-    below: Vec<u64>
+/// What a caller asks for
+pub struct Ask {
+    /// The extension says how to read it: see `jyt.source.format_of`
+    pub file: str
+    /// A part of the file, in the words of `jq`, such as `.users[]`. Every path of an outline fits.
+    pub key_path: str = ""
+    /// From 1
+    pub page: u64 = 1
+    /// One document of a YAML file, from 0
+    pub document: Option<u64> = .None
+    /// The field that tells the objects at `key_path` apart, such as `.type`. Without it, the
+    /// program chooses one.
+    pub by: str = ""
+    /// The plan of an earlier answer about the same file, part, and field. It saves the first pass.
+    pub plan: Option<jyt.plan.Plan> = .None
 }
 
-priv fn text_of(bytes: [u8]) -> str { std.bytes.to_str(bytes) ?? "" }
+pub struct Answer {
+    /// At most 9,500 characters
+    pub text: str
+    pub page: u64
+    pub pages: u64
+    /// What is wrong in the file, or left out
+    pub notes: Vec<str>
+    pub plan: jyt.plan.Plan
+    /// How many times the file was read to its end, or given up for a better plan
+    pub reads: u64
+}
 
-/// Whether a bracket can follow the path directly.
-priv fn takes_bracket(path: str) -> bool { path.len() > 0 && !path.ends_with(" ") }
+/// Why there is no outline, as a sentence. It names the line if the file is broken.
+pub struct Refused { pub text: str }
 
-/// Whether yq reads a key without quotes. Which other letters it takes depends on its version.
-priv fn is_plain(name: [u8]) -> bool {
-    if name.len == 0 || !(std.text.is_ascii_alpha(name[0]) || name[0] == '_') { return false }
-    for byte in name {
-        if !(std.text.is_ascii_alnum(byte) || byte == '_' || byte == '-') { return false }
+priv const PARTS: u64 = 64
+priv const PART: u64 = 16_384
+priv const FIRST_CHECK: u64 = 16_777_216
+priv const MOST_READS: u64 = 4
+
+/// What is wrong with a file, as a sentence. Some faults have no line.
+priv fn broken(b: jyt.json.Broken) -> Refused { Refused { text: if b.line == 0 { "The file cannot be read: ${b.what}." } else { "Line ${b.line} cannot be read: ${b.what}." } } }
+
+/// The first pass: a plan from parts of the file, at equal distances if it has one value on each line.
+/// Any other file can only be read from its start.
+priv fn first_plan(fd: std.os.Fd, mut s: jyt.source.Source, lines: bool, parts: jyt.sample.Parts, mut steps: Vec<jyt.path.Step>, by: Vec<str>) -> jyt.plan.Plan needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
+    let d = jyt.describe.Describe.new(jyt.plan.Plan { places: [] }, steps.clone(), 0, parts, by)
+    for i in 0..parts.count {
+        if lines { s.go(parts.start(i), parts.start(i) + parts.size) }
+        while (lines || s.tape.base + s.tape.text.len() < parts.size) && s.next(fd)? { d.feed(s.tape) }
     }
-    true
+    s.restart()
+    steps = d.steps.clone()
+    jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, Set.new()).0
 }
 
-/// Add a key with its quotes, or a list position, to a path.
-priv fn step(path: str, key: [u8]) -> str {
-    if key[0] == '"' {
-        let name = key[1..key.len - 1]
-        if is_plain(name) { return "$path.${text_of(name)}" }
-    }
-    let dot = if takes_bracket(path) { "" } else { "." }
-    "$path$dot[${text_of(key)}]"
-}
-
-/// Add all items or entries to a yq path.
-priv fn each(path: str) -> str { if takes_bracket(path) { "$path[]" } else { "$path.[]" } }
-
-/// Where the first characters of a string end. An escape stands for one character.
-priv fn cut(text: [u8], limit: u64) -> u64 {
-    let at: u64 = 0
-    let seen: u64 = 0
-    while at < text.len {
-        if seen == limit { break }
-        seen += 1
-        if text[at] == '\\' { at += if text[at + 1] == 'u' { 6 } else { 2 } }
-        else {
-            at += 1
-            while at < text.len && (text[at] & 0xc0) == 0x80 { at += 1 }
+/// One pass over the file by a plan. It stops early if the sample asks for another plan, and it comes
+/// to nothing if it had to count a list first. The next pass then knows more.
+priv fn read(fd: std.os.Fd, mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut steps: Vec<jyt.path.Step>, mut lengths: Map<u64, u64>, by: Vec<str>, mut plan: jyt.plan.Plan, mut tried: Set<str>, mut from: u64) -> Option<jyt.describe.Describe> needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
+    let d = jyt.describe.Describe.new(plan.clone(), steps.clone(), ask.page, parts, by)
+    d.lengths = lengths.clone()
+    d.asked = jyt.path.read(ask.key_path) ?? []
+    loop {
+        let more = s.next(fd)?
+        if more { d.feed(s.tape) }
+        if tried.len() < MOST_READS && (!more || s.tape.base >= from) {
+            while from <= s.tape.base { from *= 4 }
+            let (new, sample) = jyt.plan.from(std.mem.replace(mut d.sample, jyt.sample.Sample.new()), d.nodes[0].path, by, d.returning())
+            d.sample = move sample
+            if plan.misses(new) && tried.insert(new.show()) { plan = move new; steps = d.steps.clone(); return .None }
         }
-    }
-    at
-}
-
-priv fn type_name(kind: jyt.table.Kind) -> str {
-    match kind {
-        .Object => "object"
-        .List => "list"
-        .String => "string"
-        .Boolean => "boolean"
-        .Number => "number"
-        .Null => "null"
+        if !more && d.counts { lengths = d.lengths.clone(); steps = d.steps.clone(); return .None }
+        if !more { return .Some(move d) }
     }
 }
 
-/// List the distinct values at a path if there are only a few short ones.
-priv fn describe_values(t: jyt.table.Table, found: Vec<u32>) -> str {
-    let texts: Vec<jyt.table.Span> = []
-    let counts: Vec<u64> = []
-    let scalars: u64 = 0
-    for at in found {
-        let row = t.row(at)
-        if row.kind is .Object || row.kind is .List { continue }
-        scalars += 1
-        let text = t.slice(row.text)
-        if row.kind is .String && row.chars.to_u64() > MAX_TEXT_CHARS + 2 {
-            let inside = text[1..text.len - 1]
-            if cut(inside, MAX_TEXT_CHARS) < inside.len { return "" }
-        }
-        if row.kind is .Number && text.len > MAX_NUMBER_CHARS { return "" }
-        let place: u64 = 0
-        while place < texts.len() && !std.bytes.eq(t.slice(texts[place]), text) { place += 1 }
-        if place < texts.len() { counts[place] += 1 }
-        else if place == MAX_VALUES { return "" }
-        else {
-            texts.push(row.text)
-            counts.push(1)
-        }
+priv fn describe(fd: std.os.Fd, mut s: jyt.source.Source, lines: bool, ask: Ask, by: Vec<str>) -> Answer needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken, jyt.path.Unclear, Refused } {
+    let parts = if lines && s.size > PARTS * PART { jyt.sample.Parts { file: s.size, count: PARTS, size: PART } } else { jyt.sample.Parts { file: s.size, count: 1, size: PARTS * PART } }
+    // A plan of the caller is taken as it is. The others are checked, and none is tried twice
+    let tried: Set<str> = Set.new()
+    let steps = jyt.path.read(ask.key_path)?
+    let lengths: Map<u64, u64> = Map.new()
+    let plan = if ask.plan is .Some(p) { p.clone() } else { first_plan(fd, mut s, lines, parts, mut steps, by)? }
+    if ask.plan is .Some(_) { for i in 0..MOST_READS { let _ = tried.insert("$i") } } else { let _ = tried.insert(plan.show()) }
+    let reads: u64 = 0
+    let check = FIRST_CHECK
+    loop {
+        reads += 1
+        if read(fd, mut s, parts, ask, mut steps, mut lengths, by, mut plan, mut tried, mut check)? is .Some(d) { return answer(d, s, ask, move plan, reads)? }
+        s.restart()
     }
-    if texts.is_empty() || (found.len() > 1 && texts.len() == scalars) { return "" }
-    let parts: Vec<str> = []
-    while parts.len() < texts.len() {
-        // The most frequent first, and of those with the same count the one that comes first
-        let best: u64 = 0
-        for i in 1..texts.len() { if counts[i] > counts[best] { best = i } }
-        let text = text_of(t.slice(texts[best]))
-        parts.push(if found.len() == 1 { text } else { "$text (${counts[best]}x)" })
-        counts[best] = 0
-    }
-    ", values: ${std.text.join(parts, ", ")}"
 }
 
-/// List the first keys of an object whose keys get no lines of their own.
-priv fn describe_names(t: jyt.table.Table, fields: Vec<Field>, limit: u64) -> str {
-    if fields.is_empty() { return "" }
-    let shown = std.num.min(limit, fields.len())
-    let names: Vec<str> = []
-    for i in 0..shown {
-        let key = t.slice(fields[i].key)
-        let name = key[1..key.len - 1]
-        let end = cut(name, MAX_NAME_CHARS)
-        let rest = if end < name.len { "..." } else { "" }
-        names.push("${text_of(name[0..end])}$rest")
+pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
+    let .Some(format) = jyt.source.format_of(ask.file) else { fail Refused { text: "${ask.file} has no extension that this program reads: json, jsonc, jsonl, ndjson, yaml, yml, toml." } }
+    if ask.page == 0 { fail Refused { text: "Pages count from 1." } }
+    if ask.document is .Some(_) && !(format is .Yaml) { fail Refused { text: "Only a YAML file has documents." } }
+    let by: Vec<str> = []
+    if !ask.by.is_empty() {
+        by = try { jyt.path.field(ask.by)? } catch { jyt.path.Unclear { what, .. } => { fail Refused { text: "The field ${ask.by} cannot be read: expected $what." } } }
     }
-    let more = if fields.len() > shown { " and ${fields.len() - shown} more" } else { "" }
-    ", keys: ${std.text.join(names, ", ")}$more"
-}
-
-/// Sort the values in objects by key, in the order in which the keys first occur.
-priv fn fields_of(t: jyt.table.Table, found: Vec<u32>) -> Vec<Field> {
-    let fields: Vec<Field> = []
-    let places: Map<str, u64> = Map.new()
-    for at in found {
-        let holder = t.row(at)
-        if !(holder.kind is .Object) { continue }
-        let place: u64 = 0
-        let child = at + 1
-        for _ in 0..holder.count {
-            let row = t.row(child)
-            let key = t.slice(row.key)
-            // Records list their keys in the same order, which saves the lookup
-            if place >= fields.len() || !std.bytes.eq(t.slice(fields[place].key), key) {
-                place = places.lookup_bytes(key) ?? fields.len()
-                if place == fields.len() {
-                    places.insert(text_of(key), place)
-                    fields.push(Field { key: row.key, found: [] })
-                }
+    try { read_as(format, ask, by)? } catch {
+        Refused { text } => { fail Refused { text } }
+        jyt.json.Broken { line, what } => {
+            if what != "expected ${jyt.json.MORE}" || !one_on_each_line(ask.file, line) { fail broken(jyt.json.Broken { line, what }) }
+            let a = try { read_as(.Lines, ask, by)? } catch {
+                Refused { text } => { fail Refused { text } }
+                jyt.json.Broken { line, what } => { fail broken(jyt.json.Broken { line, what }) }
             }
-            fields[place].found.push(child)
-            place += 1
-            child = row.next
+            a.notes.push("The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not.")
+            move a
         }
     }
-    fields
 }
 
-priv fn describe(t: jyt.table.Table, path: str, move found: Vec<u32>) -> Entry {
-    let kinds: Vec<jyt.table.Kind> = []
-    let items: Vec<u32> = []
-    let size: u64 = 0
-    for at in found {
-        let row = t.row(at)
-        if !kinds.contains(row.kind) { kinds.push(row.kind) }
-        size += row.chars.to_u64()
-        if row.kind is .List { items.append_copy(t.children(at)) }
-    }
-    let types = std.text.join([type_name(kind) for kind in kinds], " or ")
-    let shown = if path.is_empty() { "." } else { path.clone() }
-    Entry {
-        path: path.clone()
-        fields: fields_of(t, found)
-        items: move items
-        mixed: kinds.contains(.Object) && kinds.contains(.List)
-        line_start: "$shown  $types, ${found.len()}x, $size chars"
-        values: describe_values(t, found)
-        folded: true
-        max_names: MAX_NAMES
-        below: []
-        found: move found
+/// Whether a file that has something in `line` behind its first value has a value on each line.
+priv fn one_on_each_line(file: str, line: u64) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(file, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let s = jyt.source.open(fd, .Lines, .None)?
+        let _ = s.next(fd)?
+        s.broken().is_empty() || s.broken()[0].line > line
+    } catch { std.sys.IoError { .. } | jyt.json.Broken { .. } => false }
+}
+
+priv fn read_as(format: jyt.source.Format, ask: Ask, by: Vec<str>) -> Answer needs { std.sys.Fs } fails { Refused, jyt.json.Broken } {
+    try {
+        let _ = jyt.path.read(ask.key_path)?
+        let fd = std.sys.Fs.open(ask.file, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let s = jyt.source.open(fd, format, ask.document)?
+        describe(fd, mut s, format is .Lines, ask, by)?
+    } catch {
+        jyt.path.Unclear { at, what } => { fail Refused { text: "The key path ${ask.key_path} cannot be read: expected $what at character ${at + 1}." } }
+        std.sys.IoError { .. } => { fail Refused { text: "${ask.file} cannot be opened or read." } }
+        _ => ?
     }
 }
 
-/// The line that describes the values.
-priv fn line(t: jyt.table.Table, e: Entry) -> str {
-    let names = if e.folded { describe_names(t, e.fields, e.max_names) } else { "" }
-    "${e.line_start}${e.values}$names"
-}
+priv const LATE: str = "Objects that are so large that their kind was not clear in time"
 
-priv fn line_chars(t: jyt.table.Table, e: Entry) -> u64 { jyt.table.count_chars(line(t, e)) }
-
-/// Get the keys of an object, or of the objects in a list.
-priv fn inner_keys(t: jyt.table.Table, at: u32) -> Set<str> {
-    let keys: Set<str> = Set.new()
-    let holders: Vec<u32> = if t.row(at).kind is .List { t.children(at) } else { [at] }
-    for holder in holders {
-        if !(t.row(holder).kind is .Object) { continue }
-        for child in t.children(holder) { let _ = keys.insert(text_of(t.slice(t.row(child).key))) }
+/// `whole` says that the outline is about everything in the file.
+priv fn notes(d: jyt.describe.Describe, s: jyt.source.Source, whole: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    // A YAML file only has the line of its first such key, which may stand in another part
+    let twice = if whole { s.twice } else { 0 }
+    let bad = s.broken()
+    for b in bad { out.push("Line ${b.line} is left out, because it cannot be read: ${b.what}.") }
+    if s.broken_count() > bad.len() { out.push("${s.broken_count() - bad.len()} further lines are left out for such reasons.") }
+    for i in 0..std.num.min(d.repeated.len(), 5) {
+        // Of several, a YAML file does not say which one its line belongs to
+        let line = if d.repeated[i].line == 0 && d.repeated_count == 1 { twice } else { d.repeated[i].line }
+        out.push("${d.repeated[i].path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}.")
+     }
+    if !s.outside.is_empty() {
+        let lines = std.text.join(["$n" for n in s.outside[0..std.num.min(s.outside.len(), 10)]], ", ")
+        out.push("Not indented enough for YAML 1.2, so some programs refuse the file: line $lines${if s.outside.len() > 10 { " and ${s.outside.len() - 10} more" } else { "" }}. It is read here as yq reads it.")
     }
-    keys
+    if d.repeated_count == 0 && twice > 0 { out.push("Line $twice has a key, or a second <<, that its object has already.") }
+    if d.repeated_count > 1 && twice > 0 { out.push("The first of these keys is in line $twice.") }
+    if d.repeated_count > 5 { out.push("${d.repeated_count - 5} further keys are twice in one object.") }
+    if s.odd_keys { out.push("A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.") }
+    // Behind the limit of names, a name that is new looks like any other
+    let known = d.nodes[0].keys.count()
+    if d.page.count > 0 && (!known.exact || known.number > d.page.count) { out.push("Only the first ${d.page.count} names are listed.") }
+    if d.full { out.push("There are more paths than the 20000 that are described.") }
+    if d.deep { out.push("What is nested more than 64 levels deep is not described.") }
+    if d.both is .Some(step) {
+        let (chosen, others, instead) = match d.steps[step] { .Item(n) => ("items", "names", "[\"$n\"]"), .Name(n) => ("names", "items", "[$n]"), _ => ("", "", "") }
+        out.push("A number behind a point in this key path fits items of lists and names of objects. This outline is about the $chosen. For the $others, write $instead there.")
+    }
+    if d.unsure > 0 { out.push("$LATE: ${d.unsure}. They count as the kind null.") }
+    if d.unclear > 0 { out.push("$LATE: ${d.unclear}. They are left out.") }
+    out
 }
 
-/// Tell whether objects hold similar entries, and are not records.
-///
-/// The keys of a collection are names, such as the packages in a lock file. Its entries are
-/// described together. They are alike if most of the keys in them are keys that at least half of
-/// them have. Plain values have no keys. A few odd entries do not matter.
-priv fn is_collection(t: jyt.table.Table, fields: Vec<Field>) -> bool {
-    if fields.len() <= MAX_SECTIONS || fields.len() > MAX_KEYS { return fields.len() > MAX_KEYS }
-    let seen: Map<str, u64> = Map.new()
-    let filled: u64 = 0
-    let entries: u64 = 0
-    for f in fields {
-        for at in f.found {
-            let row = t.row(at)
-            let holds = row.kind is .Object || row.kind is .List
-            if row.kind is .Null || (holds && row.count == 0) { continue }
-            filled += 1
-            if !holds { continue }
-            let keys = inner_keys(t, at)
-            if keys.len() > 0 { entries += 1 }
-            for key in keys.items_view() { seen.insert(key.clone(), (seen.lookup(key) ?? 0) + 1) }
+priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask, move plan: jyt.plan.Plan, reads: u64) -> Answer fails { Refused } {
+    let whole = jyt.path.write(jyt.path.read(ask.key_path) ?? []).is_empty()
+    if d.nodes[0].seen == 0 {
+        let bad = s.broken()
+        let unread = if bad.is_empty() { "" } else { " ${s.broken_count()} lines cannot be read, the first is line ${bad[0].line}: ${bad[0].what}." }
+        let late = if d.unclear > 0 { " $LATE: ${d.unclear}." } else { "" }
+        if !whole { fail Refused { text: "The file has nothing at ${ask.key_path}. Without a key path, the outline names what the file has.$late$unread" } }
+        if bad.is_empty() && jyt.source.format_of(ask.file) is .Some(.Document) { fail Refused { text: "The file is empty." } }
+        if bad.is_empty() { return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [], plan: move plan, reads } }
+        fail broken(jyt.json.Broken { line: bad[0].line, what: bad[0].what.clone() })
+    }
+    let all = jyt.lines.of(d, whole)
+    let before: u64 = 0
+    let text = ""
+    // The names of an object that was asked for have pages of their own if they are data, and many
+    if !whole && d.page.line() is .None {
+        before = d.page.pages
+        if ask.page <= before {
+            if ask.page == 1 { text.push("${all[0]}\n") }
+            text.push(std.text.from_utf8_lossy(d.page.text.view_of()))
+            text.push("\n")
         }
     }
-    // Four in five of the entries have to be objects, or lists of objects
-    if entries == 0 || entries * 5 < filled * 4 { return false }
-    let common: u64 = 0
-    let total: u64 = 0
-    for times in seen.values_view() {
-        total += times
-        if times * 2 >= entries { common += times }
+    let (found, count) = jyt.lines.page(all, if ask.page > before { ask.page - before } else { 0 })
+    text.push(found)
+    let pages = before + count
+    if ask.page > pages { fail Refused { text: "There is no page ${ask.page}. The last one is $pages." } }
+    if pages > 1 {
+        text.push("-- page ${ask.page} of $pages.")
+        if ask.page < pages { text.push(" The rest is on the next pages, or ask for one part: each path at the start of a line is also a key path.") }
+        if before > 0 { text.push(" Pages 1 to $before list the names.") }
+        text.push("\n")
     }
-    common * 2 > total
-}
-
-/// Get what is one level below an entry, which loses the rows of its fields.
-priv fn below(t: jyt.table.Table, mut e: Entry, folded: bool) -> Vec<Entry> {
-    // yq cannot take a key from a list, so a path into mixed values has to select
-    let shown = if e.path.is_empty() { "." } else { e.path.clone() }
-    let objects = if e.mixed { "$shown | select(kind == \"map\") | " } else { e.path.clone() }
-    let lists = if e.mixed { "$shown | select(kind == \"seq\") | " } else { e.path.clone() }
-    let entries: Vec<Entry> = []
-    if !e.items.is_empty() { entries.push(describe(t, each(lists), std.mem.take(mut e.items))) }
-    let together: Vec<u32> = []
-    for f in mut e.fields {
-        let found = std.mem.take(mut f.found)
-        if folded { together.append_copy(found) }
-        else { entries.push(describe(t, step(objects, t.slice(f.key)), move found)) }
-    }
-    if !together.is_empty() { entries.push(describe(t, each(objects), move together)) }
-    entries
-}
-
-/// Write the path that leads only to one value.
-priv fn path_of(d: Data, at: u32) -> str {
-    let row = d.table.row(at)
-    if row.parent == d.documents { return d.start.clone() }
-    let path = path_of(d, row.parent)
-    if row.key.end > 0 { return step(path, d.table.slice(row.key)) }
-    let place = d.table.children(row.parent).find_index({ child => child == at }) ?? 0
-    step(path, "$place")
-}
-
-/// The path of the first value whose own parts were left out.
-priv fn left_out(d: Data, e: Entry, is_root: bool) -> Option<str> {
-    let parts = [at for at in e.found if d.table.row(at).count > 0]
-    if !is_root { return .Some(path_of(d, parts[0])) }
-    // The root itself is what was asked for, so go on from what it holds
-    let children: Vec<u32> = []
-    for at in parts { children.append_copy(d.table.children(at)) }
-    for at in children { if d.table.row(at).count > 0 { return .Some(path_of(d, at)) } }
-    .Some(path_of(d, children[0]))
-}
-
-/// How many of the keys can be named in the room that is left.
-priv fn names_that_fit(t: jyt.table.Table, fields: Vec<Field>, room: u64) -> u64 {
-    let used: u64 = 0
-    let names: u64 = 0
-    for f in fields {
-        let key = t.slice(f.key)
-        let name = key[1..key.len - 1]
-        used += jyt.table.count_chars(name[0..cut(name, MAX_NAME_CHARS)]) + 5
-        if used > room { break }
-        names += 1
-    }
-    names
-}
-
-priv fn push_lines(t: jyt.table.Table, entries: Vec<Entry>, at: u64, mut out: str) {
-    if at > 0 { out.push("\n") }
-    out.push(line(t, entries[at]))
-    for i in entries[at].below { push_lines(t, entries, i, mut out) }
-}
-
-/// Describe JSON data with one line for each path.
-///
-/// A line has the path, its types, how often it occurs, its size as JSON, and its values if there
-/// are only a few. `[]` stands for all items of a list, and for all entries of an object whose
-/// entries are alike. The paths work in yq. What is deeper is left out if the outline would get
-/// longer than a page.
-///
-/// The table holds a list of two: the documents, and the keys that lead to the data in them.
-pub fn outline(move table: jyt.table.Table) -> Outline {
-    let parts = table.children(0)
-    let documents = parts[0]
-    let key_path = parts[1]
-    let start: str = ""
-    for part in table.children(key_path) { start = step(start, table.slice(table.row(part).text)) }
-    let d = Data { table: move table, documents, start: move start }
-
-    let entries: Vec<Entry> = [describe(d.table, d.start, d.table.children(documents))]
-    let room = MAX_CHARS.saturating_sub(line_chars(d.table, entries[0]))
-    let deeper: Option<str> = .None
-    // Each level comes before the next, so that the outline is as wide as possible
-    let at: u64 = 0
-    while at < entries.len() {
-        let folded = is_collection(d.table, entries[at].fields)
-        let level = below(d.table, mut entries[at], folded)
-        let size: u64 = 0
-        for e in level { size += line_chars(d.table, e) + 1 }
-        if size > room {
-            // A path is worth more than the values at it
-            size = 0
-            for e in mut level {
-                e.values = ""
-                size += line_chars(d.table, e) + 1
-            }
-        }
-        if size <= room {
-            room -= size
-            entries[at].folded = folded
-            for i in 0..level.len() { entries[at].below.push(entries.len() + i) }
-            entries.append_move(move level)
-        } else {
-            // The other keys of the root can be found nowhere else
-            if at == 0 { entries[0].max_names = names_that_fit(d.table, entries[0].fields, room) }
-            if deeper is .None { deeper = left_out(d, entries[at], at == 0) }
-        }
-        at += 1
-    }
-    let text: str = ""
-    push_lines(d.table, entries, 0, mut text)
-    Outline { text, deeper }
+    Answer { text, page: ask.page, pages, notes: notes(d, s, whole && ask.document is .None), plan, reads }
 }

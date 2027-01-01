@@ -4,8 +4,7 @@ paths:
   - "hatch_build.py"
   - "scripts/*.sh"
   - "packages/mcp_json_yaml_toml/backends/core.py"
-  - "packages/mcp_json_yaml_toml/services/outline.py"
-  - "packages/mcp_json_yaml_toml/tests/test_core.py"
+  - "packages/mcp_json_yaml_toml/tests/test_outline.py"
 ---
 
 # jyt-core, the Program in Blood
@@ -17,20 +16,26 @@ scripts/install_blood.sh                 # the pinned compiler, into ~/.blood
 export PATH="$HOME/.blood/bin:$PATH"
 (cd blood && blood check && blood lint && blood test)
 scripts/build_core.sh                    # needs musl-dev on Debian and Ubuntu
-uv run pytest --no-cov -k "test_core or test_outline"
+uv run pytest --no-cov -k test_outline
 ```
 
-`scripts/build_core.sh` puts the program where the package looks for it. Git ignores it there. The tests that need it are skipped until it is built, and it is not rebuilt for you: build it again after each change in `blood/`.
+`scripts/build_core.sh` puts the program where the package looks for it. Git ignores it there. It is not rebuilt for you: build it again after each change in `blood/`, or the Python tests run the old one.
 
-## The Python outline goes next
+## Where a test goes
 
-`outline_in_python` still answers where no program is, and when the program fails. It goes, with `test_core.py`, in the pull request that moves the rest of the tool `data` to Blood. Until then both have to give the same text for the same data (goal 4), so change both in one pull request. When you add a case to the outline, add data that reaches it to `Generator`, and then break the Blood code on purpose to see that the comparison notices.
+What the program does is tested in `blood/`, with the files in memory. `test_outline.py` tests only what Python adds: the arguments, the errors, the fields of the answer, and the limits of the system. Break the code on purpose to see that a new test notices.
 
-The Python code is a reference and not a contract. When the whole tool moves, look for the best outline of a large file without a schema, and use the Python one to find faults in yours. See `docs/research/blood.md`.
+After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare the outlines of real files with what `yq`, `json`, and `tomllib` read in them. The tests in the repository do not cover what 23,000 YAML files from public repositories have. `docs/research/blood.md` says how that went, and which differences are on purpose.
 
 ## What crosses the boundary
 
-Python reads the file and hands over compact JSON, so numbers are written once, by Python. The Blood code compares and measures slices of that text, and never parses a number. Until Blood reads the file itself, keep it that way: Python writes `1e-07` where Blood writes `1e-7`.
+Python passes the path of the file, the key path, and the other parameters as text. The program reads the file and writes the finished outline as `{"text", "page", "pages", "notes"}`. It ends with 1 and a message for the agent if there is no outline, and with 2 if it was called in a wrong way. Put no rule about outlines into Python, because it goes when the program is the whole server.
+
+Numbers are never parsed for the outline. They are compared and written as they stand in the file.
+
+## Memory
+
+A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memory. Everything that grows with the file has a limit: `MOST_…` in `describe.blood`, `distinct.blood`, and `repeats.blood`. Give a new table one too, and say in the outline when it was reached.
 
 ## A new version of Blood
 

@@ -4,11 +4,10 @@ import math
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.uncertain_values import TaggedValue
 from mcp_json_yaml_toml.yaml_utils import (
     count_yaml_documents,
@@ -202,16 +201,6 @@ def test_load_when_python_cannot_hold_the_data_then_raises(
 ) -> None:
     with pytest.raises(YQExecutionError, match=message):
         load_yaml_documents(text)
-
-
-def test_data_when_yaml_is_broken_then_reports_it(tmp_path: Path) -> None:
-    source = tmp_path / "source.yaml"
-    source.write_text("a: [\n", encoding="utf-8")
-
-    with pytest.raises(ToolError, match="Cannot outline the file"):
-        data(str(source))
-    with pytest.raises(ToolError, match="Cannot count the documents"):
-        data(str(source), "a", document_index=0)
 
 
 @pytest.mark.parametrize(

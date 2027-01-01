@@ -47,25 +47,6 @@ def test_server_when_it_starts_then_sends_no_request(tmp_path: Path) -> None:
             proxy.accept()
 
 
-@pytest.mark.parametrize(
-    ("name", "content"),
-    [
-        ("app.yaml", "# server\nserver:\n  port: 80\n"),
-        ("app.toml", "[server]\nport = 80\n"),
-    ],
-)
-def test_data_when_yq_reads_the_file_then_returns_its_outline(
-    mcp_client_module: MCPClient, tmp_path: Path, name: str, content: str
-) -> None:
-    """The server runs yq and describes its result."""
-    path = tmp_path / name
-    path.write_text(content, encoding="utf-8")
-
-    result = mcp_client_module.call_tool("data", {"file_path": str(path)})
-
-    assert ".server.port  number, 1x, 2 chars, values: 80" in result["result"]
-
-
 def test_schema_when_value_is_invalid_then_names_its_path(
     mcp_client_module: MCPClient, app_yaml: Path, tmp_path: Path
 ) -> None:
@@ -141,7 +122,7 @@ def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
     services.write_text(original.replace("8003", "9003"), encoding="utf-8")
     assert server.call_tool("data_schema", validate)["schema_check"] == "valid"
     port = server.call_tool("data", {**file, "key_path": "services[3].port"})
-    assert port["result"].endswith("values: 9003")
+    assert port["result"] == ".services[3].port  number, 1x: 9003\n"
 
 
 def read_skill_file(client: MCPClient, uri: str) -> str:
