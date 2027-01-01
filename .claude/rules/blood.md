@@ -23,7 +23,7 @@ uv run pytest --no-cov -k test_outline
 
 ## Where a test goes
 
-What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline`, `jyt.schema.show`, and `jyt.verdict.check`. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. Break the code on purpose to see that a new test notices.
+What the program does is tested in `blood/`, with the files in memory, through `jyt.outline.outline`, `jyt.schema.show`, and `jyt.verdict.check`. `main_tests.blood` makes whole calls, with arguments and standard input. `test_outline.py` tests what Python adds: the arguments, the errors, and the fields of the answer. It also has the tests of memory and those that need files of many MB, because `blood test` does not optimize the program. Break the code on purpose to see that a new test notices.
 
 After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare the outlines of real files with what `yq`, `json`, and `tomllib` read in them. The tests in the repository do not cover what 23,000 YAML files from public repositories have. `docs/research/blood.md` says how that went, and which differences are on purpose.
 
@@ -31,7 +31,7 @@ After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare t
 
 Python passes the path of the file, the key path, and the other parameters as text. The program reads the file and writes the finished outline as `{"text", "page", "pages", "notes", "names"}`, where `names` is the schema that the file names itself. For a schema, it writes `{"value"}` if the part is short, or else the outline with `title` and `description`, and it ends with 3 if the file holds no schema. It ends with 1 and a message for the agent if there is no outline, and with 2 if it was called in a wrong way. Put no rule about outlines into Python, because it goes when the program is the whole server.
 
-`check` gets the paths of the file, its schema, the schemas that it links to, and an older version. The program never downloads: it asks for a linked schema in `needs`, and is called again with its file, or with the reason why there is none. The answer has the fields of `jyt.verdict.Answer`, and the program ends with 0 whatever it found. It makes, counts, and cuts all sentences, so pass the lists on as they are.
+`check` gets the paths of the file, its schema, and an older version as arguments. The program never downloads: it asks for linked schemas in `needs`, and is called again with `--links` and a JSON object on standard input, which has the path of each, or the reason why there is none: `{"URL": {"file": "PATH"}, "URL2": {"missing": "WHY"}}`. They are no arguments, because the schema for Azure templates links to 2,814 others, and Windows takes only 32,767 characters for a whole command. Without `--links`, the program does not read standard input. The answer has the fields of `jyt.verdict.Answer`, and the program ends with 0 whatever it found. It makes, counts, and cuts all sentences, so pass the lists on as they are.
 
 - `valid` means that all of the file was read and every rule was decided. Anything that is open makes it `not checked`, with the reason in `undecided`.
 - With `--before`, `verdict` is still about the whole new version, and `summary` counts the faults that are not listed because the older version has them. So `invalid` can come with no fault in the list.

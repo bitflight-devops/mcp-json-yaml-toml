@@ -1,0 +1,45 @@
+/// What a call of the program answers, with the files and standard input in memory.
+namespace jyt
+
+/// The number that a call ends with, what it writes, and how many bytes of the input it leaves
+priv fn called(args: Vec<str>, input: str) -> (u8, str, u64) fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (path, text) in [("/a.json", "{\"a\": 1}"), ("/s.json", "{\"properties\": {\"a\": {\"$$ref\": \"b.json\"}}}"), ("/b.json", "{\"type\": \"string\"}")] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+        std.sys.Stdio.Capture.feed_text(input)
+        let code = command(args)?
+        (code, "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}", std.sys.Stdio.Capture.stdin_left())
+    }
+}
+
+priv fn with(more: Vec<str>) -> Vec<str> { let all = ["check", "/a.json", "--schema", "/s.json", "--address", "http://x.y/s.json"].to_vec(); all.append_move(more.clone()); all }
+
+test "linked schemas come on standard input, and it is only read if the call says so" {
+    for (input, want) in [
+        ("{\"http://x.y/b.json\": {\"file\": \"/b.json\"}}", "\"faults\":[\"Line 1: .a is 1, and the schema takes a string.\"]"),
+        ("{\"http://x.y/b.json\": {\"missing\": \"no \\\"answer\\\"\"}}", "could not be used: no \\\"answer\\\".\"],\"needs\":[]"),
+        ("{}", "\"needs\":[\"http://x.y/b.json\"]"),
+    ] {
+        let (code, text, left) = called(with(["--links"]), input)?
+        assert code == 0 && left == 0
+        assert text.contains(want)
+    }
+    let (code, text, left) = called(with([]), "{}")?
+    assert code == 0 && left == 2
+    assert text.contains("\"needs\":[\"http://x.y/b.json\"]")
+}
+
+test "a call that is not clear gets the usage" {
+    for input in ["", "x", "[]", "{\"u\": \"/b.json\"}", "{\"u\": {}}", "{\"u\": {\"file\": 1}}", "{\"u\": {\"path\": \"/b.json\"}}", "{\"u\": {\"file\": \"/b.json\", \"missing\": \"x\"}}"] {
+        let (code, text, _) = called(with(["--links"]), input)?
+        assert code == 2 && text.starts_with("usage: ")
+    }
+    for args in [["check"].to_vec(), ["check", "/a.json", "--links"].to_vec(), ["check", "/a.json", "--address", "u"].to_vec(), with(["--before"]), with(["--document", "x"]), with(["--linked", "u"])] {
+        let (code, text, _) = called(args, "{}")?
+        assert code == 2 && text.starts_with("usage: ")
+    }
+}
+
+test "a file without an answer ends the program with 1" {
+    let (code, text, _) = called(["check", "/none.json"].to_vec(), "")?
+    assert code == 1 && text == "/none.json cannot be opened or read.\n"
+}
