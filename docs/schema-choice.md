@@ -66,20 +66,29 @@ A project can give its files schemas in `.schemas/catalog.json`, in the [format 
     {
       "name": "Product",
       "description": "A product of the shop",
-      "url": "https://schemas.example.com/product.schema.json",
+      "url": "https://schemas.example.com/product.json",
       "fileMatch": ["shop/*/product.json"]
     }
   ]
 }
 ```
 
-- `url` is the web address of a schema, or the address of [a schema in another Git repository](#one-schema-in-another-repository).
-- For a schema that is a file of the project, the server also reads a path in `url`, which starts in the `.schemas` folder. The format of SchemaStore.org does not allow paths, so other tools can refuse the catalog.
+- `url` is the address of a schema, such as a web address or a URN. If a [file of the project](#schema-files-of-a-project) has it, the address need not exist on the web.
+- `url` can also be a path that starts in the `.schemas` folder, such as `../contracts/product.schema.json`, or the address of [a schema in another Git repository](#one-schema-in-another-repository). SchemaStore.org allows no paths, so other tools can refuse a catalog with one.
 - `fileMatch` has [patterns](#patterns) that start in the folder that holds `.schemas`.
 
 The file applies to the folder that holds `.schemas` and to the folders below it, but not to another Git repository there. If several folders above a file have one, the closest that fits the file is used.
 
 If `.schemas/catalog.json` cannot be read, `validate` does not check the files that rely on it. These are the files of the project that name no schema themselves and have no user schema association. `schema_message` says so.
+
+#### Schema files of a project
+
+An address leads to a file beside the project's catalog if the schema in that file has the address as its `$id`, or as its `id` in Draft 4. Otherwise the server gets the schema from the web. This holds for each address of a schema, whether the catalog, the file itself, or `schema_url` has it. `file` in `schema_info` then names the file. Only a link from one schema to another still leads to the web.
+
+- Files that end in `.json`, `.jsonc`, or `.jsonschema` count, but not those in folders below `.schemas`. Name other files by their path.
+- If several files have the address, the one that is named like it counts, or else the first in the order of their names, where capital letters come first.
+- If several folders above the data file have a catalog, the closest one with the address counts.
+- If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct. Only the name `schema.json` says nothing, because many schemas have it.
 
 ### Schemas in other repositories
 
@@ -154,7 +163,7 @@ If a catalog names a schema that cannot be used, or several schemas that fit, th
 
 An address can also lead to one schema, such as `git+https://git.example.com/orders.git#v2:contracts/order.schema.json`. It works as the `url` of an entry, in a file, as `schema_url`, and with `associate`. An entry names a schema and never a catalog.
 
-In a shared catalog, `url` can also be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A `file://` address is refused, because it leads to a file on the computer of the reader.
+In a shared catalog, `url` can also be a path. It starts in the folder of that catalog, and leads to a schema in the same commit. A web address leads to the web or to a [file of the project](#schema-files-of-a-project), but not to a file beside the shared catalog that has the address as its `$id`. A `file://` address is refused, because it leads to a file on the computer of the reader.
 
 #### Versions
 
@@ -204,7 +213,7 @@ A path or URL must name a whole schema. If it names a part, such as `s.json#/$de
 
 ## Local copies of schemas
 
-If a schema has a URL, the server looks for a local copy before it downloads the schema. It looks at the files in these directories, and not in their subdirectories:
+If a schema has a URL, the server looks for a local copy before it downloads the schema. A [file of the project](#schema-files-of-a-project) counts before these copies, so that all who work on the project get the same result. The server looks at the files in these directories, and not in their subdirectories:
 
 - The directories from [`add_dir`](tools.md#add_dir) and [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas).
 - The directories that the last [`scan`](tools.md#scan) found, except the cache of the server.

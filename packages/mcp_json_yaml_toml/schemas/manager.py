@@ -45,6 +45,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
+    GENERIC_SCHEMA_NAMES,
     NAMES_A_PART,
     extract_schema_url_from_content,
     is_url,
@@ -63,6 +64,7 @@ from mcp_json_yaml_toml.schemas.lookup import (
     decide,
     named_step,
     project_steps,
+    with_own_files,
 )
 from mcp_json_yaml_toml.schemas.models import (
     FileAssociation,
@@ -88,9 +90,6 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.models import Source
 
 logger = logging.getLogger(__name__)
-
-# Names that many unrelated schemas use, so a match on the name alone proves nothing.
-GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
 
 # Files that hold no schema and can be large
 RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
@@ -463,6 +462,8 @@ class SchemaManager:
             return file
         if names_part(schema.url):
             raise UnusableSchemaError(NAMES_A_PART)
+        if schema.file:
+            return Path(schema.file)
         if schema.url.startswith("file://"):
             path = local_path(schema.url)
             if schema.source in CATALOG_SOURCES and not file_exists(path):
@@ -470,7 +471,14 @@ class SchemaManager:
             return path
 
         # Servers with other folders share the cache, so the user's copy stays out of it
-        return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
+        try:
+            return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
+        except UnusableSchemaError as e:
+            if schema.source != "project":
+                raise
+            raise UnusableSchemaError(
+                f"{e}. No readable JSON file beside the catalog has this address as its $id"
+            ) from e
 
     def user_association(self, file_path: Path) -> SchemaInfo | None:
         """Get the schema that is saved for a file.
@@ -530,6 +538,7 @@ class SchemaManager:
         )
         # Two refs can lead to the same commit
         schemas = list({schema.url: schema for schema in found}.values())
+        schemas = with_own_files(schemas, file_path.resolve().parent)
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unread_catalogs(file_path, git_lookup)

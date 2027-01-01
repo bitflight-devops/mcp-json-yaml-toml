@@ -38,6 +38,7 @@ from mcp_json_yaml_toml.services.schema_validation import (
     describe_error,
     find_problems_and_gap,
     missed_schema,
+    place_of,
     read_validator,
     search_note,
     several_schemas_message,
@@ -367,7 +368,7 @@ def check_schema(
             Finding(
                 path,
                 f"breaks its {kind}",
-                f" ({schema.url})",
+                f" ({place_of(schema.url, schema.file)})",
                 problems,
                 # The finding about the gap has it already
                 about_search="" if gap else about_search,
