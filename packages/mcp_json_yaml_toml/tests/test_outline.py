@@ -6,6 +6,7 @@ What an outline says is tested in ``blood/``. ``scripts/build_core.sh`` builds t
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -273,6 +274,16 @@ def test_outline_when_names_are_hard_to_pass_to_a_program_then_finds_them(
     )
 
     assert found["result"] == f".{key_path}  number, 1x: 80\n"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse the name")
+def test_outline_when_names_are_not_text_then_finds_them(tmp_path: Path) -> None:
+    folder = tmp_path / os.fsdecode(b"\xf6")
+    folder.mkdir()
+
+    assert outline(folder / os.fsdecode(b"\xff.json"), {"a": 1}).result.startswith(
+        ".  "
+    )
 
 
 @pytest.mark.e2e

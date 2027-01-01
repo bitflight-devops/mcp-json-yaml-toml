@@ -98,7 +98,25 @@ priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.sch
     std.json.encode(LongSchema { title: s.title.clone(), description: s.description.clone(), text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
 }
 
-pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { command(std.os.args())? } }
+/// On Linux, the name of a file can have bytes that are not text. An argument that is `str` has U+FFFD in
+/// their place, and this opens the file that was meant.
+priv layer Named(move names: Map<str, std.path.OsPath>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if names.get_view(path) is .Some(name) { std.sys.Fs.open_mode_os(name, how, 0)? } else { std.sys.Fs.open(path, how)? }
+    }
+    ..
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let names: Map<str, std.path.OsPath> = Map.new()
+        for bytes in std.os.args_bytes() {
+            let name = std.path.OsPath.from_bytes(bytes)
+            if !name.is_valid_utf8() { names.insert(name.to_str_lossy(), move name) }
+        }
+        provide { Named(move names) } { command(std.os.args())? }
+    }
+}
 
 /// Do what the arguments ask for. The answer is the number that the program ends with.
 priv fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
