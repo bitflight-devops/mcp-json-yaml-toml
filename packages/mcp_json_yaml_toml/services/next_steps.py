@@ -49,11 +49,15 @@ def next_steps(
             "assign": "This action with the file that needs a schema as file_path has "
             "the steps",
         }
-    steps: dict[str, Any] = {
-        "view": 'data with data_type="schema", this file_path, and the url of a schema '
-        f"as schema_url. {WRONG_ONES_FIT}",
-        **search,
-    }
+    view = (
+        'data with data_type="schema", this file_path, and the url of a schema as '
+        "schema_url"
+    )
+    check = 'data_schema with action="validate" and only this file_path'
+    if "server" in survey.sources:
+        # No association counts before the schema that the server has for a side file
+        return {"view": view, "check": check}
+    steps: dict[str, Any] = {"view": f"{view}. {WRONG_ONES_FIT}", **search}
     if catalog := catalog_to_edit(file.parent):
         steps["assign_for_everyone"] = catalog_entry(file, catalog, survey, schemas)
     needs_file = "" if file.exists() else "Once the file exists: "
@@ -67,8 +71,8 @@ def next_steps(
             "write the text of follows in place of the ID"
         )
     steps["check"] = (
-        f'{needs_file}data_schema with action="validate" and only this file_path. '
-        "source and named_by in schema_info then name your assignment"
+        f"{needs_file}{check}. source and named_by in schema_info then name your "
+        "assignment"
     )
     return steps
 

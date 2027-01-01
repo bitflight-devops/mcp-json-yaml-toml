@@ -214,7 +214,7 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
 ) -> None:
     commit = host.publish("orders", ORDERS, "v1")
     orders = {"catalog": f"git+{HOST}/orders.git#v1", "files": ["data/orders/**"]}
-    host.publish("product", {SIDE_FILE: extends(orders)}, "v4")
+    product = host.publish("product", {SIDE_FILE: extends(orders)}, "v4")
     extend(shop, f"git+{HOST}/product.git#v4")
     url = f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
 
@@ -232,6 +232,7 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
         "source": "shared",
         "implied": False,
         "named_by": f"git+{HOST}/orders.git#{commit}:.schemas/catalog.json",
+        "extended_by": f"git+{HOST}/product.git#{product}:{SIDE_FILE}",
         "pattern": "data/orders/*",
         "follows": "v1",
     }
@@ -2704,6 +2705,33 @@ def test_find_when_a_side_file_has_an_unknown_key_then_the_reply_names_it(
     place = write(shop / SIDE_FILE, '{"root": true}')
 
     assert find(shop)["unknown_keys"] == {place: "$.root"}
+
+
+def test_find_when_the_file_is_the_side_file_then_no_step_gives_it_another_schema(
+    shop: Path,
+) -> None:
+    file = write(shop / SIDE_FILE, "{}")
+
+    found = data_schema("find", file)
+
+    [schema] = found["schemas"]
+    assert (schema["source"], schema["used"]) == ("server", True)
+    assert found["next"].keys() == {"view", "check"}
+
+
+def test_schema_info_when_a_shared_side_file_pins_the_catalog_then_says_where(
+    host: GitHost, shop: Path
+) -> None:
+    orders = host.publish("orders", ORDERS)
+    pinned = extends(f"git+{HOST}/orders.git#{orders}")
+    product = host.publish("product", {SIDE_FILE: pinned}, "v4")
+    extend(shop, f"git+{HOST}/product.git#v4")
+
+    info = validate(shop)["schema_info"]
+
+    assert info["named_by"] == f"git+{HOST}/orders.git#{orders}:.schemas/catalog.json"
+    assert info["extended_by"] == f"git+{HOST}/product.git#{product}:{SIDE_FILE}"
+    assert "follows" not in info
 
 
 def test_find_when_an_entry_names_a_schema_by_its_tag_then_a_folder_lists_the_tag(

@@ -271,6 +271,7 @@ def named_in(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
             implied=False,
             problem=problem,
             named_by=named_by,
+            extended_by=catalog.named_by,
             description=entry.description,
         )
     url = address.beside(entry.url)
@@ -281,6 +282,7 @@ def named_in(catalog: SchemaInfo, entry: SchemaEntry) -> SchemaInfo:
         implied=False,
         problem=ON_THIS_COMPUTER if url.lower().startswith("file:") else "",
         named_by=named_by,
+        extended_by=catalog.named_by,
         description=entry.description,
         # A path stays in the commit that the catalog was read from
         follows="" if url == entry.url else catalog.follows,

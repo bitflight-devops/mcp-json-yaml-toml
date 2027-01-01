@@ -47,6 +47,8 @@ class SchemaInfo:
             catalog, or an added one. Otherwise the address of a catalog, with the full
             commit if it is in another repository, or the ID of an editor extension.
             Empty for the call and for a user schema association.
+        extended_by: The side file that brought in the catalog of ``named_by``, in the
+            same form. Empty if the project, the user, or the server has it itself.
         pattern: The pattern of the file that links the two.
         description: What the list that names it says about it.
         follows: The tag or branch that led to the commit in the URL, as an address has
@@ -60,6 +62,7 @@ class SchemaInfo:
     implied: bool
     problem: OptionalText = ""
     named_by: OptionalText = ""
+    extended_by: OptionalText = ""
     pattern: OptionalText = ""
     description: OptionalText = ""
     follows: OptionalText = ""

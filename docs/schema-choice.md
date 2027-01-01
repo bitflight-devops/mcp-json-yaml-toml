@@ -25,16 +25,17 @@ A comment in row 3 counts only at the top of the file, before the first value. F
 
 Each reply that names a schema says in `source` what links the file to it, and in `named_by` where that is written:
 
-| `source`      | `named_by`                                                                       | To give the file another schema                                                                       |
-| ------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `call`        | Nothing                                                                          | Leave `schema_url` out, or name another one                                                           |
-| `user`        | Nothing                                                                          | `associate` it again, or `disassociate` it. The association counts on this computer only              |
-| `content`     | The path of the data file                                                        | Edit the comment or the `$schema` key                                                                 |
-| `project`     | The path of the project's catalog                                                | Edit the entry                                                                                        |
-| `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
-| `added`       | The path of the catalog, or its web address without a login or query             | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
-| `schemastore` | The web address of the list                                                      | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
-| `ide`         | The ID of the extension                                                          | The same as for `schemastore`                                                                         |
+| `source`      | `named_by`                                                                                                                     | To give the file another schema                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `call`        | Nothing                                                                                                                        | Leave `schema_url` out, or name another one                                                           |
+| `user`        | Nothing                                                                                                                        | `associate` it again, or `disassociate` it. The association counts on this computer only              |
+| `content`     | The path of the data file                                                                                                      | Edit the comment or the `$schema` key                                                                 |
+| `project`     | The path of the project's catalog                                                                                              | Edit the entry                                                                                        |
+| `shared`      | The address of the [shared catalog](#schemas-in-other-repositories), with commit. `extended_by` is the side file that names it | Edit the entry in that repository, or add one to the project's own catalog, which counts first        |
+| `added`       | The path of the catalog, or its web address without a login or query                                                           | Edit the entry if the catalog is a file here, or add one to the project's catalog, which counts first |
+| `schemastore` | The web address of the list                                                                                                    | Add an entry to the project's catalog, name the schema in the file, or `associate` one                |
+| `ide`         | The ID of the extension                                                                                                        | The same as for `schemastore`                                                                         |
+| `server`      | Nothing                                                                                                                        | The server has the schema of a [side file](#schemas-in-other-repositories), and no other one counts   |
 
 An entry in the project's catalog has no effect while the file names a schema itself or has a user schema association.
 

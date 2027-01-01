@@ -14,11 +14,12 @@ The server makes these requests. Each one tells the other side your IP address a
 | A catalog or schema in another Git repository | The Git address that your project's catalog or side file, your file, or the call names. A catalog or side file there can name more addresses.                             | When a tool needs it for a file, or checks the side file that names it. A search with `find`, a list for a folder, and `associate` with a name ask all repositories that your project's side files bring in, also those for other files. Your Git program makes the request, and uses the login that it has for that host. |
 | A schema, and the schemas it links to         | The address that your file, your catalog, the call, or SchemaStore.org names, on any host                                                                                 | When a tool needs it.                                                                                                                                                                                                                                                                                                      |
 
-The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. For a Git repository, that time is one hour. If the download fails, the server uses the old copy. It does not delete a copy because of its age.
+The server keeps a copy of each catalog and schema, and downloads it again if it needs one that is more than 24 hours old. For a Git repository, that time is one hour, and a full commit ID needs no new download. If the download fails, the server uses the old copy. It does not delete a copy because of its age.
 
 The check after each edit makes these requests too. Once the server runs, a check downloads nothing if all of these are true:
 
 - The computer has a version of yq that fits.
+- The file is not a project's side file that names other Git repositories. Each check of it looks for them.
 - The file itself, a user schema association, or a project schema association names the schema by a path or a `file://` URL. If more than one of them does, [the first in the order](docs/schema-choice.md#the-order) counts.
 - That schema links to no `http` or `https` address. A relative link can lead to one too. It does if the `$id` of the schema, or of the part that holds the link, is an `http` or `https` address.
 
@@ -36,7 +37,7 @@ uv makes these requests:
 
 ## What the server keeps
 
-The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. Of a commit in another Git repository, the server keeps the author's name and email address, the message, the names of all files, and the contents of the files that it needed. If the Git server [cannot leave out files](docs/schema-choice.md#versions), the contents of all files in that commit are kept too. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
+The server writes to your home folder: the yq program, copies of schemas and catalogs, the schema associations that you save, and a log. The copies and the associations are in `~/.cache/mcp-json-yaml-toml/schemas`. Of a commit in another Git repository, the server keeps the names and email addresses of the author and the committer, the message, the names of all files, and the contents of the files that it needed. If the Git server [cannot leave out files](docs/schema-choice.md#versions), the contents of all files in that commit are kept too. [Environment variables](docs/environment-variables.md#logging) says where the log is. The log stays on your computer.
 
 ## Check it yourself
 
