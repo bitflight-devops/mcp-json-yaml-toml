@@ -87,7 +87,6 @@ MAX_LINES = 8
 MAX_LINE_CHARS = 1000
 LIST_INDEX = re.compile(r"\[\d+\]")
 
-# A client that waits 60 seconds gets an error, and learns nothing about the file
 CHECK_SECONDS = 40
 
 # What a schema that cannot check data raises. jsonschema does not check the schemas
@@ -428,17 +427,17 @@ class LineErrors:
         return "; ".join(shown)
 
 
-def check_lines(data: JsonLines, schema_path: Path, started: float) -> SchemaCheck:
+def check_lines(data: JsonLines, schema_path: Path, deadline: float) -> SchemaCheck:
     """Check each JSON line against the same schema.
 
     Args:
         data: The lines.
         schema_path: The schema.
-        started: When the call started, by ``time.monotonic``. The search for the schema
-            can have used up a part of the time.
+        deadline: When ``time.monotonic`` reaches this, the check stops also before its
+            own time is over.
     """
     stopped = ""
-    deadline = started + CHECK_SECONDS
+    deadline = min(deadline, time.monotonic() + CHECK_SECONDS)
     try:
         validator = read_validator(schema_path)
     except UnusableSchemaError as e:
@@ -448,7 +447,7 @@ def check_lines(data: JsonLines, schema_path: Path, started: float) -> SchemaChe
         for line, errors in find_line_errors(data.records, validator, schema_path):
             found.add(line, errors)
             if time.monotonic() > deadline and found.checked < len(data.records):
-                stopped = f"the check stops after {CHECK_SECONDS} seconds"
+                stopped = "the time for the check was over"
                 break
     except UnusableSchemaError as e:
         if not found.times:

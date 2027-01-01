@@ -595,9 +595,20 @@ def test_address_when_it_has_a_query_then_it_is_refused_and_hidden(
     texts = (str(validated), hook_report(shop), str(data_schema("list")))
 
     assert validated["schema_check"] == "not checked"
-    assert f"(git+https://{shown}#v1" in validated["schema_message"]
+    assert f"(git+https://{shown}" in validated["schema_message"]
     assert "a part that starts with a question mark" in validated["schema_message"]
     assert not [text for text in texts if SECRET in text]
+
+
+def test_address_when_a_token_in_its_query_has_a_hash_mark_then_all_of_it_is_hidden(
+    shop: Path,
+) -> None:
+    extend(shop, f"git+{HOST}/orders.git?private_token=a#{SECRET}#v1")
+
+    validated = validate(shop)
+
+    assert f"(git+{HOST}/orders.git?..., named by" in validated["schema_message"]
+    assert SECRET not in str(validated)
 
 
 def test_address_when_it_holds_a_token_and_its_tag_has_the_same_mark_then_it_is_hidden(
@@ -1053,22 +1064,48 @@ def test_refresh_when_a_first_fetch_before_it_was_slow_then_it_has_its_own_time(
     assert f"orders.git#{new}:" in result["schema_info"]["url"]
 
 
-def test_lines_when_the_schema_came_slowly_then_less_time_is_left_for_them(
-    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
+def test_refresh_when_one_repository_hangs_then_the_next_ones_get_no_time(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: Callable[[float], None],
 ) -> None:
     host.publish("orders", ORDERS)
+    host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
+    extend(shop, f"git+{HOST}/product.git")
+    validate(shop)
+    wait(HOUR)
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    host.publish("product", {"README.md": "A new commit, so that the server sends one"})
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.QUICK_FETCH_SECONDS", 1)
+
+    old = validate(shop)["old_copies_used"]
+
+    assert "others took too long" in old[f"git+{HOST}/orders.git#HEAD"]
+
+
+def test_lines_when_the_schema_came_slowly_then_only_the_tool_has_less_time_for_them(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A client of the tool stops to wait, and nobody does that for a command."""
+    host.publish("orders", ORDERS)
     name_in_entries(shop, f"git+{HOST}/orders.git#main")
-    write(shop / "data/orders/all.jsonl", '{"id": "7"}\n' * 3)
+    file = write(shop / "data/orders/all.jsonl", '{"id": "7"}\n' * 3)
     write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
-    monkeypatch.setattr(
-        "mcp_json_yaml_toml.services.schema_validation.CHECK_SECONDS", 1
-    )
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.CALL_SECONDS", 1)
 
     first = validate(shop, "data/orders/all.jsonl")
     second = validate(shop, "data/orders/all.jsonl")
+    host.publish("orders", ORDERS | {"README.md": "Another commit"}, "v2")
+    name_in_entries(shop, f"git+{HOST}/orders.git#v2")
+    check_files([file])
 
     assert "Only the first 1 lines, out of 3," in first["schema_message"]
     assert second["schema_check"] == "valid"
+    assert "1 file: 1 valid." in capsys.readouterr().out
 
 
 def test_outline_when_the_server_hangs_then_it_comes_soon_and_names_the_old_copy(
