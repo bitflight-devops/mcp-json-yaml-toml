@@ -25,7 +25,8 @@ pub struct Answer {
     pub empty: bool
     /// Why the file cannot be read, or which lines cannot
     pub broken: Vec<str>
-    /// `valid`, `invalid`, or `not checked`: nothing without a schema, and if no value could be read
+    /// `valid`, `invalid`, or `not checked`, as without a schema. Nothing if there is no value to check, because
+    /// the file has none or nothing of it can be read
     pub verdict: Option<str>
     /// How many lines or documents do not fit, and what is not listed because the older version had it
     pub summary: str
@@ -356,7 +357,7 @@ priv fn answer(ask: Ask, c: Check, seen: Seen, old: Old, move undecided: Vec<str
     if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} was checked, and the file has ${seen.others + 1}.") }
     for text in undecided { print += std.hash.xxh64(std.bytes.of_str(text), 3) }
     undecided.append_move(open_of(seen, found))
-    let verdict: Option<str> = if ask.schema is .None || seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
+    let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
     let t = c.schema.files[0].tape
     let comment: Option<u64> = if !json || seen.comment == 0 || old.comment || allows(t, 0, ["allowComments"]) == .Some(true) { .None } else { .Some(seen.comment) }
     let comma: Option<u64> = if !json || seen.comma == 0 || old.comma || allows(t, 0, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) { .None } else { .Some(seen.comma) }
