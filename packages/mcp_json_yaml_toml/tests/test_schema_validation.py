@@ -16,7 +16,6 @@ from referencing import Resource
 from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
-from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.config_file import change_config, load_config
@@ -610,16 +609,11 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
         ("https://c.example/@scope/a@1/c.json", "https://c.example/@scope/a@1/c.json"),
     ],
 )
-def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
-    tmp_path: Path,
-    mocker: MockerFixture,
-    capsys: pytest.CaptureFixture[str],
-    address: str,
-    shown: str,
+def test_catalog_when_its_address_has_a_secret_then_no_reply_shows_it(
+    tmp_path: Path, mocker: MockerFixture, address: str, shown: str
 ) -> None:
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    mocker.patch("mcp_json_yaml_toml.check.schema_manager", manager)
     path = tmp_path / "a.json"
     path.write_text("{}", encoding="utf-8")
 
@@ -627,9 +621,8 @@ def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
     checked = data_schema("validate", str(path))["schema_message"]
     searched = data_schema("find", schema_name="x")["not_searched"]
     listed = str(data_schema("list")["config"])
-    check_files([str(path)])
 
-    for text in (added, checked, searched, listed, capsys.readouterr().out):
+    for text in (added, checked, searched, listed):
         assert shown in text
         assert "hunter2" not in text
 

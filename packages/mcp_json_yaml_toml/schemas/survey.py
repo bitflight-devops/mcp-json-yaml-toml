@@ -123,7 +123,7 @@ def take_survey(
         steps += all_steps
     if everywhere or of_folder is catalogs:
         steps += map(catalog_step, of_folder.levels()) if of_folder else ()
-        steps.append(schema_manager.added_step(None))
+        steps += schema_manager.computer_steps(None)
         if everywhere:
             steps.append(schema_manager.public_step(None))
     return make_survey(steps, decided, at_commits, git_lookup, catalogs)
@@ -149,7 +149,7 @@ def make_survey(
     # A shared catalog names its own schemas with the commit already in the address
     linked: dict[str, SchemaInfo] = {}
     for schema, found in zip(decided.chosen(), at_commits, strict=True):
-        for address in (checked_address(schema).url, found.url):
+        for address in (schema.url, found.url):
             linked.setdefault(normalize_schema_url(address), found)
     known = []
     for step in steps:

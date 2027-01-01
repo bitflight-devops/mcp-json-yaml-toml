@@ -616,6 +616,8 @@ class GitLookup:
             "unknown_keys": {},
             "catalogs_not_trusted": {},
             "catalogs_not_read": {},
+            "left_out": {},
+            "only_on_this_computer": {},
         }
 
     @property

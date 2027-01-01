@@ -235,6 +235,13 @@ SEARCH_NOTES = {
     "unknown_keys": "Keys that this server does not know have no effect",
     "catalogs_not_trusted": "Catalogs that are not trusted",
     "catalogs_not_read": "Places that could have the schema, and could not be read",
+    "left_out": (
+        "Only this computer assigns a schema to this file, and the check leaves that out"
+    ),
+    "only_on_this_computer": (
+        "Only this computer assigns this schema to the file, and the commit check leaves "
+        "that out"
+    ),
 }
 
 

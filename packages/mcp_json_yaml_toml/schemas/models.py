@@ -76,11 +76,17 @@ class SchemaInfo:
 # What a reader has to know about a search, by its key in a reply, and then by the place
 # that it is about: why an old commit of a Git repository was used, which keys of a side
 # file have no effect, because this server does not know them, why a catalog above the
-# file does not count unless a side file names it, and why nobody could look beside a
-# catalog for the address of a schema
+# file does not count unless a side file names it, why nobody could look beside a catalog
+# for the address of a schema, which schemas only this computer assigns to a file, if that
+# was left out, and where only this computer assigns the schema that counts
 SearchNotes = dict[
     Literal[
-        "old_copies_used", "unknown_keys", "catalogs_not_trusted", "catalogs_not_read"
+        "old_copies_used",
+        "unknown_keys",
+        "catalogs_not_trusted",
+        "catalogs_not_read",
+        "left_out",
+        "only_on_this_computer",
     ],
     dict[str, str],
 ]

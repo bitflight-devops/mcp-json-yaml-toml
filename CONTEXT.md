@@ -24,11 +24,11 @@ _Avoid_: schema repository, central catalog
 
 **User schema association**:
 A schema association that is saved on one machine, with the `data_schema` action
-`associate`.
+`associate`. It counts only where neither the data file nor the project names a schema.
 _Avoid_: saved choice, user assignment
 
 **Explicit**:
-What a schema is if somebody assigned it to the data file: in the call, in a user schema association, in the file, or in an entry of the project's catalog, a shared catalog, or a catalog that the user added.
+What a schema is if somebody assigned it to the data file: in the call, in the file, in an entry of the project's catalog or a shared catalog, in a user schema association, or in a catalog that the user added.
 _Avoid_: chosen
 
 **Implied**:
@@ -87,6 +87,10 @@ _Avoid_: registry, index
 **Layer**:
 One place that can answer which schema a data file has, such as the file itself, the
 project, or this computer.
+
+**This computer**:
+The layer with what nobody else has: the user schema associations, and then the catalogs that the user added. It counts after the project and before the public fallback, and the command `check` leaves it out.
+_Avoid_: local, user layer
 
 **Precedence**:
 The order in which the layers count. The first one that answers wins.

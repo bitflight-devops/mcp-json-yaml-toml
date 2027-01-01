@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
 from mcp_json_yaml_toml.schemas.git_files import (
     ON_THIS_COMPUTER,
     PREFIX,
+    checked_address,
     parse_git_address,
     together,
 )
@@ -79,12 +80,14 @@ class Step:
         unread: The places of schemas that cannot be read, each with its problem.
         stop: Why no later step counts, although this one has no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
+        only_here: Whether the step is about what only this computer has.
     """
 
     known: list[KnownSchema] = field(default_factory=list)
     unread: list[SchemaInfo] = field(default_factory=list)
     stop: Stop | None = None
     missed: dict[str, str] = field(default_factory=dict)
+    only_here: bool = False
 
     def candidates(self) -> int:
         """Count the schemas that fit the file, each once."""
@@ -96,7 +99,8 @@ class Step:
         Returns:
             Several schemas if they fit equally. If a place of schemas that counts before
             all others cannot be read, that place, so that no schema further away takes
-            over.
+            over. Each is as ``checked_address`` returns it, which hides the login of a
+            Git address that must not be used.
         """
         if self.unread:
             return self.unread[:1]
@@ -105,7 +109,7 @@ class Step:
         for known in self.known:
             if known.fit == fit:
                 found.setdefault(normalize_schema_url(known.schema.url), known.schema)
-        return list(found.values())
+        return [checked_address(schema) for schema in found.values()]
 
 
 def decide(steps: Iterable[Step]) -> Step:
