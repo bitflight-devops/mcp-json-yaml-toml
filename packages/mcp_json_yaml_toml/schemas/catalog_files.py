@@ -171,7 +171,7 @@ def side_file_of(catalog: SchemaInfo) -> SchemaInfo | None:
     if not catalog.url.endswith((f"/{CATALOG_PATH}", f":{CATALOG_PATH}")):
         return None
     url = catalog.url.removesuffix(CATALOG_PATH) + SIDE_FILE_PATH
-    return replace(catalog, name="The side file", url=url)
+    return replace(catalog, name="the side file, which names other catalogs", url=url)
 
 
 def find_file(
@@ -222,7 +222,9 @@ def parse_side_file(content: bytes) -> SideFile:
 def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:
     """Get the catalog that a text in a side file names, or its problem."""
     place = replace(
-        side_file, name="An extended catalog", named_by=written_in(side_file.url)
+        side_file,
+        name="a catalog that the side file names",
+        named_by=written_in(side_file.url),
     )
     try:
         return replace(place, url=extended_url(text, side_file.url))

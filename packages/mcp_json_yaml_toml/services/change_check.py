@@ -350,7 +350,7 @@ def check_schema(
         validator = read_validator(schema_path)
     except (OSError, UnusableSchemaError, YQBinaryNotFoundError) as e:
         why = cut_middle(str(e), MAX_REASON_CHARS)
-        state = f"was not checked. Its {kind} could not be used: {name}"
+        state = f"was not checked. Its {kind} could not be used or looked up: {name}"
         return [unchecked(path, f"{state}: {why}", about_search)]
     problems, gap = describe_new_errors(change, (validator, schema_path))
     found = []

@@ -1862,7 +1862,10 @@ def test_side_file_when_it_is_broken_then_own_entries_count_and_no_other_file_is
     assert own["schema_message"] == "$.id: 7 is not of type 'boolean'"
     assert other["schema_check"] == "not checked"
     for text in (other["schema_message"], hook_report(shop)):
-        assert f"({side_file.as_uri()}): " in text
+        assert (
+            "could not be used or looked up: the side file, which names other catalogs "
+            f"({side_file.as_uri()}): "
+        ) in text
         assert reason in text
 
 

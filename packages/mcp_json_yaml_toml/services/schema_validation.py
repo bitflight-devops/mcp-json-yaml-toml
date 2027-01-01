@@ -119,7 +119,7 @@ def address_of(schema: SchemaInfo) -> str:
 def unchecked_schema_message(schema: SchemaInfo, problem: str) -> str:
     """Say why a file's schema was not used, and how to give the file another one."""
     return (
-        f"The schema for this file could not be used: {schema.name} "
+        f"A schema for this file could not be used or looked up: {schema.name} "
         f"({address_of(schema)}): {problem.rstrip('.')}. The file is not checked until "
         f"that is corrected, or until it has another schema. {CHOOSE_SCHEMA}"
     )
