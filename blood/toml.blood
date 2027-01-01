@@ -33,11 +33,17 @@ priv struct Tree {
 
 /// The rows point into `text`, which the caller puts into the answer.
 pub fn read(text: [u8]) -> jyt.tape.Tape fails { jyt.json.Broken } {
-    toml.check_bytes_with(text, .V1_1) catch { toml.Error { line, msg, .. } => { fail jyt.json.Broken { line, what: msg } } }
+    toml.check_bytes_with(text, .V1_1) catch { toml.Error { line, col, msg, .. } => {
+        if msg.starts_with("unterminated ") && jyt.unclosed.in_toml(text) is .Some(at) {
+            let three = std.bytes.starts_with(text[at..], "\"\"\"") || std.bytes.starts_with(text[at..], "'''")
+            fail jyt.json.Broken { line: jyt.json.line_at(text, at, 1), what: "the ${std.text.from_utf8_lossy(text[at..at + if three { 3 } else { 1 }])} at column ${jyt.json.column(text, at)} is never closed" }
+        }
+        fail jyt.json.Broken { line, what: "$msg, at column $col" }
+    } }
     let t = Tree { nodes: [], known: Map.new(), last: Map.new() }
     let root = t.new(.Object, 0)
     let table = root
-    let at: u64 = if std.bytes.starts_with(text, jyt.json.BOM) { 3 } else { 0 }
+    let at: u64 = 0
     loop {
         blank(text, mut at)
         if at == text.len { break }
@@ -55,22 +61,7 @@ priv fn blank(text: [u8], mut at: u64) {
 
 priv fn spaces(text: [u8], mut at: u64) { while at < text.len && (text[at] == ' ' || text[at] == '\t') { at += 1 } }
 
-/// Where a text in quotes ends that starts at `from`
-priv fn after_quotes(text: [u8], from: u64) -> u64 {
-    let quote = text[from]
-    let three = from + 2 < text.len && text[from + 1] == quote && text[from + 2] == quote
-    let at = from + if three { 3 } else { 1 }
-    loop {
-        if text[at] == '\\' && quote == '"' { at += 2; continue }
-        if text[at] != quote { at += 1; continue }
-        if !three { return at + 1 }
-        // One or two quotes can be a part of the text, also before the three that end it
-        let end = at
-        while end < text.len && end < at + 5 && text[end] == quote { end += 1 }
-        if end - at >= 3 { return end }
-        at = end
-    }
-}
+priv fn after_quotes(text: [u8], from: u64) -> u64 { jyt.unclosed.after_quotes(text, from, false) ?? text.len }
 
 /// Where a name ends that starts at `from`
 priv fn after_name(text: [u8], from: u64) -> u64 {

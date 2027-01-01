@@ -176,7 +176,7 @@ The same rules apply to all formats:
 | YAML that is not indented enough for YAML 1.2                 | Reads it as yq does, and names the lines in the `advisory`              |
 | A `<<` in YAML whose value is no object and no list of them   | Describes it as a key, and names the lines in the `advisory`            |
 | An alias in YAML without its anchor, or inside its own value  | Gives an error that names the alias                                     |
-| Anything else that its format does not allow                  | Gives an error with the line                                            |
+| Anything else that its format does not allow                  | Gives an error with the line and the column                             |
 
 ### Reply
 
@@ -258,7 +258,7 @@ The reply keeps two results apart:
 | Field                          | Meaning                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `parses`                       | `true` or `false`                                                                                                                                                                                                                                                                          |
-| `parse_error`                  | Why the file does not parse, with the line                                                                                                                                                                                                                                                 |
+| `parse_error`                  | Why the file does not parse, with the line and the column                                                                                                                                                                                                                                  |
 | `schema_check`                 | `valid`, `invalid`, or `not checked`                                                                                                                                                                                                                                                       |
 | `note`                         | What is odd about the file, although it parses: [comments or trailing commas](#json-with-comments) in a `.json` file, a key that is twice in one JSON object, or YAML that other programs can refuse. It does not change the two results.                                                  |
 | `schema_message`               | What is wrong, and what was not checked, with the reason. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                                                            |

@@ -145,11 +145,22 @@ test "a text in JSON has faults of its own" {
     long.push_str("\"}\n")
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/latin.json", long)?
-        assert (try { outline(Ask { file: "/latin.json" })?.text } catch { Refused { text, .. } => text }) == "Line 1 cannot be read: expected UTF-8 text."
+        assert (try { outline(Ask { file: "/latin.json" })?.text } catch { Refused { text, .. } => text }) == "Line 1 cannot be read: expected UTF-8 text, at column 11."
+        // As a program on Windows can write it
+        std.sys.Fs.write("/wide.json", [0xff, 0xfe, 0x7b, 0, 0x7d, 0])?
+        assert (try { outline(Ask { file: "/wide.json" })?.text } catch { Refused { text, .. } => text }) == "Line 1 cannot be read: expected UTF-8 text, at column 1."
     }
-    for (text, want) in [("{\"a\": \"x\\qy\"}", "one of \" \\ / b f n r t u after \\"), ("{\"a\": \"x\n\"}", "a second \" in the same line"), ("{\"a\": \"x\r\n\"}", "a second \" in the same line"), ("{\"a\": \"x", "a second \""), ("{\"a\": \"x\ty\"}", "an escape such as \\t instead of a control character"), ("{a: 1}", "a key in quotes"), ("{\"a\": NaN}", "a value")] {
-        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line 1 cannot be read: expected $want."
+    for (text, column, want) in [
+        ("{\"a\": \"x\\qy\"}", 10u64, "one of \" \\ / b f n r t u after \\"), ("{\"a\": \"x\n\"}", 9, "a second \" in the same line"), ("{\"a\": \"x\r\n\"}", 9, "a second \" in the same line"), ("{\"a\": \"x", 9, "a second \""), ("{\"a\": \"x\ty\"}", 9, "an escape such as \\t instead of a control character"),
+        ("{\"a\": \"C:\\users\"}", 12, "four hex digits after \\u"), ("{\"a\\u12\": 1}", 6, "four hex digits after \\u"), ("{a: 1}", 2, "a key in quotes"), ("{\"a\": NaN}", 7, "a value"),
+    ] {
+        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line 1 cannot be read: expected $want, at column $column."
     }
+}
+
+test "the column of a fault in JSON counts characters from the start of its line, however long that is" {
+    let long = std.text.join(["\"\u{e9}\"" for _ in 0..600_000], ",")
+    assert refused("/a.json", "[\n$long x]", Ask { file: "" })? == "refused: Line 2 cannot be read: expected a comma, at column 2400001."
 }
 
 test "a line of a log that ends inside a text says so, also with the line ends of Windows" {
@@ -340,8 +351,8 @@ test "a file named .json with a value on each line is read as lines, and no othe
     let a = told("/a.json", "{\"a\": 1}\n\n{\"a\": 2}\n{\"a\"\n", Ask { file: "" })?
     assert line(a.text, ".a") == "number, 2x: 1 1x, 2 1x"
     assert a.notes.len() == 2 && a.notes[0].starts_with("Line 4 is left out") && a.notes[1].contains("read as JSON Lines")
-    for (text, at) in [("{\"a\": 1} {\"a\": 2}\n", 1u64), ("{\n\"a\": 1\n}\n{\n\"a\": 2\n}\n", 4), ("{\"a\": 1}}", 1), ("[1]\n]\n", 2)] {
-        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line $at cannot be read: expected the end of the file after its first value."
+    for (text, at, column) in [("{\"a\": 1} {\"a\": 2}\n", 1u64, 10u64), ("{\n\"a\": 1\n}\n{\n\"a\": 2\n}\n", 4, 1), ("{\"a\": 1}}", 1, 9), ("[1]\n]\n", 2, 1)] {
+        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line $at cannot be read: expected the end of the file after its first value, at column $column."
     }
 }
 
@@ -357,7 +368,7 @@ test "a file named .json is read as lines also if its first line is longer than 
 test "what no format allows is refused with its line" {
     for (name, text, why) in [
         ("/a.toml", "[a]\nb = 18446744073709551616\n", "Line 2 cannot be read: integer out of range"), ("/a.toml", "a=1\rb=2\n", "Line 1 cannot be read: ")
-        ("/a.yaml", "name: AT&T\nbad: [\n", "Line 3 cannot be read: "), ("/a.json", "{\"a\": // why\n}", "Line 2 cannot be read: expected a value.")
+        ("/a.yaml", "name: AT&T\nbad: [\n", "Line 2 cannot be read: the [ at column 6 is never closed."), ("/a.json", "{\"a\": // why\n}", "Line 2 cannot be read: expected a value, at column 1.")
         ("/a.jsonl", "x\ny\n", "Line 1 cannot be read: expected a value")
     ] { assert refused(name, text, Ask { file: "" })?.starts_with("refused: $why") }
 }

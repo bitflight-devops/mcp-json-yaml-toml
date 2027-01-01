@@ -47,7 +47,7 @@ test "in draft 4, an integer is one in the spelling of each format" {
 
 test "without a value, there is no verdict, and without a schema nothing is checked" {
     for (name, text, empty, broken) in [
-        ("/a.json", "", true, "The file is empty."), ("/a.json", " \n", true, "The file is empty."), ("/a.json", "{\"name\": 1,}x", false, "Line 1 cannot be read: expected the end of the file after its first value."),
+        ("/a.json", "", true, "The file is empty."), ("/a.json", " \n", true, "The file is empty."), ("/a.json", "{\"name\": 1,}x", false, "Line 1 cannot be read: expected the end of the file after its first value, at column 13."),
         ("/a.jsonl", "\n", true, ""), ("/a.jsonl", "x\n", false, "Line 1 cannot be read: expected a value, at column 1."),
         ("/a.yaml", "a: 1\n b: 2\n", false, "Line 2 cannot be read: "),
         ("/a.toml", "a = 1\na = 2\n", false, "Line 2 cannot be read: "),
@@ -69,6 +69,24 @@ test "without a value, there is no verdict, and without a schema nothing is chec
     // A file of TOML is an object, also if nothing is in it
     let a = checked("/a.toml", "# why\n", PERSON)?
     assert a.empty && a.faults == ["The file does not have \"name\", which the schema requires."]
+}
+
+test "a fault of YAML or TOML has its line and column" {
+    for (name, text, want) in [
+        ("/a.yaml", "\u{e9}: \"\u{e9}\" x\n", "Line 1 cannot be read: unexpected trailing content on line, at column 8."), ("/a.yaml", "\u{feff}a: \"b\" x\n", "Line 1 cannot be read: unexpected trailing content on line, at column 8."),
+        // The reader gives the last line more spaces
+        ("/a.yaml", "x:\n  a: \"one\ntwo\" z\n", "Line 3 cannot be read: unexpected trailing content on line, at column 6."), ("/a.toml", "a = 1\nb = 2\na = 3\n", "Line 3 cannot be read: duplicate key, at column 1."),
+    ] { assert checked(name, text, "")?.broken == [want.clone()] }
+}
+
+test "a quote or bracket that is never closed is named where it stands, and not at the end of the file" {
+    for (name, text, want) in [
+        ("/a.yaml", "b: 1\na: \"x\n  it's\n\nz: 1\n", "Line 2 cannot be read: the \" at column 4"), ("/a.yaml", "a: it's\nb: 'x''\n  \"y\n", "Line 2 cannot be read: the ' at column 4"),
+        ("/a.yaml", "a: [1,\n 2, {b: ']', c: [3]},\n\n", "Line 1 cannot be read: the [ at column 4"), ("/a.yaml", "a: [1,\n  {b: 2, c: it's, # }\n\n", "Line 2 cannot be read: the { at column 3"),
+        // Neither a comment nor a text without quotes starts anything
+        ("/a.yaml", "# an \"odd [ one\na: |\n  x [ y \"\nb: {c: 1\n", "Line 4 cannot be read: the { at column 4"), ("/a.yaml", "x:\n  a: \"one\ntwo\"\n  b: [\n\"three\", [\n", "Line 5 cannot be read: the [ at column 10"),
+        ("/a.toml", "a = \"[\" # [\nb = \"\"\"x\n\\\"\"\"\n\nc = 1\n", "Line 2 cannot be read: the \"\"\" at column 5"), ("/a.toml", "[t]\na = [ '''\n]''', [1], {b = ']'},\n", "Line 2 cannot be read: the [ at column 5"), ("/a.toml", "a = [{b = 1}, {b = 1,\n", "Line 1 cannot be read: the { at column 15"),
+    ] { assert checked(name, text, "")?.broken == ["$want is never closed."] }
 }
 
 test "a file that cannot be opened, or asked for what it has not, has no answer" {
@@ -221,7 +239,7 @@ test "comments and commas count in a file that says it is JSON, unless its schem
 test "a schema that cannot be used is said before anything is checked" {
     for (schema, want) in [
         ("[1]", "The schema cannot be used. It is not a schema: a schema is an object, true, or false."),
-        ("{\"a\":\n", "The schema cannot be used. Line 2 cannot be read: expected a value."),
+        ("{\"a\":\n", "The schema cannot be used. Line 2 cannot be read: expected a value, at column 1."),
         (" ", "The schema cannot be used. The schema is empty."),
         ("{\"message\": \"Not Found\"}", "The schema cannot be used. It has no rule that a file could break."),
         ("{\"type\": \"object\",\n\"properties\": {\"name\": {\"type\": \"text\"}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 2 of the schema: .properties.name.type is \"text\", and JSON Schema takes \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", or \"string\"."),
@@ -317,7 +335,7 @@ test "a file is checked when each linked schema is there, or the reason why it i
         assert "${a.verdict ?? ""}: ${std.text.join(a.faults, "|")}${std.text.join(a.undecided, "|")}" == want
     }
     let a = checked("/a.json", "{\"a\": 1}", schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json"), (at("c"), "/d.json")] })?
-    assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object."]
+    assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object, at column 2."]
 }
 
 test "a part of the schema that cannot be used is a gap, and a value that JSON has no type for is none" {
