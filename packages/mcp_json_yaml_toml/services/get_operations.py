@@ -112,7 +112,7 @@ UNAPPLIED_MERGE_KEY = (
 
 
 def read_with_merge_keys(
-    path: Path, selected: str, document_index: int | None
+    path: Path, key: KeyPath, document_index: int | None
 ) -> tuple[YQResult, str] | None:
     """Read a part of a YAML file again, with the merge keys behind aliases applied.
 
@@ -122,11 +122,14 @@ def read_with_merge_keys(
     Returns:
         What ``execute_on_file`` returns, or None if yq cannot or must not do that.
     """
+    if "<<" in key.parts:
+        # The merge key that the path goes through is gone once it is applied
+        return None
     if path.stat().st_size > MAX_ALIAS_CHECK_BYTES:
         # execute_yq does not check what these aliases expand to. Measured: over 6 GB for 1 MB.
         return None
     expression = wrap_expression_for_document(
-        f"explode(.) | {selected}", document_index
+        f"explode(.) | {read_expression(key)}", document_index
     )
     try:
         return execute_on_file(path, f"[[{expression}]]", FormatType.YAML)
@@ -150,15 +153,15 @@ def read_documents(
         # Half the time that yq takes, because it writes the whole log again
         content = read_json_lines(path)
         return [record.value for record in content.records], content.left_out
-    selected = read_expression(key)
     # A list in a list for each document or JSON line. A single result comes without its list.
-    expression = f"[[{wrap_expression_for_document(selected, document_index)}]]"
+    selected = wrap_expression_for_document(read_expression(key), document_index)
+    expression = f"[[{selected}]]"
     try:
         result, left_out = execute_on_file(path, expression, input_format)
     except YQExecutionError as e:
         raise ToolError(f"Cannot outline the file: {e}") from e
     if input_format == FormatType.YAML and '"<<":' in result.stdout:
-        if merged := read_with_merge_keys(path, selected, document_index):
+        if merged := read_with_merge_keys(path, key, document_index):
             result, left_out = merged
         else:
             left_out = f"{left_out} {UNAPPLIED_MERGE_KEY}".strip()

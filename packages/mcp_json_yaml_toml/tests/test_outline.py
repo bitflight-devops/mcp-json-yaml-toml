@@ -647,3 +647,22 @@ def test_outline_when_the_aliases_of_a_large_file_are_not_checked_then_notes_a_m
 
     assert response["advisory"] == UNAPPLIED_MERGE_KEY
     assert '.web["<<"].restart' in response["result"]
+
+
+@pytest.mark.integration
+def test_outline_when_the_key_path_goes_through_a_merge_key_then_shows_what_is_there(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "compose.yaml"
+    source.write_text(
+        "root: &root {restart: always}\n"
+        "base: &base {<<: *root}\n"
+        "app: &app {<<: *base}\n"
+        "web: *app\n",
+        encoding="utf-8",
+    )
+
+    response = data(str(source), key_path='.web["<<"]')
+
+    assert response["advisory"] == UNAPPLIED_MERGE_KEY
+    assert '.web["<<"]["<<"].restart' in response["result"]
