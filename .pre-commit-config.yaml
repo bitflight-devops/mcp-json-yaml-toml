@@ -124,4 +124,4 @@ default_language_version:
   python: python3
   node: 26.15.1
 
-exclude: (node_modules/|.venv/|__pycache__/|\.ruff_cache/|\.mypy_cache/|\.pytest_cache/|\.pem$|\.cer$|\.crt$|\.key$|\.lock$|mkdocs\.yml|docs/generated/)
+exclude: (\.agents/skills/blood/|node_modules/|.venv/|__pycache__/|\.ruff_cache/|\.mypy_cache/|\.pytest_cache/|\.pem$|\.cer$|\.crt$|\.key$|\.lock$|mkdocs\.yml|docs/generated/)
