@@ -433,3 +433,15 @@ test "the key path of a part says the same about columns as the outline of the f
     assert line(all_pages("/a.json", text, ".rows[3]")?, ".rows[3].col_149") == "number, 1x: 3"
     assert line(all_pages("/a.json", text, ".rows.3")?, ".rows[3].col_149") == "number, 1x: 3"
 }
+
+test "the key path . lists the names of the file itself, and no key path does not" {
+    for (count, head) in [(130u64, ""), (1_000, ""), (1_000, "\"version\": \"1\", ")] {
+        let text = "{$head${fields("option_", count, "{\"type\": \"string\"}")}}"
+        let named = std.text.split_whitespace(all_pages("/a.json", text, ".")?)
+        for i in 0..count { assert named.any(|n| n == ".option_$i") }
+        assert !told("/a.json", text, Ask { file: "" })?.text.contains(".option_3")
+    }
+    let lines = table(2, 150, true)
+    assert told("/a.jsonl", lines, Ask { file: "", key_path: "." })?.text.contains("\nits names: .col_0 .col_1 ")
+    assert !told("/a.jsonl", lines, Ask { file: "" })?.text.contains("its names:")
+}

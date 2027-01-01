@@ -116,7 +116,8 @@ priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
     out
 }
 
-priv struct Out { lines: Vec<str>, next: Vec<Next>, whole: bool }
+/// `asked` says that the caller named the value at the first node, and so wants all its names
+priv struct Out { lines: Vec<str>, next: Vec<Next>, asked: bool }
 
 priv fn add(mut o: Out, move line: str) {
     o.lines.push(jyt.names.cut(move line))
@@ -129,8 +130,8 @@ priv fn emit(d: jyt.describe.Describe, at: u32, of: u64, beside: str, mut o: Out
     let n = d.nodes[at.to_u64()]
     let share = if of > 0 && n.seen < of { " (of $of)" } else { "" }
     add(mut o, "${jyt.path.shown(n.path)}  ${types(n)}, ${n.seen}x$share${values(n)}${holds(d, n)}${if beside.is_empty() { "" } else { ". In jq, this path also gives the named fields of $beside, which are not counted here" }}")
-    if at == 0 && !o.whole && d.page.count > 0 && d.page.line() is .Some(names) { o.lines.push(names) }
-    if at == 0 && !o.whole && n.kinds.is_empty() && !n.names.is_empty() {
+    if at == 0 && o.asked && d.page.count > 0 && d.page.line() is .Some(names) { o.lines.push(names) }
+    if at == 0 && o.asked && n.kinds.is_empty() && !n.names.is_empty() {
         // The caller asked for this object, so all its names come first
         if names_of(n, NAMES) == names_of(n, u64.MAX) { below(d, at, mut o); return }
         let line = "its names:"
@@ -164,8 +165,8 @@ priv fn below(d: jyt.describe.Describe, at: u32, mut o: Out) {
     if n.items != jyt.describe.NONE { emit(d, n.items, 0, if n.names.is_empty() && n.kinds.is_empty() { "" } else { jyt.path.shown(n.path) }, mut o) }
 }
 
-pub fn of(d: jyt.describe.Describe, whole: bool) -> Vec<str> {
-    let o = Out { lines: [], next: [], whole }
+pub fn of(d: jyt.describe.Describe, asked: bool) -> Vec<str> {
+    let o = Out { lines: [], next: [], asked }
     emit(d, 0, 0, "", mut o)
     while !o.next.is_empty() {
         for n in std.mem.take(mut o.next) { emit(d, n.node, n.of, "", mut o) }

@@ -125,11 +125,13 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
         s.found_nothing()?
         return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [], names: s.names.clone() }
     }
-    let all = jyt.lines.of(d, whole)
+    // A key path of `.` names the file itself as the object whose names the caller wants
+    let asked = !ask.key_path.is_empty()
+    let all = jyt.lines.of(d, asked)
     let before: u64 = 0
     let text = ""
     // The names of an object that was asked for have pages of their own if they are data, and many
-    if !whole && d.page.line() is .None {
+    if asked && d.page.line() is .None {
         before = d.page.pages
         if ask.page <= before {
             if ask.page == 1 { text.push("${all[0]}\n") }
