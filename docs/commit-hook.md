@@ -97,6 +97,8 @@ Left out, because only this computer has it: /home/me/shop/people.json: file:///
 
 To give everyone this check, name the schema in the file or in a [project schema association](schema-choice.md#project-schema-associations).
 
+A [local copy of a schema](schema-choice.md#local-copies-of-schemas) still counts, also one that only your computer has. If it differs from the schema at the address, `check` can give another result on your computer than elsewhere, and the output does not name the copy ([#347](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/347)).
+
 ## Turn the check off for a file
 
 Add a line with `-check-data` to `.gitattributes`, such as `chart/templates/** -check-data`. The same line turns off the check after each edit. [Turn the check off for a file](after-edit-check.md#turn-the-check-off-for-a-file) has the rules for the pattern.
