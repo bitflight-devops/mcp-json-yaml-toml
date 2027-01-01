@@ -10,8 +10,8 @@ from pydantic import Field
 from strong_typing.auxiliary import Alias
 
 # What assigns a schema to a file: the call, this server, the user, the content of the
-# file, the project's catalog, a shared one, an added one, SchemaStore.org, or an editor
-# extension
+# file, the project's catalog, a shared one, one on this computer outside the project, an
+# added one, SchemaStore.org, or an editor extension
 Source = Literal[
     "call",
     "server",
@@ -19,6 +19,7 @@ Source = Literal[
     "content",
     "project",
     "shared",
+    "computer",
     "added",
     "schemastore",
     "ide",
@@ -75,8 +76,8 @@ class SchemaInfo:
 
     @property
     def only_here(self) -> bool:
-        """Whether only this computer assigns it, so that ``check`` leaves it out."""
-        return self.source in {"user", "added"}
+        """Whether nothing in the file's project assigns it, so ``check`` leaves it out."""
+        return self.source in {"user", "computer", "added"}
 
 
 # What a reader has to know about a search, by its key in a reply, and then by the place

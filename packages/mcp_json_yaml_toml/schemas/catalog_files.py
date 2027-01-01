@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from jsonschema.protocols import Validator
 
     from mcp_json_yaml_toml.schemas.git_files import GitLookup
-    from mcp_json_yaml_toml.schemas.models import SchemaEntry
+    from mcp_json_yaml_toml.schemas.models import SchemaEntry, Source
 
 __all__ = [
     "CATALOG_PATH",
@@ -59,6 +59,7 @@ __all__ = [
     "read_project_catalog",
     "read_side_file",
     "side_file_validator",
+    "source_of_named",
     "unusable_places",
     "written_in",
 ]
@@ -380,12 +381,19 @@ def parse_side_file(content: bytes, url: str) -> SideFile:
     )
 
 
+def source_of_named(place: SchemaInfo) -> Source:
+    """Get the source of what a catalog or a side file names."""
+    if place.source == "computer":
+        return "computer"
+    return "shared" if parse_git_address(place.url) else "project"
+
+
 def extended_place(text: str, side_file: SchemaInfo) -> SchemaInfo:
     """Get the catalog that a text in a side file names, or its problem."""
     place = replace(
         side_file,
         name="a catalog that the side file names",
-        source="shared" if parse_git_address(side_file.url) else "project",
+        source=source_of_named(side_file),
         named_by=written_in(side_file.url),
         # A path stays in the commit that the side file was read from
         follows="" if text.startswith(PREFIX) else side_file.follows,

@@ -99,7 +99,14 @@ DOWNLOAD_SECONDS = 10.0
 
 NOT_A_CATALOG = "it is missing or is not a schema catalog"
 
-LISTED_SOURCES = frozenset({"project", "shared", "added", "ide", "schemastore"})
+LISTED_SOURCES = frozenset({
+    "project",
+    "shared",
+    "computer",
+    "added",
+    "ide",
+    "schemastore",
+})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 
@@ -309,6 +316,19 @@ def catalog_schemas(
     return found
 
 
+def assigned_by_this_computer(
+    manager: SchemaManager, file_path: Path
+) -> list[SchemaInfo]:
+    """Get the schemas that only this computer assigns to a file, for a note about them.
+
+    They do not count for the result. So no Git repository is asked for them, and what
+    the search comes across is not told.
+    """
+    git_lookup = GitLookup(manager.git_files, time.monotonic())
+    step = decide(manager.computer_steps(file_path, Catalogs(file_path, git_lookup)))
+    return [] if step.unread else step.chosen()
+
+
 class SchemaManager:
     """Manages JSON schemas with local caching and Schema Store integration."""
 
@@ -478,9 +498,9 @@ class SchemaManager:
                 f"named by {used.named_by}" if used.named_by else "saved for this file"
             )
         if for_everyone and not step.is_assigned():
-            left_out = decide(self.computer_steps(file_path))
-            if left_out.known:
-                shown = "; ".join(map(shown_place, left_out.chosen()))
+            left_out = assigned_by_this_computer(self, file_path)
+            if left_out:
+                shown = "; ".join(map(shown_place, left_out))
                 git_lookup.told["left_out"][str(file_path)] = shown
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
@@ -566,9 +586,9 @@ class SchemaManager:
                 )
             )
 
-        yield from map(catalog_step, catalogs.levels())
+        yield from map(catalog_step, catalogs.levels("project"))
         if not catalogs.for_everyone:
-            yield from self.computer_steps(file_path)
+            yield from self.computer_steps(file_path, catalogs)
         root = catalogs.find_root()
         if stop := catalogs.find_stop():
             both = f"{stop.why}. {root.why}" if root else stop.why
@@ -577,17 +597,21 @@ class SchemaManager:
         if root:
             yield Step(stop=root)
 
-    def computer_steps(self, file_path: Path | None) -> Iterator[Step]:
+    def computer_steps(
+        self, file_path: Path | None, catalogs: Catalogs
+    ) -> Iterator[Step]:
         """Search what only this computer has. Without a file, all schemas count.
 
         No other place says what belongs to it. A local copy of a schema does not: it has
         the content of an address, and links no file to it.
 
         Yields:
-            The schema that is saved for the file, and then those of the added catalogs.
+            The schema that is saved for the file, then those of the folders outside its
+            project, and then those of the added catalogs.
         """
         if file_path and (saved := self.user_association(file_path)):
             yield named_step(saved)
+        yield from map(catalog_step, catalogs.levels("computer"))
         known = [
             known
             for uri, catalog in self.load_custom_catalogs().items()

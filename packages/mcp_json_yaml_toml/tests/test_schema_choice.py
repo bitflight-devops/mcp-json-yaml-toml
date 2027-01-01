@@ -369,7 +369,9 @@ def test_file_when_two_projects_hold_it_then_the_closest_catalog_wins(
     assert schemas(inner / "app.yaml") == ["inner.json"]
     assert schemas(inner / "other.yaml") == ["outer.json"]
     (inner / ".git").mkdir()
-    assert schemas(inner / "other.yaml") == []
+    assert schemas(inner / "other.yaml") == ["outer.json"]
+    for_everyone = manager.find_schemas(inner / "other.yaml", for_everyone=True)
+    assert for_everyone.schemas == []
 
 
 @pytest.mark.parametrize(
