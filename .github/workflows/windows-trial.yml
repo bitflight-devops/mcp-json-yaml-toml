@@ -1,4 +1,4 @@
-name: Certificates trial
+name: Find schemas trial
 
 on:
   push:
@@ -8,15 +8,14 @@ permissions:
   contents: read
 
 jobs:
-  certificates:
+  find:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, python: "3.15", broken: "no" }
-          - { os: windows-latest, python: "3.11", broken: "no" }
-          - { os: macos-latest, python: "3.15", broken: "no" }
-          - { os: windows-latest, python: "3.15", broken: "Linux paths" }
+          - { os: windows-latest, python: "3.15" }
+          - { os: windows-latest, python: "3.11" }
+          - { os: macos-latest, python: "3.15" }
     runs-on: ${{ matrix.os }}
     env:
       GITHUB_TOKEN: ${{ github.token }}
@@ -24,29 +23,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: claude/certificates
+          ref: claude/find-schemas
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
-      - if: matrix.broken != 'no'
-        shell: bash
-        run: |
-          python3 - "${{ matrix.broken }}" <<'P'
-          import sys
-          path = "packages/mcp_json_yaml_toml/downloads.py"
-          text = open(path).read()
-          old, new = "    SYSTEM_FILES = ()\n", "    pass\n"
-          assert text.count(old) == 1
-          open(path, "w").write(text.replace(old, new))
-          P
-      - run: uv run python -c "import ssl; print(ssl.get_default_verify_paths())"
-      - timeout-minutes: 3
-        run: uv run pytest --no-cov -k test_certificates -rA
-      - if: matrix.broken == 'no' && !cancelled()
+      - timeout-minutes: 5
+        run: uv run pytest --no-cov packages/mcp_json_yaml_toml/tests/test_find.py packages/mcp_json_yaml_toml/tests/test_schema_view.py -rA
+      - if: "!cancelled()"
         shell: bash
         run: |
           uv build --wheel
           uv tool install dist/*.whl
           echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
-      - if: matrix.broken == 'no' && !cancelled()
+      - if: "!cancelled()"
         timeout-minutes: 10
         run: uv run pytest -m e2e --no-cov
