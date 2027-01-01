@@ -897,7 +897,7 @@ def test_refresh_when_the_first_of_two_repositories_fails_then_the_second_one_is
 def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown_key(
     shop: Path, manager: SchemaManager
 ) -> None:
-    place = write(shop / SIDE_FILE, '{"root": true}')
+    place = write(shop / SIDE_FILE, '{"future": true}')
     public = Path(write(shop / "public.json", id_is("string"))).as_uri()
     write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
     path = shop / "data/orders/a.json"
@@ -905,7 +905,7 @@ def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown
     first, *_, unknown_key, errors = hook_report(shop).splitlines()
 
     assert first.startswith(f"The file {path} associated schema Public is implied by")
-    assert unknown_key == f"{NO_EFFECT}{place}: $.root."
+    assert unknown_key == f"{NO_EFFECT}{place}: $.future."
     assert errors.startswith(f"{path} breaks its implied schema: ")
 
 
@@ -1591,14 +1591,14 @@ def test_hook_when_there_are_many_errors_then_the_note_about_an_unknown_key_is_n
 ) -> None:
     items = json.dumps({"items": {"type": "string", "description": "x" * 400}})
     host.publish("orders", {**ORDERS, "contracts/order.schema.json": items})
-    content = {"extends": [f"git+{HOST}/orders.git"], "root": True}
+    content = {"extends": [f"git+{HOST}/orders.git"], "future": True}
     place = write(shop / SIDE_FILE, json.dumps(content))
     write(shop / "data/orders/a.json", json.dumps([{"id": "x" * 300}] * 30))
 
     told = hook_report(shop)
 
     assert "(cut)" in told
-    assert f"{NO_EFFECT}{place}: $.root." in told
+    assert f"{NO_EFFECT}{place}: $.future." in told
 
 
 def test_find_when_an_added_catalog_names_an_address_with_a_login_then_it_is_hidden(
