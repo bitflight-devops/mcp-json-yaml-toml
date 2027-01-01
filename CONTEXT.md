@@ -49,7 +49,8 @@ _Avoid_: extends, include, delegate
 
 **Source**:
 Where a schema or a catalog is fetched from: a path, a Git repository at a version, or a
-web address. An association says which schema, and its source says where that is.
+web address. An association says which schema, and its source says where that is. The
+field `source` in a reply is older and means the layer.
 _Avoid_: registry, index
 
 **Layer**:
@@ -68,7 +69,8 @@ it, or everybody.
 The folder where the search for project catalogs ends: the top of the Git repository.
 
 **Public fallback**:
-The layer that counts last and holds only guesses.
+The layer that counts last and holds only guesses: from SchemaStore.org, and from the
+extensions of an editor on this computer.
 _Avoid_: default index
 
 **Provenance**:
