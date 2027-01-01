@@ -14,8 +14,7 @@ pub struct Place {
     pub given: bool = false
     /// Names that are described once for all kinds
     pub shared: Vec<str> = []
-    /// The names of the object are data, except those in `fields`. Without it, `fields` has the columns
-    /// of a table that has more than `jyt.describe.MOST_NAMES`.
+    /// The names of the object are data, except those in `fields`
     pub entries: bool = false
     pub fields: Vec<str> = []
     /// Records with the same value here seem to repeat the values in `same`. The file has to confirm it.
@@ -49,10 +48,8 @@ pub fn Plan.show(p: Plan) -> str {
             out.push("  kinds by ${jyt.path.names(place.by)}")
             if !place.shared.is_empty() { out.push(", with ${std.text.join(place.shared, " ")} for all") }
         }
-        if place.entries {
-            out.push("  names are data")
-            if !place.fields.is_empty() { out.push(", except ${std.text.join(place.fields, " ")}") }
-        } else if !place.fields.is_empty() { out.push("  ${place.fields.len()} columns") }
+        if place.entries { out.push("  names are data") }
+        if !place.fields.is_empty() { out.push(", except ${std.text.join(place.fields, " ")}") }
         if !place.id.is_empty() { out.push("  ${jyt.path.names(place.id)} repeats"); for q in place.same { out.push(" ${jyt.path.names(q)}") } }
         out.push("\n")
     }
@@ -67,7 +64,6 @@ pub fn Plan.misses(old: Plan, new: Plan) -> bool {
         let .Some(at) = known.lookup_str(place.path) else { return true }
         let was = old.places[at]
         if jyt.path.names(was.by) != jyt.path.names(place.by) || was.entries != place.entries { return true }
-        if was.fields.is_empty() && !place.fields.is_empty() && !place.entries { return true }
         if jyt.path.names(was.id) != jyt.path.names(place.id) && !place.id.is_empty() { return true }
     }
     old.special() != new.special()
@@ -85,7 +81,7 @@ priv struct Work { tape: jyt.tape.Tape, plan: Plan, logs: Vec<f64>, returning: S
 /// What holds the objects of one place
 @derive(Copy)
 pub enum Holder {
-    /// A list, or a file with a value on each line: the objects are records, so a name that most of them have is a column
+    /// A list, or a file with several values: the objects are records, and can be the rows of a table
     List,
     /// An object whose names are data, or the key path
     Entries,
@@ -211,10 +207,9 @@ priv fn of_objects(mut w: Work, objects: Vec<u32>, by: Vec<str>, spot: Spot) {
         return
     }
     let same: Option<(Vec<str>, Vec<Vec<str>>)> = if spot.holder is .Field { .None } else { repeats(w.tape, objects, w.returning, spot) }
-    let columns: Vec<str> = if spot.holder is .List && names.rows.len() > jyt.describe.MOST_NAMES { [name.clone() for name in names.at.keys_view() if !skip.contains_str(name)] } else { [] }
     if same is .Some(found) {
-        w.plan.places.push(Place { path: path.clone(), fields: move columns, id: found.0.clone(), same: found.1.clone() })
-    } else if !columns.is_empty() { w.plan.places.push(Place { path: path.clone(), fields: move columns }) }
+        w.plan.places.push(Place { path: path.clone(), id: found.0.clone(), same: found.1.clone() })
+    }
     for i in 0..names.rows.len() {
         let name = names.at.keys_view()[i]
         if names.types[i] & 3 == 0 || skip.contains_str(name) { continue }
@@ -235,9 +230,9 @@ pub fn value_of(t: jyt.tape.Tape, object: u64, field: Vec<str>) -> str {
 /// `value` is what `value_of` gives, so a text has its two quotes.
 pub fn names_none(value: str) -> bool { value.len > LONGEST_KIND + 2 }
 
-/// Which names are fields, if the other names are data. Nothing if all are fields. A name that most
-/// `records` have is a field, whatever its type and however many there are. Most of several objects
-/// that are values can have the same thousands of names, such as the texts of a program in each language.
+/// Which names are fields, if the other names are data. Nothing if all are fields. Many names of one
+/// type are data, except the columns of a table: names with plain values that most of several `records`
+/// have. Objects that are values can have the same names too, such as the texts of a program in each language.
 priv fn data_names(names: Names, objects: u64, records: bool) -> Option<Vec<str>> {
     let count = names.rows.len()
     let all: u8 = 0
@@ -247,9 +242,10 @@ priv fn data_names(names: Names, objects: u64, records: bool) -> Option<Vec<str>
         for c in std.bytes.of_str(names.at.keys_view()[i]) { if !std.text.is_ascii_digit(c) { digits = false } }
     }
     let one_type = all & (all - std.num.min(all, 1)) == 0
-    if !records && (digits || (one_type && (count >= 100 || (objects == 1 && count >= 20)))) { return .Some([]) }
+    let table = records && objects > 1 && all & 3 == 0
+    if !table && (digits || (one_type && (count >= 100 || (objects == 1 && count >= 20)))) { return .Some([]) }
     let fields: Vec<str> = []
-    if objects == 1 && !records {
+    if objects == 1 {
         // Many objects, and next to them a `$schema` or a `version`
         for i in 0..count { if names.types[i] != 1 { fields.push(names.at.keys_view()[i].clone()) } }
         if count >= 20 && fields.len() * 20 <= count { return .Some(move fields) }
@@ -264,6 +260,7 @@ priv fn data_names(names: Names, objects: u64, records: bool) -> Option<Vec<str>
         uses += names.rows[i].len()
         all = all | names.types[i]
     }
+    if (digits || one_type) && fields.len() > jyt.describe.MOST_NAMES { return .Some([]) }
     let alike = all & (all - std.num.min(all, 1)) == 0
     if (digits && rest >= 2) || (one_type && rest >= 100) || rest > 500 || (rest >= 20 && alike && uses * 3 <= objects * rest) { return .Some(move fields) }
     .None
