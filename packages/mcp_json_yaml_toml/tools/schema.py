@@ -16,7 +16,7 @@ from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas.config_file import load_config
 from mcp_json_yaml_toml.schemas.git_files import FETCH_SECONDS, GitLookup, followed_url
 from mcp_json_yaml_toml.schemas.loading import normalize_schema_url, resolve_reference
-from mcp_json_yaml_toml.schemas.lookup import Catalogs, Fit
+from mcp_json_yaml_toml.schemas.lookup import Catalogs, Fit, decide
 from mcp_json_yaml_toml.schemas.manager import (
     name_problems,
     needs_download,
@@ -26,7 +26,10 @@ from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.survey import take_survey
 from mcp_json_yaml_toml.services.file_check import SCHEMA_REPLY, validate_file
 from mcp_json_yaml_toml.services.next_steps import next_steps
-from mcp_json_yaml_toml.services.schema_validation import address_of
+from mcp_json_yaml_toml.services.schema_validation import (
+    address_of,
+    several_schemas_message,
+)
 from mcp_json_yaml_toml.tools.registration import agent_tool
 
 if TYPE_CHECKING:
@@ -126,14 +129,34 @@ def handle_schema_associate(
         raise InputError("Either schema_url or schema_name must be provided")
 
     schema_manager.add_file_association(file_path_obj, url, schema_name)
+    message = "User schema association saved"
+    if first := what_counts_first(file_path_obj, schema_manager):
+        message += f", but it has no effect, because this counts first: {first}"
     return {
         "success": True,
         "action": "associate",
         "file": str(file_path_obj),
         "schema_name": schema_name or "unknown",
         "schema_url": url,
-        "message": "User schema association saved",
+        "message": message,
     } | ({"not_searched": missed} if missed else {})
+
+
+def what_counts_first(file: Path, schema_manager: SchemaManager) -> str:
+    """Name what counts for a file before the schema that is saved for it, if anything."""
+    git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
+    catalogs = Catalogs(file, git_lookup)
+    step = decide(schema_manager.steps(file, None, catalogs))
+    if step.only_here:
+        return ""
+    if step.stop:
+        return step.stop.why
+    schemas = [catalogs.locate(schema) for schema in step.chosen()]
+    if len(schemas) > 1:
+        return several_schemas_message(file, schemas)
+    [schema] = schemas
+    problem = f": {schema.problem}" if schema.problem else ""
+    return f"{schema.name} ({address_of(schema)}){problem}"
 
 
 def find_by_name(
@@ -178,6 +201,7 @@ def find_by_name(
     schema = replace(known, url=resolve_reference(url, file))
     git_lookup = GitLookup(schema_manager.git_files, time.monotonic() + FETCH_SECONDS)
     schema = Catalogs(file, git_lookup).locate(schema)
+    schema = schema_manager.with_copy(schema, git_lookup)
     try:
         # A download can fail now and work later
         if not needs_download(schema):
@@ -224,7 +248,15 @@ def handle_schema_find(
     survey = take_survey(schema_manager, named, everywhere=bool(words))
     found = survey.listed(words)
     shown, others = first_of_each_kind(found)
-    listed = [replace(one, schema=survey.located(one.schema)) for one in shown]
+    listed = [
+        replace(
+            one,
+            schema=schema_manager.with_copy(
+                survey.located(one.schema), survey.git_lookup
+            ),
+        )
+        for one in shown
+    ]
 
     result: dict[str, Any] = {
         "success": True,
@@ -296,9 +328,7 @@ def why_none_is_used(survey: Survey, found: list[KnownSchema]) -> str:
         equal = {schema.url for schema in survey.chosen}
         count = sum(known.schema.url in equal for known in found)
         return f"The first {count} schemas fit the file equally, so it has none of them"
-    if survey.turned_off and not survey.chosen:
-        return "The file turns its schema off with $schema=none"
-    return ""
+    return survey.stop.why if survey.stop else ""
 
 
 def handle_schema_list(schema_manager: SchemaManager) -> dict[str, Any]:

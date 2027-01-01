@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import hashlib
 import json
 import logging
 import math
@@ -14,7 +13,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -46,18 +45,18 @@ from mcp_json_yaml_toml.schemas.git_files import (
 )
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
-    GENERIC_SCHEMA_NAMES,
     NAMES_A_PART,
     extract_schema_url_from_content,
     is_url,
     local_path,
     match_in_any_folder,
-    normalize_schema_url,
     parse_catalog,
     resolve_reference,
+    schema_filename,
     try_load_local_schema,
     turns_schema_off,
 )
+from mcp_json_yaml_toml.schemas.local_copies import address_in, find_copies
 from mcp_json_yaml_toml.schemas.lookup import (
     Catalogs,
     KnownSchema,
@@ -73,14 +72,12 @@ from mcp_json_yaml_toml.schemas.models import (
     FoundSchemas,
     SchemaCatalog,
     SchemaInfo,
+    Stop,
     UnusableSchemaError,
 )
 from mcp_json_yaml_toml.schemas.scanning import (
     CACHE_EXPIRY_SECONDS,
     SCHEMA_STORE_CATALOG_URL,
-    get_ide_schema_locations,
-    get_user_schema_dirs,
-    last_change,
     schema_cache_dir,
 )
 from mcp_json_yaml_toml.schemas.shared_folders import distrust_found
@@ -94,9 +91,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Files that hold no schema and can be large
-RECORD_SUFFIXES = frozenset({".jsonl", ".ndjson"})
-
 # Keeps cache filenames under the usual limit of 255 bytes, whatever the URL
 MAX_CACHE_STEM_CHARS = 50
 
@@ -108,29 +102,6 @@ NOT_A_CATALOG = "it is missing or is not a schema catalog"
 LISTED_SOURCES = frozenset({"project", "shared", "added", "ide", "schemastore"})
 
 DOWNLOAD_ERRORS = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
-
-
-def schema_filename(url: str) -> str:
-    """Get the filename a schema URL points to, always ending in .json."""
-    try:
-        path = urlsplit(url).path
-    except ValueError:  # Such as http://[host]/
-        path = url
-    name = PurePosixPath(path).name or "schema"
-    return name if name.endswith(".json") else f"{name}.json"
-
-
-def editor_cache_filenames(url: str) -> tuple[str, str]:
-    """Get the names that vscode-yaml and VS Code give their copy of a URL's schema.
-
-    https://github.com/redhat-developer/vscode-yaml/blob/1.23.0/src/json-schema-cache.ts#L53-L58
-    https://github.com/microsoft/vscode/blob/1.151.1/extensions/json-language-features/client/src/node/schemaCache.ts#L145-L147
-    """
-    encoded = url.encode()
-    return (
-        hashlib.md5(encoded, usedforsecurity=False).hexdigest(),
-        f"{hashlib.sha256(encoded).hexdigest()}.schema.json",
-    )
 
 
 def is_web_address(uri: str) -> bool:
@@ -192,15 +163,16 @@ def name_problems(catalog_problems: dict[str, str]) -> list[str]:
     return [f"{shown_address(uri)}: {why}" for uri, why in catalog_problems.items()]
 
 
-def declared_id(schema: Schema) -> str:
-    """Get the URL or URN that a schema gives itself, but not a relative one."""
-    schema_id = schema.get("$id", schema.get("id"))  # Draft 4 has no dollar sign
-    return schema_id if isinstance(schema_id, str) and ":" in schema_id else ""
-
-
 def named_place(uri: str) -> str:
     """Get what ``named_by`` says for an added catalog: its path, or its shown address."""
     return shown_address(uri) if is_web_address(uri) else str(local_path(uri))
+
+
+def shown_place(schema: SchemaInfo) -> str:
+    """Say which schema is meant, without a secret: a log can keep what ``check`` prints."""
+    # The one of a Git repository can hold no login here, and its "#" begins no secret
+    url = schema.url if schema.url.startswith(PREFIX) else shown_address(schema.url)
+    return f"{url}, named by {schema.named_by}" if schema.named_by else url
 
 
 def known_problem(schema: SchemaInfo) -> str:
@@ -295,79 +267,21 @@ def download_catalog(url: str) -> Schema:
     return catalog
 
 
-def find_copy(folder: Path, schema_url: str) -> tuple[Path, Schema] | None:
-    """Find the file in a folder that holds the schema of a URL, and load it."""
-    for name in editor_cache_filenames(schema_url):
-        schema = try_load_local_schema(folder / name)
-        if schema is not None:
-            return folder / name, schema
-
-    wanted = normalize_schema_url(schema_url)
-    filename = schema_filename(schema_url)
-    try:
-        # Versions of a schema can share an $id, so the file named like the URL goes first
-        entries = sorted(
-            folder.iterdir(), key=lambda path: (path.name != filename, path.name)
-        )
-    except OSError:
-        return None
-    for entry in entries:
-        try:
-            if not entry.is_file() or entry.suffix in RECORD_SUFFIXES:
-                continue
-        except OSError:
-            continue
-        schema = try_load_local_schema(entry)
-        if not schema:
-            continue
-        own_id = declared_id(schema)
-        if own_id and normalize_schema_url(own_id) == wanted:
-            return entry, schema
-    return None
-
-
-def find_user_copy(schema_url: str) -> Path | None:
-    """Find the file that holds a schema in the folders that the user named."""
-    for folder in get_user_schema_dirs():
-        copy = find_copy(folder, schema_url)
-        if copy is not None:
-            return copy[0].absolute()
-    return None
-
-
-def fetch_from_ide_cache(schema_url: str) -> Schema | None:
-    """Find a schema that an editor or a scan already has on this machine."""
-    # An old version of an extension or a project can stay on the disk
-    copies = [find_copy(folder, schema_url) for folder in get_ide_schema_locations()]
-    found = max(
-        filter(None, copies), key=lambda copy: last_change(copy[0]), default=None
-    )
-    if found is not None:
-        return found[1]
-
-    # Files of the same name can have nothing to do with a URL, or with a path that has
-    # a folder. Only a bare name asks for any file of that name.
-    if is_url(schema_url) or "/" in schema_url or "\\" in schema_url:
-        return None
-    name = schema_url.partition("#")[0]
-    if name in GENERIC_SCHEMA_NAMES:
-        return None
-    for user_dir in get_user_schema_dirs():
-        for filename in (name, f"{name}.json"):
-            schema = try_load_local_schema(user_dir / filename)
-            if schema is not None:
-                return schema
-    return None
+def download_path(cache_dir: Path, url: str) -> Path:
+    """Get the cache file for what was downloaded from a URL."""
+    # Many schemas share a filename such as schema.json, so the URL's hash
+    # keeps them apart.
+    stem = Path(schema_filename(url)).stem[:MAX_CACHE_STEM_CHARS]
+    return cache_dir / f"{stem}-{digest(url)}.json"
 
 
 def is_cache_valid(path: Path) -> bool:
     """Check if a cached file is valid and not expired."""
-    if not path.exists():
+    try:
+        changed = path.stat().st_mtime
+    except (OSError, ValueError):  # ValueError for a NUL character in the name
         return False
-
-    mtime = path.stat().st_mtime
-    age = time.time() - mtime
-    return age < CACHE_EXPIRY_SECONDS
+    return time.time() - changed < CACHE_EXPIRY_SECONDS
 
 
 def catalog_schemas(
@@ -460,6 +374,10 @@ class SchemaManager:
     def get_schema_path(self, schema: SchemaInfo) -> Path:
         """Get the path of a schema file, after downloading the schema if needed.
 
+        Args:
+            schema: As ``find_schemas`` or ``with_copy`` returns it. Otherwise no copy on
+                this computer counts.
+
         Returns:
             Path to the schema file. A missing file that the user named is returned.
 
@@ -484,9 +402,8 @@ class SchemaManager:
                 raise UnusableSchemaError("the file does not exist")
             return path
 
-        # Servers with other folders share the cache, so the user's copy stays out of it
         try:
-            return find_user_copy(schema.url) or self.fetch_schema_to_cache(schema.url)
+            return self.fetch_schema_to_cache(schema.url)
         except UnusableSchemaError as e:
             if not schema.looked_in:
                 raise
@@ -523,12 +440,12 @@ class SchemaManager:
         git_deadline: float | None = None,
         *,
         looks_for_catalogs: bool = False,
+        for_everyone: bool = False,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
-        An explicit schema comes before any implied one: in this call, in a user schema
-        association, in the file, in a project schema association, or in a catalog that
-        the user added.
+        An explicit schema comes before any implied one: in this call, in the file, in a
+        project schema association, or on this computer.
 
         Args:
             file_path: File to find schemas for.
@@ -537,6 +454,8 @@ class SchemaManager:
                 asked any more. Without it, this search has FETCH_SECONDS.
             looks_for_catalogs: Whether to find out which of the catalogs and folders
                 that the file itself names cannot be used, if it is a side file.
+            for_everyone: Whether to leave out what only this computer has, so that
+                somebody else with the same files gets the same schema.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -546,22 +465,73 @@ class SchemaManager:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
         catalogs = Catalogs(file_path, git_lookup)
-        step = decide(self.steps(file_path, schema_url, catalogs))
+        step = decide(
+            self.steps(file_path, schema_url, catalogs, for_everyone=for_everyone)
+        )
         located = [catalogs.locate(schema) for schema in step.chosen()]
         schemas = each_once(git_lookup.at_commits(located))
+        if len(schemas) == 1:
+            schemas = [
+                self.with_copy(schemas[0], git_lookup, for_everyone=for_everyone)
+            ]
+        if step.only_here and step.known and len(schemas) == 1:
+            [used] = schemas
+            git_lookup.told["only_on_this_computer"][used.url] = (
+                f"named by {used.named_by}" if used.named_by else "saved for this file"
+            )
         unread = []
         if looks_for_catalogs and is_side_file(file_path):
             unread = unusable_places(file_path, git_lookup)
         return FoundSchemas(
-            schemas,
-            step.candidates(),
-            dict(self.catalog_problems),
-            git_lookup.notes,
-            unread,
+            schemas, step.candidates(), step.missed, git_lookup.notes, unread, step.stop
         )
 
+    def with_copy(
+        self, schema: SchemaInfo, git_lookup: GitLookup, *, for_everyone: bool = False
+    ) -> SchemaInfo:
+        """Name the copy on this computer that gives a schema its content, if one does.
+
+        Args:
+            schema: As ``Catalogs.locate`` returns it. A file of the project counts
+                before each copy.
+            git_lookup: Gets the note about the copy.
+            for_everyone: Whether to leave out the copies that only this computer has.
+        """
+        is_file = schema.file or schema.url.startswith(("file://", PREFIX))
+        if is_file or known_problem(schema):
+            return schema
+        download = download_path(self.cache_dir, schema.url)
+        copies = find_copies(
+            schema.url,
+            for_everyone=for_everyone,
+            # A damaged one is of no use, and fetch_schema skips it
+            is_downloaded=is_cache_valid(download) and address_in(download) is not None,
+        )
+        left_out = None
+        for copy in copies:
+            if for_everyone and copy.only_here:
+                left_out = left_out or copy.file
+                continue
+            told = (
+                git_lookup.told["copies_only_on_this_computer"]
+                if copy.only_here
+                else git_lookup.told["copies_from_cache_dirs"]
+            )
+            told[str(copy.file)] = shown_address(schema.url)
+            return replace(schema, file=str(copy.file))
+        if not left_out:
+            return schema
+        why = f"The check leaves out {left_out}, a copy that only this computer has"
+        looked_in = f"{schema.looked_in}. {why}" if schema.looked_in else why
+        return replace(schema, looked_in=looked_in)
+
     def steps(
-        self, file_path: Path, schema_url: str | None, catalogs: Catalogs
+        self,
+        file_path: Path,
+        schema_url: str | None,
+        catalogs: Catalogs,
+        *,
+        for_everyone: bool = False,
     ) -> Iterator[Step]:
         """Search for the schemas of a file, starting with what counts first.
 
@@ -582,11 +552,10 @@ class SchemaManager:
             url = SIDE_FILE_SCHEMA.as_uri()
             yield named_step(SchemaInfo("The side file", url, "server", implied=False))
             return
-        if saved := self.user_association(file_path):
-            yield named_step(saved)
         in_file = extract_schema_url_from_content(file_path)
         if turns_schema_off(in_file):
-            yield Step(turns_off=True)
+            why = "The file turns its schema off with $schema=none"
+            yield Step(stop=Stop("content", why))
         elif in_file:
             url = resolve_reference(in_file, file_path)
             yield named_step(
@@ -600,11 +569,28 @@ class SchemaManager:
             )
 
         yield from map(catalog_step, catalogs.levels())
-        yield self.added_step(file_path)
+        here = self.computer_steps(file_path)
+        if not for_everyone:
+            yield from here
+        elif (left_out := decide(here)).known:
+            catalogs.git_lookup.told["left_out"][str(file_path)] = "; ".join(
+                map(shown_place, left_out.chosen())
+            )
+        if stop := catalogs.find_stop():
+            yield Step(stop=stop)
         yield self.public_step(file_path)
 
-    def added_step(self, file_path: Path | None) -> Step:
-        """Search the catalogs that the user added. Without a file, all schemas count."""
+    def computer_steps(self, file_path: Path | None) -> Iterator[Step]:
+        """Search what only this computer has. Without a file, all schemas count.
+
+        No other place says what belongs to it. A local copy of a schema does not: it has
+        the content of an address, and links no file to it.
+
+        Yields:
+            The schema that is saved for the file, and then those of the added catalogs.
+        """
+        if file_path and (saved := self.user_association(file_path)):
+            yield replace(named_step(saved), only_here=True)
         known = [
             known
             for uri, catalog in self.load_custom_catalogs().items()
@@ -612,7 +598,7 @@ class SchemaManager:
         ]
         problems = self.catalog_problems.items()
         missed = {uri: why for uri, why in problems if uri != SCHEMA_STORE_CATALOG_URL}
-        return Step(known, missed=missed)
+        yield Step(known, missed=missed, only_here=True)
 
     def public_step(self, file_path: Path | None) -> Step:
         """Search editor extensions and Schema Store. Without a file, all schemas count."""
@@ -701,14 +687,7 @@ class SchemaManager:
         """Get the cache path for a catalog URL."""
         if url == SCHEMA_STORE_CATALOG_URL:
             return self.catalog_path
-        return self.get_cache_path_for_url(url)
-
-    def get_cache_path_for_url(self, url: str) -> Path:
-        """Get the cache path for a schema URL."""
-        # Many schemas share a filename such as schema.json, so the URL's hash
-        # keeps them apart.
-        stem = Path(schema_filename(url)).stem[:MAX_CACHE_STEM_CHARS]
-        return self.cache_dir / f"{stem}-{digest(url)}.json"
+        return download_path(self.cache_dir, url)
 
     def write_cache(self, path: Path, content: Schema | None) -> None:
         """Write to the cache. A cache that cannot be written only costs a refetch."""
@@ -729,7 +708,7 @@ class SchemaManager:
         Raises:
             UnusableSchemaError: If the fetch fails and no cache exists.
         """
-        cache_path = self.get_cache_path_for_url(url)
+        cache_path = download_path(self.cache_dir, url)
         schema = self.fetch_schema(url)
 
         # A failed fetch may still leave a stale copy to use
@@ -743,14 +722,14 @@ class SchemaManager:
         session_path.write_bytes(dump_json(schema).encode())
         return session_path
 
-    def fetch_schema(self, url: str, *, linked: bool = False) -> Schema:
+    def fetch_schema(self, url: str) -> Schema:
         """Fetch a schema from a URL, using cache if available.
+
+        A local copy does not count here. For a schema that another one links to, it can
+        belong to another project, and nothing would tell the user.
 
         Args:
             url: Address of the schema.
-            linked: Whether another schema links to it. Then the local copies of
-                editors and of the user are not used: they can belong to another
-                project, and nothing would tell the user.
 
         Returns:
             Parsed schema dict.
@@ -758,25 +737,16 @@ class SchemaManager:
         Raises:
             UnusableSchemaError: If the fetch fails and no cache exists.
         """
-        cache_path = self.get_cache_path_for_url(url)
-        if linked:
-            # The other file can hold a local copy
-            cache_path = cache_path.with_name(f"linked-{cache_path.name}")
-        # What a path or a name finds on this machine can change at any time
-        if is_url(url) and is_cache_valid(cache_path):
+        if not is_url(url):
+            raise UnusableSchemaError("it is not a URL, and there is no such file")
+        cache_path = download_path(self.cache_dir, url)
+        if is_cache_valid(cache_path):
             try:
                 cached: Schema = load_json(cache_path.read_bytes())
             except (OSError, ValueError):
                 pass
             else:
                 return cached
-
-        ide_schema = None if linked else fetch_from_ide_cache(url)
-        if ide_schema is not None:
-            self.write_cache(cache_path, ide_schema)
-            return ide_schema
-        if not is_url(url):
-            raise UnusableSchemaError("it is not a URL, and there is no such file")
 
         try:
             schema = download_unless_failed(url, self.failed_downloads)

@@ -30,6 +30,7 @@ from mcp_json_yaml_toml.schemas.catalog_files import (
 from mcp_json_yaml_toml.schemas.git_files import (
     ON_THIS_COMPUTER,
     PREFIX,
+    checked_address,
     parse_git_address,
     together,
 )
@@ -40,7 +41,7 @@ from mcp_json_yaml_toml.schemas.loading import (
     normalize_schema_url,
     resolve_reference,
 )
-from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
+from mcp_json_yaml_toml.schemas.models import SchemaInfo, Stop, UnusableSchemaError
 from mcp_json_yaml_toml.schemas.own_files import read_own_files
 from mcp_json_yaml_toml.schemas.shared_folders import distrust, is_repository
 
@@ -77,14 +78,16 @@ class Step:
     Attributes:
         known: The schemas that fit the file, or all schemas if no file is given.
         unread: The places of schemas that cannot be read, each with its problem.
-        turns_off: Whether the file says that it has no schema.
+        stop: Why no later step counts, although this one has no schema.
         missed: Why each list of schemas that could not be loaded is missing, by its URL.
+        only_here: Whether the step is about what only this computer has.
     """
 
     known: list[KnownSchema] = field(default_factory=list)
     unread: list[SchemaInfo] = field(default_factory=list)
-    turns_off: bool = False
+    stop: Stop | None = None
     missed: dict[str, str] = field(default_factory=dict)
+    only_here: bool = False
 
     def candidates(self) -> int:
         """Count the schemas that fit the file, each once."""
@@ -96,7 +99,8 @@ class Step:
         Returns:
             Several schemas if they fit equally. If a place of schemas that counts before
             all others cannot be read, that place, so that no schema further away takes
-            over.
+            over. Each is as ``checked_address`` returns it, which hides the login of a
+            Git address that must not be used.
         """
         if self.unread:
             return self.unread[:1]
@@ -105,18 +109,22 @@ class Step:
         for known in self.known:
             if known.fit == fit:
                 found.setdefault(normalize_schema_url(known.schema.url), known.schema)
-        return list(found.values())
+        return [checked_address(schema) for schema in found.values()]
 
 
 def decide(steps: Iterable[Step]) -> Step:
     """Get the first step that decides, and read no further step.
 
     Returns:
-        An empty step if none decides.
+        The step, with the lists that were missing on the way to it. If none decides, a
+        step with nothing else.
     """
-    return next(
-        (step for step in steps if step.unread or step.known or step.turns_off), Step()
-    )
+    missed: dict[str, str] = {}
+    for step in steps:
+        missed |= step.missed
+        if step.unread or step.known or step.stop:
+            return replace(step, missed=missed)
+    return Step(missed=missed)
 
 
 def each_once(schemas: list[SchemaInfo]) -> list[SchemaInfo]:
@@ -290,16 +298,35 @@ class Catalogs:
 
     def next_places(self, level: Level) -> list[SchemaInfo]:
         """Get the catalogs that those of a level extend for the file, each once."""
+        found: dict[tuple[str, str], SchemaInfo] = {}
+        for place, side in self.with_sides(level):
+            for extended in extended_by(place, side, level.name):
+                found.setdefault((extended.url, extended.follows), extended)
+        return list(found.values())
+
+    def with_sides(self, level: Level) -> list[tuple[SchemaInfo, SideFile]]:
+        """Get the catalogs of a level that a side file is for, each with that file."""
         catalogs = [
             catalog
             for catalog in level.catalogs
             if can_extend(catalog.place) and not catalog.place.problem
         ]
-        found: dict[tuple[str, str], SchemaInfo] = {}
-        for catalog, side in zip(catalogs, self.sides(catalogs), strict=True):
-            for place in extended_by(catalog.place, side, level.name):
-                found.setdefault((place.url, place.follows), place)
-        return list(found.values())
+        sides = self.sides(catalogs)
+        return [(c.place, side) for c, side in zip(catalogs, sides, strict=True)]
+
+    def find_stop(self) -> Stop | None:
+        """Find the side file that lets no public schema count for the file, if any."""
+        for level in self.levels():
+            for place, side in self.with_sides(level):
+                fit, pattern = best_fit(level.name, side.explicit_only, match_from_top)
+                if fit:
+                    return Stop(
+                        place.source,
+                        f"explicitOnly in {written_in(side.url)} has the pattern "
+                        f"{pattern}, so no schema from a public list or an editor "
+                        "extension counts",
+                    )
+        return None
 
     def sides(self, catalogs: list[Catalog]) -> list[SideFile]:
         """Get the side files of catalogs. Each is read once in a search."""

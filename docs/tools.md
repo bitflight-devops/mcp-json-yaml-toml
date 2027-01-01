@@ -103,7 +103,7 @@ The `result` is text with one line for each path:
 
 JSON cannot hold both of a repeated key, or a list as a key. If a YAML file of up to 100 kB has such keys, the `advisory` names the first five and counts the rest. They can be outside the part at the `key_path`.
 
-An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, the outline has as many of its keys as fit. Of an object with more than 300 keys, it names 10.
+An outline has less than 10,000 characters. If it would be longer, it leaves out the deepest parts. The `advisory` then says so, and gives a `key_path` for a second call that shows one of those parts. If the object itself is too wide, or if its entries are alike and the `key_path` leads to it, the outline has as many of its keys as fit. Of other objects whose entries are alike, it names 10 keys.
 
 ### Key paths
 
@@ -136,18 +136,18 @@ The same rules apply to JSON, YAML, and TOML:
 
 The replies of `data` and `validate` name the schema of the file, and where the link between the two is written:
 
-| Field         | Meaning                                                                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`, `url` | The schema. For one in a Git repository, the URL has the full commit                                                                                        |
-| `source`      | [What links the file to it](schema-choice.md#where-the-link-to-a-schema-is-written), such as `project` or `schemastore`                                     |
-| `implied`     | `true` if only a pattern from a public list or an extension links the two, so that it can be [the wrong schema](schema-choice.md#the-order)                 |
-| `named_by`    | The place to correct: the path of a file, the address of a catalog, or the ID of an extension                                                               |
-| `extended_by` | The [side file](schema-choice.md#schemas-in-other-repositories) that brought in the catalog of `named_by`, if the project does not have that catalog itself |
-| `pattern`     | The pattern that fits the file                                                                                                                              |
-| `description` | What the catalog says about the schema                                                                                                                      |
-| `follows`     | The tag or branch that led to the commit in `url`, or `HEAD` for the default branch                                                                         |
-| `file`        | The file that has the address in `url`: a [file of the project](schema-choice.md#schema-files-of-a-project), or one in another repository, with its commit  |
-| `problem`     | Why the schema cannot be used, if the server knows that already                                                                                             |
+| Field         | Meaning                                                                                                                                                                                                              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`, `url` | The schema. For one in a Git repository, the URL has the full commit                                                                                                                                                 |
+| `source`      | [What links the file to it](schema-choice.md#where-the-link-to-a-schema-is-written), such as `project` or `schemastore`                                                                                              |
+| `implied`     | `true` if only a pattern from a public list or an extension links the two, so that it can be [the wrong schema](schema-choice.md#the-order)                                                                          |
+| `named_by`    | The place to correct: the path of a file, the address of a catalog, or the ID of an extension                                                                                                                        |
+| `extended_by` | The [side file](schema-choice.md#schemas-in-other-repositories) that brought in the catalog of `named_by`, if the project does not have that catalog itself                                                          |
+| `pattern`     | The pattern that fits the file                                                                                                                                                                                       |
+| `description` | What the catalog says about the schema                                                                                                                                                                               |
+| `follows`     | The tag or branch that led to the commit in `url`, or `HEAD` for the default branch                                                                                                                                  |
+| `file`        | The file that has the address in `url`: a [file of the project](schema-choice.md#schema-files-of-a-project), one in another repository, with its commit, or a [local copy](schema-choice.md#local-copies-of-schemas) |
+| `problem`     | Why the schema cannot be used, if the server knows that already                                                                                                                                                      |
 
 A field that has no value is left out.
 
@@ -168,9 +168,9 @@ Checks a file against its schema, and manages which schema a file has.
 | [`scan`](#scan)                 | Searches directories for schemas, and saves those with some   | `search_paths`                                 |
 | [`list`](#list)                 | Shows the saved settings                                      | Nothing                                        |
 
-Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server already has](schema-choice.md#local-copies-of-schemas).
+Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server downloaded](schema-choice.md#local-copies-of-schemas).
 
-The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only against a schema that the call names. The message says which file to correct or delete.
+The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If that file is broken, `list` and the actions that save fail, and `validate` checks a file only if the call, the file, or the project names its schema. For other files, the message says which file to correct or delete.
 
 ### `validate`
 
@@ -194,26 +194,30 @@ Without a schema in the call, the server [finds the schema of the file](schema-c
 
 The reply keeps two results apart:
 
-| Field                  | Meaning                                                                                                                                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `parses`               | `true` or `false`                                                                                                                                                                                                                              |
-| `parse_error`          | Why the file does not parse                                                                                                                                                                                                                    |
-| `schema_check`         | `valid`, `invalid`, or `not checked`                                                                                                                                                                                                           |
-| `note`                 | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                                                                                                |
-| `schema_message`       | The errors, or why the file was not checked. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                             |
-| `schema_info`          | The [schema that was used](#schema_info)                                                                                                                                                                                                       |
-| `not_searched`         | Only for an implied schema: the lists of schemas that could not be loaded, each with the reason. They can have another schema for the file.                                                                                                    |
-| `old_copies_used`      | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one                                                                  |
-| `unknown_keys`         | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                                                                                              |
-| `catalogs_not_trusted` | The catalogs of [other users of the computer](schema-choice.md#project-schema-associations) that do not count unless a side file names them, each with the reason. Only if there is one                                                        |
-| `catalogs_not_read`    | Shared catalogs that could [say where the schema is](schema-choice.md#sources-where-the-schemas-with-an-address-are), and folders of shared catalogs that could have it, if they could not be read, each with the reason. Only if there is one |
-| `schema_file`          | The file with the schema                                                                                                                                                                                                                       |
-| `schema_files`         | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                                                                                     |
-| `document_results`     | For a YAML file with several documents, the `schema_check` of each one                                                                                                                                                                         |
-| `schemas_found`        | Only if no single schema fits: how many do, `0` or more than one                                                                                                                                                                               |
+| Field                          | Meaning                                                                                                                                                                                                                                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `parses`                       | `true` or `false`                                                                                                                                                                                                                                                                          |
+| `parse_error`                  | Why the file does not parse                                                                                                                                                                                                                                                                |
+| `schema_check`                 | `valid`, `invalid`, or `not checked`                                                                                                                                                                                                                                                       |
+| `note`                         | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                                                                                                                                            |
+| `schema_message`               | The errors, or why the file was not checked. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                                                                         |
+| `schema_info`                  | The [schema that was used](#schema_info)                                                                                                                                                                                                                                                   |
+| `not_searched`                 | Only for an implied schema: the lists of schemas that could not be loaded, each with the reason. They can have another schema for the file.                                                                                                                                                |
+| `old_copies_used`              | The [other repositories](schema-choice.md#schemas-in-other-repositories) that could not be refreshed, each with the commit that was used and the reason. Only if there is one                                                                                                              |
+| `unknown_keys`                 | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                                                                                                                                          |
+| `catalogs_not_trusted`         | The catalogs of [other users of the computer](schema-choice.md#project-schema-associations) that do not count unless a side file names them, each with the reason. Only if there is one                                                                                                    |
+| `catalogs_not_read`            | Shared catalogs that could [say where the schema is](schema-choice.md#sources-where-the-schemas-with-an-address-are), and folders of shared catalogs that could have it, if they could not be read, each with the reason. Only if there is one                                             |
+| `only_on_this_computer`        | The address of the schema, if only this computer assigns it to the file, with where that is: `saved for this file` for a user schema association, or the [catalog that you added](schema-choice.md#catalogs-that-you-add). The command [`check`](commit-hook.md) leaves the assignment out |
+| `copies_only_on_this_computer` | The [local copy](schema-choice.md#what-a-reply-says-about-a-copy) that gave the schema its content, with the address of the schema, if only this computer has the copy. The command [`check`](commit-hook.md) leaves the copy out                                                          |
+| `copies_from_cache_dirs`       | The same for a copy in a directory from [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas), which `check` uses too                                                                                                                                                    |
+| `schema_file`                  | The file with the schema                                                                                                                                                                                                                                                                   |
+| `schema_files`                 | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                                                                                                                                 |
+| `document_results`             | For a YAML file with several documents, the `schema_check` of each one                                                                                                                                                                                                                     |
+| `schemas_found`                | Only if no single schema fits: how many do, `0` or more than one                                                                                                                                                                                                                           |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - If a shared catalog cannot be used, `schema_info` has its address, and `named_by` is the side file that names it.
+- If a side file lets [no implied schema](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count for the file, and the file has no explicit one, `schema_message` names the side file and the pattern.
 - For the [side file](schema-choice.md#schemas-in-other-repositories) itself, `schema_info` has the schema of the server, and `schema_message` lists the catalogs and folders that it names and that could not be read.
 - A file with several documents is `invalid` if one document is.
 - `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
@@ -268,11 +272,12 @@ With a file alone, `find` reads the [other Git repositories](schema-choice.md#sc
 | Field                                                     | Meaning                                                                                                                                                                                                                                                                      |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schemas`                                                 | Up to 10 schemas that somebody chose for a project or for this computer, and up to 10 public ones, with the same fields as [`schema_info`](#schema_info). `used` marks the one that the file has. `files` has up to 5 patterns, if there are more than the one in `pattern`. |
-| `message`                                                 | Why the file has none of the schemas that fit it, such as two that fit equally                                                                                                                                                                                               |
+| `message`                                                 | Why the file has none of the schemas that fit it, such as two that fit equally, or a side file that lets [no implied schema](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count                                                                          |
 | `not_listed`, `more_names`                                | How many more there are, and the names of the first 100 of them                                                                                                                                                                                                              |
 | `not_searched`                                            | The places that could not be read, each with the reason. They can have more schemas.                                                                                                                                                                                         |
 | `old_copies_used`, `unknown_keys`, `catalogs_not_trusted` | As in the reply of [`validate`](#validate)                                                                                                                                                                                                                                   |
 | `catalogs_not_read`                                       | As in the reply of [`validate`](#validate)                                                                                                                                                                                                                                   |
+| `copies_only_on_this_computer`, `copies_from_cache_dirs`  | As in the reply of [`validate`](#validate), for each schema in `schemas`                                                                                                                                                                                                     |
 | `next`                                                    | The calls that show a schema, list all schemas of the project, and save one, and the entry that gives the file a schema in the project's catalog, with what would keep that entry from having an effect. For a shared schema also where an edit counts for all projects      |
 
 `implied` is missing for a schema that nothing links to the file.
@@ -294,6 +299,8 @@ A file can pass the check of a wrong schema, so read what the schema is for befo
 `schema_name` is the exact name of a schema that [`find`](#find) can list for the file. If several schemas have the name, nothing is saved, and the message lists their URLs. If a place could not be read, the reply names it in `not_searched`, because it can have another schema with the name. If the schema is in another Git repository, the association follows the tag or branch that the project's catalog names. For any other schema, pass its `schema_url`. That can also be a `file://` URL.
 
 If you pass a name, nothing is saved for a schema that the server can tell is unusable without a download, such as a file that is missing. A schema that has to be downloaded is saved without a try, because the download can fail now and work later. `validate` then says whether it works.
+
+The schema counts [on this computer only](schema-choice.md#the-order), and only while neither the file nor the project names a schema for the file. If one of them does, the association is saved all the same, and `message` says that it has no effect, and what counts first.
 
 ### `disassociate`
 
@@ -329,7 +336,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory. A copy that you add, edit, or delete there counts at the next check.
+[Local copies of schemas](schema-choice.md#local-copies-of-schemas) says when the server uses a schema from such a directory. A copy that you add, edit, or delete there counts at the next check. The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out.
 
 ### `scan`
 
@@ -341,7 +348,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 }
 ```
 
-`max_depth` is 5 by default. `scan` finds each directory that is named `schemas` or `jsonSchemas`, or that has a `catalog.json` or a file ending in `.schema.json`. The reply lists them in `discovered_dirs`. In a folder such as `/tmp`, where everyone can add files, it leaves out what belongs to another user, and the folder itself. `dirs_not_trusted` names each of these, with the reason. If you name such a directory in `search_paths`, it counts, unless everyone can add files to it. The server then looks in them, except in its own cache, for [local copies of schemas](schema-choice.md#local-copies-of-schemas). Name all directories in one call, because each scan replaces the result of the last one.
+`max_depth` is 5 by default. `scan` finds each directory that is named `schemas` or `jsonSchemas`, or that has a `catalog.json` or a file ending in `.schema.json`. The reply lists them in `discovered_dirs`. In a folder such as `/tmp`, where everyone can add files, it leaves out what belongs to another user, and the folder itself. `dirs_not_trusted` names each of these, with the reason. If you name such a directory in `search_paths`, it counts, unless everyone can add files to it. The server then looks in them, except in its own cache, for [local copies of schemas](schema-choice.md#local-copies-of-schemas). The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out. Name all directories in one call, because each scan replaces the result of the last one.
 
 ### `list`
 

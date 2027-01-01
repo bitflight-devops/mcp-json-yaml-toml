@@ -16,11 +16,10 @@ from referencing import Resource
 from referencing.jsonschema import DRAFT202012
 
 from mcp_json_yaml_toml.backends.base import YQBinaryNotFoundError
-from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.schemas.config_file import change_config, load_config
-from mcp_json_yaml_toml.schemas.manager import name_problems
+from mcp_json_yaml_toml.schemas.manager import download_path, name_problems
 from mcp_json_yaml_toml.server import data, data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
 from mcp_json_yaml_toml.services.schema_validation import read_validator
@@ -181,7 +180,8 @@ def test_schema_cache_when_urls_share_filename_then_keeps_them_apart(
 
     answer_http(mocker, respond)
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.local_copies.get_ide_schema_locations",
+        return_value=[],
     )
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     titles = []
@@ -211,7 +211,8 @@ def test_schema_manager_when_cache_is_not_writable_then_still_returns_schema(
     config.write_text('{"$schema": "https://one.example/rules.json"}', encoding="utf-8")
     answer_http(mocker, lambda _url: httpx.Response(200, json={"title": "ok"}))
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.local_copies.get_ide_schema_locations",
+        return_value=[],
     )
 
     manager = SchemaManager(cache_dir=blocker / "cache")
@@ -233,7 +234,8 @@ def test_schema_manager_when_url_has_long_filename_then_caches_schema(
     )
     answer_http(mocker, lambda _url: httpx.Response(200, json={"title": "ok"}))
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.local_copies.get_ide_schema_locations",
+        return_value=[],
     )
 
     manager = SchemaManager(tmp_path / "cache")
@@ -278,7 +280,8 @@ def test_ide_index_when_extension_installed_later_then_finds_its_schema(
 def schemas_unavailable(mocker: MockerFixture) -> None:
     answer_http(mocker, refuse_connection)
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.local_copies.get_ide_schema_locations",
+        return_value=[],
     )
 
 
@@ -307,7 +310,8 @@ def test_validate_when_schema_server_answers_without_json_then_says_so(
     """A login page in place of the schema and the catalog is not taken for them."""
     answer_http(mocker, lambda _url: httpx.Response(200, content=body))
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.local_copies.get_ide_schema_locations",
+        return_value=[],
     )
     with_schema = tmp_path / "app.json"
     with_schema.write_text('{"$schema": "https://portal.example/a.json", "port": 1}')
@@ -610,16 +614,11 @@ def test_add_catalog_when_it_cannot_be_loaded_then_says_so(
         ("https://c.example/@scope/a@1/c.json", "https://c.example/@scope/a@1/c.json"),
     ],
 )
-def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
-    tmp_path: Path,
-    mocker: MockerFixture,
-    capsys: pytest.CaptureFixture[str],
-    address: str,
-    shown: str,
+def test_catalog_when_its_address_has_a_secret_then_no_reply_shows_it(
+    tmp_path: Path, mocker: MockerFixture, address: str, shown: str
 ) -> None:
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    mocker.patch("mcp_json_yaml_toml.check.schema_manager", manager)
     path = tmp_path / "a.json"
     path.write_text("{}", encoding="utf-8")
 
@@ -627,9 +626,8 @@ def test_catalog_when_its_address_has_a_secret_then_no_reply_or_output_shows_it(
     checked = data_schema("validate", str(path))["schema_message"]
     searched = data_schema("find", schema_name="x")["not_searched"]
     listed = str(data_schema("list")["config"])
-    check_files([str(path)])
 
-    for text in (added, checked, searched, listed, capsys.readouterr().out):
+    for text in (added, checked, searched, listed):
         assert shown in text
         assert "hunter2" not in text
 
@@ -1215,7 +1213,8 @@ def catalog_tools(tmp_path: Path, mocker: MockerFixture) -> None:
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
     mocker.patch(
-        "mcp_json_yaml_toml.schemas.manager.get_ide_schema_locations", return_value=[]
+        "mcp_json_yaml_toml.schemas.local_copies.get_ide_schema_locations",
+        return_value=[],
     )
 
 
@@ -1446,7 +1445,7 @@ def test_validate_when_cached_schema_cannot_be_read_then_says_so(
     url = "https://a.example/s.json"
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    unreadable = manager.get_cache_path_for_url(url)
+    unreadable = download_path(manager.cache_dir, url)
     unreadable.mkdir(parents=True)
     changed = time.time() - days_old * 86400
     os.utime(unreadable, (changed, changed))
@@ -1502,7 +1501,7 @@ def test_validate_when_cached_schema_is_damaged_then_downloads_it_again(
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
     url = "https://a.example/s.json"
-    damaged = manager.get_cache_path_for_url(url)
+    damaged = download_path(manager.cache_dir, url)
     damaged.parent.mkdir()
     damaged.write_text('{"prop', encoding="utf-8")
     config = tmp_path / "app.json"

@@ -34,6 +34,7 @@ from mcp_json_yaml_toml.schemas.git_files import (
     replace_damaged,
     run_git,
 )
+from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.schemas.own_files import read_address
 from mcp_json_yaml_toml.server import data_schema
@@ -1055,7 +1056,7 @@ def test_fetch_when_it_had_little_time_then_the_next_check_tries_again(
 
 @pytest.mark.parametrize(
     ("seconds", "then"),
-    [(6.5, "$.id: 7 is not of type 'string'"), (1.5, "the Git server took too long")],
+    [(6.5, "$.id: 7 is not of type 'string'"), (2, "the Git server took too long")],
 )
 def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_tries_again(
     host: GitHost,
@@ -1067,7 +1068,8 @@ def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_
     host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
     write(host.settings, f"{SETTINGS}{NO_ANSWER}")
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.QUICK_FETCH_SECONDS", 1)
+    # The fetch gets what is left of this, and a slow computer needs some before it
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.QUICK_FETCH_SECONDS", 2)
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", seconds)
 
     after_edit = hook_report(shop)
@@ -1448,7 +1450,10 @@ def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 1.6)
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.git_files.FILES_TOGETHER", 1)
 
-    messages = [validate(shop)["schema_message"] for _ in range(6)]
+    messages = []
+    for _ in range(6):
+        messages.append(validate(shop)["schema_message"])
+        wait(61)  # Otherwise a stall of the server would fail the checks after it too
 
     assert messages[0] == "$.id: 7 is not of type 'string'"
     assert messages[-1] == "$.id: 7 is not of type 'null'"
@@ -2988,12 +2993,12 @@ def test_associate_when_a_repository_does_not_answer_then_says_that_it_was_not_s
     host: GitHost, shop: Path
 ) -> None:
     extend_two(host, shop)
-    path = str(shop / "data/orders/a.json")
+    name = "data/other.json"
 
-    saved = data_schema("associate", path, schema_name="Order")
+    saved = data_schema("associate", write(shop / name, "{}"), schema_name="Order")
 
     assert f"git+{HOST}/billing.git#HEAD:" in saved["not_searched"]
-    assert validate(shop)["schema_info"]["source"] == "user"
+    assert validate(shop, name)["schema_info"]["source"] == "user"
 
 
 @pytest.mark.parametrize("pin", [in_the_file, by_the_user])
@@ -3010,7 +3015,7 @@ def test_associate_when_the_file_is_pinned_to_a_commit_then_the_name_still_follo
     assert saved["schema_url"] == f"git+{HOST}/orders.git#v1:{path}"
 
 
-def test_find_when_the_user_assigned_a_shared_schema_then_the_user_is_its_source(
+def test_find_when_the_user_assigned_a_shared_schema_then_the_project_is_its_source(
     host: GitHost, shop: Path
 ) -> None:
     extend_two(host, shop)
@@ -3021,7 +3026,7 @@ def test_find_when_the_user_assigned_a_shared_schema_then_the_user_is_its_source
 
     [order] = found["schemas"]
     assert order["used"]
-    assert order["source"] == validate(shop)["schema_info"]["source"] == "user"
+    assert order["source"] == validate(shop)["schema_info"]["source"] == "shared"
 
 
 def test_find_when_two_side_files_name_a_silent_repository_then_says_why_none_is_used(
@@ -3197,7 +3202,7 @@ def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still
     extend(shop, {"catalog": "../shared/catalog.json", "files": ["x/**"]})
     url = "https://example.com/own.json"
     write(shop / file, json.dumps({"$id": url}))
-    write(manager.get_cache_path_for_url(url), id_is("string"))
+    write(download_path(manager.cache_dir, url), id_is("string"))
     associate(shop, entry("Own", url, "data/**"))
 
     assert validate(shop)["schema_check"] == "invalid"

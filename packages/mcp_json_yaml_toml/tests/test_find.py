@@ -111,9 +111,9 @@ def test_find_when_places_of_each_kind_name_a_schema_then_the_nearest_is_first(
     found = find(path)["schemas"]
 
     assert [(schema["source"], schema["implied"]) for schema in found] == [
-        ("user", False),
         ("content", False),
         ("project", False),
+        ("user", False),
         ("added", False),
         ("schemastore", True),
         ("ide", True),
@@ -444,17 +444,8 @@ def test_find_when_folders_have_catalogs_then_the_entry_is_for_the_nearest_one(
     assert "notes" not in step
 
 
-def by_the_user(project: Path) -> None:
-    data_schema("associate", str(project / MANIFEST), schema_url=f"{STORE}/user.json")
-
-
 def in_the_file(project: Path) -> None:
     write(project / MANIFEST, f'{{"$schema": "{STORE}/in-file.json"}}')
-
-
-def by_both(project: Path) -> None:
-    by_the_user(project)
-    write(project / MANIFEST, f'{{"$schema": "{STORE}/user.json"}}')
 
 
 def in_an_equal_entry(project: Path) -> None:
@@ -464,9 +455,7 @@ def in_an_equal_entry(project: Path) -> None:
 @pytest.mark.parametrize(
     ("assign", "source", "words"),
     [
-        (by_the_user, "user", ['action="disassociate"']),
         (in_the_file, "content", ["The file names its schema itself"]),
-        (by_both, "user", ["The file names its", 'action="disassociate"']),
         (in_an_equal_entry, None, ["as a new one: Equal (**/x/*.json). While two"]),
     ],
 )
@@ -569,6 +558,7 @@ def test_associate_when_two_names_lead_to_one_schema_then_each_of_them_works(
     saved = data_schema("associate", str(project / MANIFEST), schema_name=name)
 
     assert saved["schema_url"] == f"{STORE}/web.json"
+    write(project / MANIFEST, "{}")
     assert schema_info(project / MANIFEST)["source"] == "user"
 
 

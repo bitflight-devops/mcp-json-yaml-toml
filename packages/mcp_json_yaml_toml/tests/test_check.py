@@ -7,11 +7,16 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+import httpx
 import pytest
 
 from mcp_json_yaml_toml.check import check_files
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 pytestmark = pytest.mark.integration
 
@@ -191,12 +196,16 @@ def test_check_when_one_of_several_files_is_wrong_then_fails_and_counts_all(
 
 
 def test_check_when_a_list_of_schemas_is_gone_then_says_that_schemas_can_be_missing(
-    manager: SchemaManager, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    manager: SchemaManager, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    uri = manager.add_custom_catalog("team", (tmp_path / "gone.json").as_uri())
+    manager.catalog_path.unlink()
+    mocker.patch(
+        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("offline")
+    )
 
     assert check_files(["plain.toml", "implied.yaml"]) == 0
-    assert capsys.readouterr().out.count(uri) == 1
+    missing = f"so some can be missing: {SCHEMA_STORE_CATALOG_URL}: offline\n"
+    assert capsys.readouterr().out.count(missing) == 1
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse the name")

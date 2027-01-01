@@ -25,7 +25,7 @@
           "files": {
             "description": "Patterns of the files that the catalog counts for. They start in the folder that holds .schemas, in the project whose file is checked. Without this key, the catalog counts for all files.",
             "type": "array",
-            "items": { "type": "string" },
+            "items": { "$ref": "#/$defs/files" },
             "minItems": 1
           }
         },
@@ -56,10 +56,20 @@
         }
       },
       "uniqueStarts": true
+    },
+    "explicitOnly": {
+      "description": "Patterns of the files for which no schema from a public list or an editor extension counts. A schema that somebody assigned to such a file still counts. The patterns start in the folder that holds .schemas, in the project whose file is checked, also if the side file of a shared catalog has them.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/files" }
     }
   },
   "additionalProperties": false,
   "$defs": {
+    "files": {
+      "description": "A pattern of files. One that ends in a slash fits no file. data/** stands for all files in the folder data and in the folders below it.",
+      "type": "string",
+      "pattern": "[^/]$"
+    },
     "catalog": {
       "description": "An address in another Git repository, or a path in the same repository, which starts in the folder of this file. A path that ends in .json leads to a catalog. Any other path leads to a folder, and .schemas/catalog.json in it is the catalog. An address without a path leads to the top folder of its repository.",
       "if": {

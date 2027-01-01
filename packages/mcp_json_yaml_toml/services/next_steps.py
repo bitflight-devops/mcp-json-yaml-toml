@@ -88,7 +88,8 @@ def next_steps(
     needs_file = "" if file.exists() else "Once the file exists: "
     steps["assign_on_this_computer"] = (
         f'{needs_file}data_schema with action="associate", this file_path, and the '
-        "url of a schema as schema_url"
+        "url of a schema as schema_url. It has no effect while the file or the project "
+        "names a schema for the file, and the command check leaves it out"
     )
     steps |= version
     steps["check"] = (
@@ -120,15 +121,10 @@ def catalog_entry(
                     "a pattern stands for all .json files but a.json and b.json. If the "
                     "entry goes, its other files lose their schema"
                 )
-    if "content" in survey.sources or survey.turned_off:
+    if "content" in survey.sources:
         notes.append(
             "The file names its schema itself, and that counts before any entry. Change "
             "it there, or remove it"
-        )
-    if "user" in survey.sources:
-        notes.append(
-            "The user schema association of the file counts before any entry on this "
-            'computer, until data_schema with action="disassociate" removes it'
         )
     if "\\" in name.as_posix():
         notes.append(
