@@ -313,13 +313,14 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
     let tops: Map<str, u64> = Map.new()
     let fields: Map<str, u64> = Map.new()
     let candidates: Vec<Candidate> = []
+    let rows: Map<u64, u32> = Map.new()
     for o in all {
         let end = w.tape.after(o)
         let child = o + 1
         while child < end {
             let key = w.tape.key(child)
             if tops.lookup_bytes(key) is .None { tops.insert(std.bytes.to_str(key) ?? "", tops.len()) }
-            add_candidate(w.tape, child, [], mut fields, mut candidates)
+            add_candidate(w.tape, child, o, [], mut rows, mut fields, mut candidates)
             child = w.tape.after(child)
         }
     }
@@ -337,12 +338,22 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
         if c < n && c >= least && some.len() < MOST_FEATURES { dense.push(some.len().to_u32()); some.push(i.to_u32()) } else { dense.push(NONE) }
     }
     if some.is_empty() { return [] }
+    // `best_of` goes through all sets for each candidate, so only these features stay, by their place in `some`
+    let sets: Vec<u32> = []
+    let from: u64 = 0
+    for i in 0..n {
+        let end = f.ends[i].to_u64()
+        for j in from..end { let s = dense[f.sets[j].to_u64()]; if s != NONE { sets.push(s) } }
+        from = end
+        f.ends[i] = sets.len().to_u32()
+    }
+    f.sets = move sets
 
     // A text says most surely what an object is, and then what stands in the object itself
     for turn in [(1u64, true), (1, false), (2, true)] {
         let of_turn: Vec<Candidate> = []
         for c in candidates { if c.path.len() == turn.0 { of_turn.push(Candidate { path: c.path.clone(), fits: if turn.1 { c.texts } else { c.fits }, texts: c.texts }) } }
-        let found = best_of(w, all, of_turn, turn.1, f, dense, some, tops)
+        let found = best_of(w, all, of_turn, turn.1, f, some, tops, rows)
         if !found.is_empty() { return found }
     }
     []
@@ -351,8 +362,24 @@ priv fn choose(mut w: Work, objects: Vec<u32>) -> Vec<str> {
 /// A field that could tell kinds apart: how many objects have a short value there, and how many a text.
 priv struct Candidate { path: Vec<str>, fits: u64, texts: u64 }
 
-priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Map<str, u64>, mut candidates: Vec<Candidate>) {
+/// The key of a name of an object in `rows`, which has the first row with that name
+priv fn row_key(object: u64, name: [u8]) -> u64 { jyt.tape.mix(object, std.hash.xxh64(name, 1)) }
+
+/// What `Tape.find` gives for an object of the sample. That goes through all names before the field, and
+/// here each field is looked up in each object.
+priv fn find(rows: Map<u64, u32>, object: u64, path: Vec<str>) -> Option<u64> {
+    let at = object
+    for name in path {
+        let .Some(row) = rows.lookup(row_key(at, name)) else { return .None }
+        at = row.to_u64()
+    }
+    .Some(at)
+}
+
+priv fn add_candidate(t: jyt.tape.Tape, at: u64, object: u64, above: Vec<str>, mut rows: Map<u64, u32>, mut fields: Map<str, u64>, mut candidates: Vec<Candidate>) {
     let row = t.rows[at]
+    let key = row_key(object, t.key(at))
+    if rows.lookup(key) is .None { rows.insert(key, at.to_u32()) }
     if row.type is .List | .Null | .Leave { return }
     let path = above.clone()
     path.push(std.bytes.to_str(t.key(at)) ?? "")
@@ -360,7 +387,7 @@ priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Ma
         if path.len() > 1 { return }
         let end = t.after(at)
         let child = at + 1
-        while child < end { add_candidate(t, child, path, mut fields, mut candidates); child = t.after(child) }
+        while child < end { add_candidate(t, child, at, path, mut rows, mut fields, mut candidates); child = t.after(child) }
         return
     }
     if t.value(at).len > jyt.sample.SHORT { return }
@@ -372,7 +399,7 @@ priv fn add_candidate(t: jyt.tape.Tape, at: u64, above: Vec<str>, mut fields: Ma
 }
 
 /// The field that says most about the others, or nothing if none says enough.
-priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool, f: Features, dense: Vec<u32>, some: Vec<u32>, tops: Map<str, u64>) -> Vec<str> {
+priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool, f: Features, some: Vec<u32>, tops: Map<str, u64>, rows: Map<u64, u32>) -> Vec<str> {
     let n = all.len()
     let best: Vec<str> = []
     let best_saved: f64 = 0.0
@@ -386,7 +413,7 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
         let most = std.num.min(MOST_KINDS, n / 2)
         for o in all {
             let h: u64 = 0
-            if w.tape.find(o, c.path) is .Some(at) {
+            if find(rows, o, c.path) is .Some(at) {
                 let type = w.tape.rows[at].type
                 if type is .String || (!texts && type is .Number | .Boolean) { h = w.tape.hash(at) }
             }
@@ -397,7 +424,7 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
         if of.len() < n || groups.len() < 2 { continue }
         // The names beside a field that stands deeper count: they can differ with it
         let own = if c.path.len() > 1 { NONE } else { (tops.lookup_str(c.path[0]) ?? 0).to_u32() }
-        let t = Table.new(f, of, groups.len(), dense, some)
+        let t = Table.new(f, of, groups.len(), some.len())
         let saved = t.saved(w.logs, f, of.len(), some, own)
         // A field that stands in every object goes before one that some lack
         let whole = c.fits == n
@@ -416,8 +443,7 @@ priv fn best_of(w: Work, all: Vec<u64>, candidates: Vec<Candidate>, texts: bool,
 /// How many objects of each kind have each feature
 priv struct Table { wide: u64, sizes: Vec<u64>, cells: Vec<u32> }
 
-priv fn Table.new(f: Features, of: Vec<u32>, groups: u64, dense: Vec<u32>, some: Vec<u32>) -> Table {
-    let wide = some.len()
+priv fn Table.new(f: Features, of: Vec<u32>, groups: u64, wide: u64) -> Table {
     let sizes = Vec.filled<u64>(groups, 0)
     let cells = Vec.filled<u32>(groups * wide, 0)
     let from: u64 = 0
@@ -425,10 +451,7 @@ priv fn Table.new(f: Features, of: Vec<u32>, groups: u64, dense: Vec<u32>, some:
         let g = of[i].to_u64()
         sizes[g] += 1
         let end = f.ends[i].to_u64()
-        for j in from..end {
-            let s = dense[f.sets[j].to_u64()]
-            if s != NONE { cells[g * wide + s.to_u64()] += 1 }
-        }
+        for j in from..end { cells[g * wide + f.sets[j].to_u64()] += 1 }
         from = end
     }
     Table { wide, sizes: move sizes, cells: move cells }

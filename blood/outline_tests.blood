@@ -351,3 +351,9 @@ test "thousands of names that all kinds share, next to thousands of one kind, ta
     let a = told_soon("/a.jsonl", text, Ask { file: "", by: ".type" })?
     assert line(a.text, "select(.type == \"a\")").starts_with("2x; holds: .a0 .a1 ")
 }
+
+test "the field that tells kinds apart is found next to thousands of others in few steps" {
+    let text = ""
+    for i in 0..8u64 { text.push("{${fields("n", 3_500, "\"${i / 2 % 2}\"")},\"type\":\"${if i % 2 == 0 { "order\",\"total\":1" } else { "error\",\"code\":1" }}}\n") }
+    assert line(told_soon("/a.jsonl", text, Ask { file: "" })?.text, ".").contains("object, 8x; 2 kinds by .type, which is a guess")
+}
