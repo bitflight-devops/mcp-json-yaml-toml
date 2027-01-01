@@ -1329,9 +1329,16 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     assert new in validate(shop)["schema_info"]["url"]
 
 
-@pytest.mark.parametrize("added", [".schemas/other.json", SIDE_FILE])
+@pytest.mark.parametrize(
+    ("added", "others_checked"),
+    [(".schemas/other.json", 0), (".schemas/other.json", 1), (SIDE_FILE, 0)],
+)
 def test_refresh_when_it_ends_before_an_added_file_is_there_then_the_old_commit_counts(
-    host: GitHost, shop: Path, wait: Callable[[float], None], added: str
+    host: GitHost,
+    shop: Path,
+    wait: Callable[[float], None],
+    added: str,
+    others_checked: int,
 ) -> None:
     address = "https://schemas.example.com/order.json"
     files = {
@@ -1342,7 +1349,12 @@ def test_refresh_when_it_ends_before_an_added_file_is_there_then_the_old_commit_
     }
     old = host.publish("orders", files)
     extend(shop, f"git+{HOST}/orders.git")
-    before = validate(shop)
+    validate(shop)
+    write(shop / "other.json", "{}")
+    for _ in range(others_checked):
+        old = host.publish("orders", {})
+        wait(HOUR)
+        validate(shop, "other.json")
     new = host.publish("orders", {added: '{"extends": []}'})
     sent = let_it_send_once(host, shop)
     wait(HOUR)
@@ -1352,11 +1364,9 @@ def test_refresh_when_it_ends_before_an_added_file_is_there_then_the_old_commit_
     wait(61)
 
     assert sent.exists()
-    assert before["schema_message"] == "$.id: 7 is not of type 'string'"
-    assert result.pop("old_copies_used")[f"git+{HOST}/orders.git#HEAD"].startswith(
-        f"commit {old}, "
-    )
-    assert result == before
+    assert f"commit {old}, " in result["old_copies_used"][f"git+{HOST}/orders.git#HEAD"]
+    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert old in result["schema_info"]["file"]
     assert new in validate(shop)["schema_info"]["file"]
 
 

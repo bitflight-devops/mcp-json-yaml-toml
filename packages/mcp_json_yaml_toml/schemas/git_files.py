@@ -22,7 +22,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING, TypeVar
 from urllib.parse import quote, unquote, urlsplit
@@ -467,42 +467,21 @@ class GitFiles:
     ) -> dict[str, Path | None]:
         """Do what ``read_folder`` does, and keep the list for the next process."""
         copies = base / folder.ref
-        kept = copies / f"{digest(f'{folder.path}/{ending.pattern}')}{LIST}"
+        asked = FolderList(folder.path, ending.pattern, ending.flags)
         # A commit never changes, and on Windows each start of a program takes long
-        if listed := read_list(kept):
-            files = {
-                path: copies / n if n else None for path, n in listed.files.items()
-            }
-            if all(map(file_exists, filter(None, files.values()))):
-                return files
-        files = self.fetch_folder(base, folder, ending, deadline)
-        names = {path: copy.name if copy else "" for path, copy in files.items()}
-        listed = FolderList(folder.path, ending.pattern, ending.flags, names)
-        remember(kept, json.dumps(asdict(listed)).encode())
-        return files
-
-    def fetch_folder(
-        self, base: Path, folder: GitAddress, ending: re.Pattern[str], deadline: float
-    ) -> dict[str, Path | None]:
-        """Ask Git which files a folder of a commit has, and fetch what is missing."""
-        files: dict[str, Path | None] = {}
-        missing: dict[Path, str] = {}
-        listed = self.look(list_folder, base, folder, deadline)
-        for path, (mode, blob) in listed.items():
-            if not ending.search(path):
-                continue
-            if mode == LINK:
-                files[path] = None
-            elif mode not in NO_FILES:
-                copy = files[path] = base / folder.ref / copy_name(path)
-                if not file_exists(copy):
-                    missing[copy] = blob
-        if missing:
-            self.unless_failed(
-                str(folder),
-                lambda: keep_files(base, folder.ref, missing, deadline),
-                deadline,
-            )
+        listed = read_list(copies / asked.file_name)
+        files = listed.places(copies) if listed else {}
+        if not listed or not all(map(file_exists, filter(None, files.values()))):
+            there = self.look(list_folder, base, folder, deadline)
+            listed = asked.for_commit(there)
+            files = listed.places(copies)
+            if missing := missing_copies(copies, there, set(listed.files.values())):
+                self.unless_failed(
+                    str(folder),
+                    lambda: keep_files(base, folder.ref, missing, deadline),
+                    deadline,
+                )
+            listed.keep_in(copies)
         return files
 
     def look(
@@ -735,12 +714,31 @@ class FolderList:
     folder: str
     ending: str
     flags: int
-    files: dict[str, str]
+    files: dict[str, str] = field(default_factory=dict)
 
-    def takes(self, path: str) -> bool:
-        """Tell whether a file of a commit belongs in the list."""
-        is_here = posixpath.dirname(path) == self.folder
-        return is_here and bool(re.search(self.ending, path, self.flags))
+    @property
+    def file_name(self) -> str:
+        """The name of the file for the list. Commits have the same one for a folder."""
+        return f"{digest(f'{self.folder}/{self.ending}')}{LIST}"
+
+    def places(self, copies: Path) -> dict[str, Path | None]:
+        """Get the copy of each file, or None for a link."""
+        return {path: copies / n if n else None for path, n in self.files.items()}
+
+    def for_commit(self, there: dict[str, tuple[str, str]]) -> FolderList:
+        """Make the list of the same folder for what ``list_tree`` found in a commit."""
+        files = {
+            path: "" if mode == LINK else copy_name(path)
+            for path, (mode, _) in there.items()
+            if (mode == LINK or mode not in NO_FILES)
+            and posixpath.dirname(path) == self.folder
+            and re.search(self.ending, path, self.flags)
+        }
+        return replace(self, files=files)
+
+    def keep_in(self, copies: Path) -> None:
+        """Keep the list with the copies of a commit."""
+        remember(copies / self.file_name, json.dumps(asdict(self)).encode())
 
 
 def read_list(kept: Path) -> FolderList | None:
@@ -856,21 +854,39 @@ def keep_files_of(base: Path, old: str, new: str, deadline: float) -> None:
     if not old or old == new or not (base / old).is_dir():
         return
     copies = base / new
-    kept = list((base / old).iterdir())
-    was_read = {file.name.removesuffix(ABSENT) for file in kept}
-    folders = [
-        listed for file in kept if file.suffix == LIST and (listed := read_list(file))
-    ]
-    blobs = {}
     there = list_tree(git_folder(base, new), "-r", new, deadline=deadline)
+    kept = list((base / old).iterdir())
+    lists = [
+        listed.for_commit(there)
+        for file in kept
+        if file.suffix == LIST and (listed := read_list(file))
+    ]
+    wanted = {file.name.removesuffix(ABSENT) for file in kept}
+    wanted.update(*(listed.files.values() for listed in lists))
+    keep_files(base, new, missing_copies(copies, there, wanted), deadline)
+    for listed in lists:
+        listed.keep_in(copies)
+
+
+def missing_copies(
+    copies: Path, there: dict[str, tuple[str, str]], wanted: set[str]
+) -> dict[Path, str]:
+    """Find which files of a commit have no copy yet.
+
+    Args:
+        copies: The folder for the copies of the commit.
+        there: What ``list_tree`` found in it.
+        wanted: The names of the copies that count.
+
+    Returns:
+        The id of the content for each copy.
+    """
+    missing = {}
     for path, (mode, blob) in there.items():
-        copy = copies / copy_name(path)
-        is_wanted = copy.name in was_read or any(
-            folder.takes(path) for folder in folders
-        )
-        if is_wanted and mode not in NO_FILES and not file_exists(copy):
-            blobs[copy] = blob
-    keep_files(base, new, blobs, deadline)
+        name = copy_name(path)
+        if name in wanted and mode not in NO_FILES and not file_exists(copies / name):
+            missing[copies / name] = blob
+    return missing
 
 
 def digest(text: str) -> str:
