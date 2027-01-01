@@ -154,7 +154,9 @@ def test_outline_paths_when_yq_follows_them_then_it_finds_as_many_values(
 @pytest.mark.parametrize(
     ("program", "message"),
     [
-        pytest.param("no program", "has no outline program for", id="there is none"),
+        pytest.param(
+            "no program", "has no program that reads files for", id="there is none"
+        ),
         pytest.param(__file__, "could not be run", id="it cannot run"),
     ],
 )

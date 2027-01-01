@@ -7,14 +7,18 @@ from __future__ import annotations
 
 import datetime
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from mcp_json_yaml_toml.backends.core import CoreError, outline
+from mcp_json_yaml_toml.backends.core import (
+    CoreError,
+    RefusedError,
+    UnusableFileError,
+    outline,
+    show_schema,
+)
 from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format
-from mcp_json_yaml_toml.json_utils import dump_json
-from mcp_json_yaml_toml.key_paths import KeyPath, parse_key_path
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
     SchemaResponse,
@@ -27,12 +31,10 @@ from mcp_json_yaml_toml.services.schema_validation import (
     address_of,
     implied_note,
     no_schema_message,
-    read_schema,
     search_note,
     several_schemas_message,
     unchecked_schema_message,
 )
-from mcp_json_yaml_toml.services.union_errors import cut_middle
 from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
@@ -43,11 +45,10 @@ if TYPE_CHECKING:
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
 
-# What a schema says about itself comes beside an outline that fills most of a page
-MAX_ABOUT_CHARS = 1_000
-
-# A longer schema is shown as an outline. A page of one has as many at most.
-MAX_CHARS = 9_500
+OUTLINED = (
+    "This is an outline. To see a part, pass its key_path. schema_file has the whole "
+    "schema."
+)
 
 
 def get_server_info() -> ServerInfoResponse:
@@ -82,27 +83,26 @@ def get_schema(
         schema_manager: Finds and reads the schema.
         schema_url: The schema to show. A relative path starts in the folder of the file.
         key_path: The part of the schema to show.
-        page: The page to show, if the schema is so long that it is outlined.
+        page: The page to show, if the reply is an outline.
 
     Raises:
         InputError: If the key path is invalid, or leads to nothing in the schema.
     """
-    key = parsed_key_path(key_path or ".")
     found = schema_manager.find_schemas(path, schema_url)
-    response = read_found_schema(path, found, key, page, schema_manager)
+    response = show_found_schema(path, found, key_path, page, schema_manager)
     if note := search_note(found.notes):
         response.message = f"{response.message}\n{note}"
     return response
 
 
-def read_found_schema(
+def show_found_schema(
     path: Path,
     found: FoundSchemas,
-    key: KeyPath,
+    key_path: str | None,
     page: int,
     schema_manager: SchemaManager,
 ) -> SchemaResponse:
-    """Read the schema that was found for a file, or say why there is not one."""
+    """Show the schema that was found for a file, or say why there is not one."""
     schemas = found.schemas
     if len(schemas) != 1:
         message = (
@@ -115,8 +115,10 @@ def read_found_schema(
     [schema] = schemas
     try:
         schema_file = schema_manager.get_schema_path(schema)
-        content = read_schema(schema_file)
-    except UnusableSchemaError as e:
+        shown = show_schema(schema_file, key_path=key_path, page=page)
+    except RefusedError as e:
+        raise InputError(str(e)) from e
+    except (UnusableSchemaError, UnusableFileError) as e:
         note = implied_note(path, found)
         message = (
             f"The schema {address_of(schema)} cannot be shown: {e}"
@@ -124,77 +126,32 @@ def read_found_schema(
             else unchecked_schema_message(path, schema, str(e), note)
         )
         return SchemaResponse(success=False, file=str(path), message=message)
-    part = part_at(content, key)
-    shown = {"schema": part, "message": "Schema found"}
-    if len(dump_json(part)) > MAX_CHARS:
-        shown = outline_of_schema(schema_file, part, key, page)
-    return SchemaResponse(
+    except CoreError as e:
+        return SchemaResponse(
+            success=False,
+            file=str(path),
+            message=f"The schema cannot be shown, but schema_file has it. {e}",
+            schema_info=schema,
+            schema_file=str(schema_file),
+        )
+    response = SchemaResponse(
         success=True,
         file=str(path),
+        message="Schema found",
+        schema=shown.value,
+        title=shown.title,
+        description=shown.description,
         schema_info=schema,
         schema_file=str(schema_file),
-        **shown,
     )
-
-
-def outline_of_schema(
-    schema_file: Path, part: Any, key: KeyPath, page: int
-) -> dict[str, Any]:
-    """Describe a schema, or a part of one, that is too long for a reply."""
-    about = part if isinstance(part, dict) else {}
-    texts = {name: about.get(name) for name in ("title", "description")}
-    shown: dict[str, Any] = {
-        name: cut_middle(value, MAX_ABOUT_CHARS)
-        for name, value in texts.items()
-        if isinstance(value, str)
-    }
-    try:
-        found = outline(schema_file, key_path=key.text, page=page)
-    except CoreError as e:
-        # The caller can still read the file
-        return {
-            **shown,
-            "message": f"The schema is too long to show. schema_file has it. {e}",
-        }
-    return {
-        **shown,
-        "outline": found.text,
-        "page": found.page,
-        "pages": found.pages,
-        "message": (
-            "This is an outline, because the schema is long. To see a part, pass its "
-            "key_path. schema_file has the whole schema"
-        ),
-    }
-
-
-def part_at(schema: Any, key: KeyPath) -> Any:
-    """Get the part of a schema at a key path.
-
-    Raises:
-        InputError: If there is nothing.
-    """
-    part = schema
-    for name in key.parts:
-        try:
-            # A text has parts too, but no key path leads to them
-            children = part if isinstance(part, dict | list) else {}
-            part = children[int(name) if isinstance(children, list) else name]
-        except (LookupError, ValueError) as e:
-            raise InputError(f"The schema has nothing at '{key.text}'") from e
-    return part
-
-
-def parsed_key_path(key_path: str) -> KeyPath:
-    """Split a key path into its parts.
-
-    Raises:
-        InputError: If the text is not a key path.
-    """
-    try:
-        return parse_key_path(key_path)
-    except ValueError as e:
-        raise InputError(str(e)) from e
+    if outline := shown.outline:
+        response.outline, response.page, response.pages = (
+            outline.text,
+            outline.page,
+            outline.pages,
+        )
+        response.message = " ".join([OUTLINED, *outline.notes])
+    return response
 
 
 def get_structure(

@@ -1,0 +1,90 @@
+namespace jyt.schema
+
+/// What is shown of a schema that holds `text`: the part itself, the outline, or why there is neither
+priv fn seen(name: str, text: str, key_path: str = "", page: u64 = 1) -> str fails { std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write(name, std.bytes.of_str(text))?
+        try {
+            let s = show(jyt.outline.Ask { file: name.clone(), key_path: key_path.clone(), page })?
+            if s.outline is .Some(a) { "outline: ${s.title}|${s.description}|${a.text}${std.text.join(a.notes, " ")}" } else { s.value }
+        } catch {
+            Unusable { text } => "unusable: $text",
+            jyt.outline.Refused { text, .. } => "refused: $text",
+        }
+    }
+}
+
+test "a short schema is shown as JSON, whatever its format" {
+    assert seen("a.json", "{\"type\": \"object\", // why\n \"x\": [1.50, null, {}, [], true]}")? == "{\"type\":\"object\",\"x\":[1.50,null,{},[],true]}"
+    assert seen("a.yaml", "type: object\nrequired: [a, 'b\"']\n")? == "{\"type\":\"object\",\"required\":[\"a\",\"b\\\"\"]}"
+    assert seen("a.toml", "type = \"object\"\n[properties.a]\nminimum = 3\n")? == "{\"type\":\"object\",\"properties\":{\"a\":{\"minimum\":3}}}"
+    // A name without an extension says nothing, and most schemas are JSON
+    assert seen("a.schema", "{\"type\": \"object\" // why\n}")? == "{\"type\":\"object\"}"
+    assert seen("a.jsonl", "{\"type\": \"object\"}\n")? == "{\"type\":\"object\"}"
+    assert seen("a.json", "false")? == "false"
+}
+
+test "a key path leads to one part" {
+    let text = "{\"a\": {\"b c\": [10, 20, 30], \"0\": \"zero\"}, \"s\": \"text\"}"
+    assert seen("a.json", text, ".a[\"b c\"][1]")? == "20"
+    assert seen("a.json", text, "a['b c'][-1]")? == "30"
+    assert seen("a.json", text, ".a.0")? == "\"zero\""
+    assert seen("a.json", text, ".a[\"b c\"].2")? == "30"
+    assert seen("a.json", text, ".s")? == "\"text\""
+    assert seen("a.json", text, ".a[\"b c\"][3]")?.starts_with("refused: The schema has nothing at .a[\"b c\"][3].")
+    assert seen("a.json", text, ".a[\"b c\"][-4]")?.starts_with("refused: The schema has nothing at ")
+    assert seen("a.json", text, ".s.x")?.starts_with("refused: The schema has nothing at ")
+    assert seen("a.json", text, ".a[0]")?.starts_with("refused: The schema has nothing at ")
+    assert seen("a.json", text, ".a b")?.starts_with("refused: The key path .a b cannot be read: ")
+    // Each path of an outline is a key path, also one that fits several parts
+    assert seen("a.json", text, ".a[\"b c\"][]")?.contains(".a[\"b c\"][]  number, 3x")
+}
+
+test "a long part has an outline, and what it says about itself" {
+    let long = std.text.repeat("é", 1_200)
+    let names = std.text.join(["\"name $i\"" for i in 0..1_000], ", ")
+    let text = "{\"a\": {\"title\": \"A\", \"description\": \"<$long>\", \"enum\": [$names]}, \"b\": 1}"
+    let shown = seen("a.json", text, ".a")?
+    let half = std.text.repeat("é", 499)
+    assert shown.starts_with("outline: A|<$half [...] $half>|.a  object, 1x; holds: .title .description .enum\n")
+    assert seen("a.json", text, ".b")? == "1"
+    assert seen("a.json", text, ".b", 2)? == "refused: There is no page 2. The last one is 1."
+    assert seen("a.json", text, ".a", 9)? == "refused: There is no page 9. The last one is 1."
+}
+
+test "the limit counts characters and not bytes" {
+    let quoted = std.text.repeat("é", jyt.lines.PAGE - 2)
+    assert seen("a.json", "{\"a\": \"$quoted\"}", ".a")? == "\"$quoted\""
+    assert seen("a.json", "{\"a\": \"${quoted}e\"}", ".a")?.starts_with("outline: ")
+}
+
+test "a part with more levels than a reply can have has an outline" {
+    for (levels, shown) in [(200u64, true), (201, false)] {
+        let value = "${std.text.repeat("[", levels)}${std.text.repeat("]", levels)}"
+        let whole = seen("a.json", "{\"a\": $value}", ".a")?
+        assert if shown { whole == value } else { whole.starts_with("outline: ||.a  list, 1x") }
+    }
+}
+
+test "what JSON would hide has an outline" {
+    assert seen("a.json", "{\"x\": {\"a\": 1, \"\\u0061\": 2}}")?.contains(".x.a is there twice in one object")
+    assert seen("a.json", "{\"x\": {\"a\": 1}, \"y\": {\"a\": 2}}")? == "{\"x\":{\"a\":1},\"y\":{\"a\":2}}"
+    assert seen("a.json", "{\"a\": {\"b\": 1}, \"a\": {\"b\": 2}}", ".a.b")?.contains(".a.b  number, 2x")
+    assert seen("a.yaml", "maximum: 0x10\n")?.contains(".maximum  number, 1x: 0x10")
+    assert seen("a.toml", "maximum = 1_000\n")?.contains(".maximum  number, 1x: 1_000")
+    assert seen("a.json", "{\"maximum\": -1e400}")?.contains(".maximum  number, 1x: -1e400")
+    // A reply cannot have half of a surrogate pair
+    assert seen("a.json", "{\"x\": \"\\ud800\"}")? == "{\"x\":\"\u{fffd}\"}"
+}
+
+test "a file without a schema is not the fault of the key path" {
+    for (name, text, why) in [
+        ("a.json", "[1]", "It is not a schema: "), ("a.json", "\"object\"", "It is not a schema: "), ("a.json", "", "The schema is empty."),
+        ("a.json", "{\"a\":\n x", "Line 2 cannot be read: "), ("a.json", "{}\n{}", "Line 2 cannot be read: "), ("a.jsonl", "{}\n{}\n", "Line 2 cannot be read: "),
+        ("a.yaml", "# nothing\n", "The schema is empty."), ("a.yaml", "a: 1\n---\na: 2\n", "It is not a schema: it has several documents."), ("a.toml", "a = \n", "Line 1 cannot be read: "),
+    ] { assert seen(name, text, ".a")?.starts_with("unusable: $why") }
+    provide { std.sys.MemFs } {
+        let why = try { show(jyt.outline.Ask { file: "none.json" })?.value } catch { Unusable { text } => text, jyt.outline.Refused { text, .. } => "refused: $text" }
+        assert why == "none.json cannot be opened or read."
+    }
+}

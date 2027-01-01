@@ -72,14 +72,16 @@ With `data_type` `schema`, the reply has the schema of the file. With a `schema_
 }
 ```
 
-| Field                  | Meaning                                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| `schema`               | The schema, or the part of it at the `key_path`, if it has up to 9,500 characters                      |
-| `outline`              | An [outline](#outlines) of a longer schema. Then `schema` is `null`, and a `key_path` leads to a part. |
-| `page`, `pages`        | The [page](#pages) of that outline, and how many there are                                             |
-| `title`, `description` | What the longer schema says about itself. The middle of a long text is cut out                         |
-| `schema_file`          | The file with the whole schema                                                                         |
-| `schema_info`          | [Where the schema comes from](#schema_info)                                                            |
+| Field                  | Meaning                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `schema`               | The schema, or the part of it at the `key_path`, as JSON                                                           |
+| `outline`              | An [outline](#outlines) instead, if the part has more than 9,500 characters. Each path in it is also a `key_path`. |
+| `page`, `pages`        | The [page](#pages) of that outline, and how many there are                                                         |
+| `title`, `description` | What a part with an outline says about itself. The middle of a long text is cut out                                |
+| `schema_file`          | The file with the whole schema                                                                                     |
+| `schema_info`          | [Where the schema comes from](#schema_info)                                                                        |
+
+There is also an outline if a `key_path` fits several parts, if the file has more than 32 MB, or if JSON would hide something: a key that is twice in one object, which `message` then names, or a number such as `0x10` or `1e400`.
 
 If no single schema can be used, the call still succeeds. The reply then has `"success": false`, and `message` gives the reason.
 
@@ -201,7 +203,7 @@ A field that has no value is left out.
 
 ### Systems with an outline
 
-The outline comes from `jyt-core`, a program that the packages for Linux, Windows, and macOS 15 or newer contain. On another system, `data` says that there is no outline, and `data_schema` works.
+The outline and the view of a schema come from `jyt-core`, a program that the packages for Linux, Windows, and macOS 15 or newer contain. On another system, `data` says that the program is missing and where the file with the schema is, and `data_schema` works.
 
 ## `data_schema`
 
