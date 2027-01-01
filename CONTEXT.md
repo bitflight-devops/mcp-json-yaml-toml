@@ -9,6 +9,9 @@ the things that decide which schema a file has, and what a check of it found.
 A `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` or `.toml` file: content,
 records, test data and settings alike.
 
+**Project**:
+The Git repository that a data file is in. A submodule is a project of its own. Without a repository, it is all folders above the data file, except the home folder.
+
 **Schema association**:
 A rule that says which schema a data file has.
 _Avoid_: schema map, map, assignment, saved choice
@@ -28,7 +31,7 @@ A schema association that is saved on one machine, with the `data_schema` action
 _Avoid_: saved choice, user assignment
 
 **Explicit**:
-What a schema is if somebody assigned it to the data file: in the call, in the file, in an entry of the project's catalog or a shared catalog, in a user schema association, or in a catalog that the user added.
+What a schema is if somebody assigned it to the data file: in the call, in the file, in a user schema association, or in an entry of any catalog but SchemaStore.org.
 _Avoid_: chosen
 
 **Implied**:
@@ -93,7 +96,7 @@ One place that can answer which schema a data file has, such as the file itself,
 project, or this computer.
 
 **This computer**:
-The layer with what nobody else has: the user schema associations, and then the catalogs that the user added. It counts after the project and before the public fallback, and the command `check` leaves it out.
+The layer outside the project, which somebody else with the same project need not have: the user schema associations, the catalogs in folders above the repository, the home catalog, and then the catalogs that the user added. It counts after the project and before the public fallback, and the command `check` leaves it out.
 _Avoid_: local, user layer
 
 **Local copy**:
@@ -108,12 +111,10 @@ Whom a layer applies to: one call, one computer, one project, every project that
 it, or everybody.
 
 **Root**:
-A catalog that ends the search in folders further up and in the home directory. What it
-extends still counts.
+A side file with `"root": true`, which ends the search in folders further up and in the home folder. What it extends still counts.
 
 **Home catalog**:
-The catalog in the home directory of a user. It applies to all projects on that computer
-that have no root.
+The catalog in `.schemas` in the home folder of a user. It applies to all projects on that computer that have no root, and counts after every other folder.
 
 **Public fallback**:
 The layer that counts last and holds only implied schemas: from SchemaStore.org, and from the
@@ -126,8 +127,6 @@ apply.
 _Avoid_: origin
 
 ### Words for ideas that are not built
-
-Root and home catalog are agreed and not built yet. These two are only ideas:
 
 **Explicit source**:
 A source that counts only for the files that name it, and never for an implied schema.

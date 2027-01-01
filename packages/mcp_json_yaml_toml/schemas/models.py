@@ -10,8 +10,8 @@ from pydantic import Field
 from strong_typing.auxiliary import Alias
 
 # What assigns a schema to a file: the call, this server, the user, the content of the
-# file, the project's catalog, a shared one, an added one, SchemaStore.org, or an editor
-# extension
+# file, the project's catalog, a shared one, one on this computer outside the project, an
+# added one, SchemaStore.org, or an editor extension
 Source = Literal[
     "call",
     "server",
@@ -19,10 +19,14 @@ Source = Literal[
     "content",
     "project",
     "shared",
+    "computer",
     "added",
     "schemastore",
     "ide",
 ]
+
+# Which folders with a catalog a search reads: those of the project, or those outside it
+FolderSource = Literal["project", "computer"]
 
 # Replies leave it out if it is empty
 OptionalText = Annotated[str, Field(exclude_if=not_)]
@@ -56,8 +60,8 @@ class SchemaInfo:
         file: The file that has the URL as its address: its path, or its address with the
             full commit if it is in another repository. It can be a copy on this
             computer. Empty if none is known.
-        looked_in: In which folders no file has the URL as its address, and which copy
-            does not count, as a sentence. Not in replies.
+        looked_in: In which folders no file has the URL as its address, what ended that
+            search, and which copy does not count, as sentences. Not in replies.
     """
 
     name: str
@@ -73,21 +77,27 @@ class SchemaInfo:
     file: OptionalText = ""
     looked_in: Annotated[str, Field(exclude=True)] = ""
 
+    @property
+    def is_outside(self) -> bool:
+        """Whether nothing in the file's project assigns it, so ``check`` leaves it out."""
+        return self.source in {"user", "computer", "added"}
+
 
 # What a reader has to know about a search, by its key in a reply, and then by the place
 # that it is about: which keys of a side file have no effect, because this server does not
 # know them, why a catalog above the file does not count unless a side file names it, why
-# nobody could look beside a catalog for the address of a schema, which schemas only this
-# computer assigns to a file, if that was left out, and where only this computer assigns the
-# schema that counts. Then the copies that give a schema its content, each with the address:
-# those that only this computer has, and those from MCP_SCHEMA_CACHE_DIRS
+# nobody could look beside a catalog for the address of a schema, what assigns a schema to
+# a file and was left out, because it is not in the file's project, and what assigns the
+# schema that counts, if that is not in the project. Then the copies that give a schema its
+# content, each with the address: those that only this computer has, and those from
+# MCP_SCHEMA_CACHE_DIRS
 SearchNotes = dict[
     Literal[
         "unknown_keys",
         "catalogs_not_trusted",
         "catalogs_not_read",
         "left_out",
-        "only_on_this_computer",
+        "outside_the_project",
         "copies_only_on_this_computer",
         "copies_from_cache_dirs",
     ],
@@ -100,8 +110,8 @@ class Stop:
     """Why a search ends without a schema, although more places could have one.
 
     Attributes:
-        source: What says so: the file, or a side file of the project or of a shared
-            catalog.
+        source: What says so: the file, or a side file of the project, of a shared
+            catalog, or of a folder outside the project.
         why: The reason, as a sentence without its point.
     """
 
