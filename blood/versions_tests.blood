@@ -102,6 +102,12 @@ test "schemas of several versions keep their own rules" {
     assert says_all([given("file:///a.json", in(NAMES[0], r#""items": {"$ref": "b.json"}"#)), given("file:///b.json", r#"{"type": "integer"}"#)], "[1.0]") == "invalid\nLine 1: .[0] is 1.0, and the schema takes a whole number."
 }
 
+test "of two versions that a schema names, the last one counts, for the schema itself too" {
+    let twice = in(NAMES[2], "\"$$schema\": \"${NAMES[0]}\", \"minimum\": 3, \"exclusiveMinimum\": true")
+    assert says(twice, "3") == "invalid\nThe file is 3, and the schema takes a number above 3."
+    assert says_all([given("file:///a.json", r#"{"$ref": "b.json"}"#), given("file:///b.json", twice)], "3") == "invalid\nThe file is 3, and the schema takes a number above 3."
+}
+
 test "a version has the same name with http and https" {
     for name in NAMES {
         let other = if name.starts_with("https") { name.replace("https", "http") } else { name.replace("http", "https") }
