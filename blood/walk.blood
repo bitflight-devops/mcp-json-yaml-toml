@@ -1,22 +1,29 @@
 /// The catalogs that count for a file, one distance after the other.
 namespace jyt.choice
 
-/// A catalog that counts, or what stands in its place because nobody can get there
-priv struct Shelf {
-    /// The path or the address of the catalog, or the side file that should lead to it and does not
-    file: str
+/// What is at a place, and what led to it
+priv struct Origin {
+    /// Its path or its address
+    at: str
     /// The side file that names the catalog, or empty if that is the one of a folder above the file
     extended_by: str = ""
     /// The tag or branch that leads to its commit, or the first of them
     follows: str = ""
-    /// Why nobody can get there, or empty
-    lost: str = ""
+}
+
+/// What counts at one distance
+priv enum Shelf {
+    /// A catalog. The one of a folder above the file also if it cannot be read: what is beside it still counts,
+    /// because the user can correct it
+    Catalog(Origin)
+    /// What nobody can use, and why: a catalog, an address, or a side file that should have led to one
+    Lost { origin: Origin, why: str }
 }
 
 /// The notes of an answer
 priv struct Told {
     notes: Vec<jyt.search.Note>
-    /// The catalogs that counted
+    /// What counted, also if nobody could use it
     read: Set<str>
 }
 
@@ -50,23 +57,25 @@ fn Walk.near(w: Walk) -> view Near from { w } { w.nears[w.reached - 1] }
 
 /// Goes to the next distance. The answer is false if there is none, and then the walk is over.
 fn Walk.next(mut w: Walk, known: Facts, mut told: Told) -> bool fails { Wants } {
+    let level: Vec<Shelf> = []
     if w.reached > 0 {
-        w.level = w.extended(known, mut told)?
-        if w.level.is_empty() && w.ends(known)? { return false }
+        level = w.extended(known, mut told)?
+        if level.is_empty() && w.ends(known)? { return false }
     }
-    while w.level.is_empty() {
+    while level.is_empty() {
         if w.reached == w.nears.len() { return false }
         let near = w.nears[w.reached].clone()
         w.reached += 1
         if near.distrusted.is_empty() {
             w.seen = Set.new()
             w.seen.insert(near.catalog.clone())
-            w.level = [Shelf { file: near.catalog.clone() }]
+            level = [.Catalog(Origin { at: near.catalog.clone() })]
         } else {
             told.note(.NotTrusted, near.catalog, near.distrusted)
         }
     }
-    for shelf in w.level { if shelf.lost.is_empty() { told.read.insert(shelf.file.clone()) } }
+    w.level = move level
+    for shelf in w.level { if shelf is .Catalog(from) | .Lost { origin: from, .. } { told.read.insert(from.at.clone()) } }
     true
 }
 
@@ -89,74 +98,64 @@ fn Walk.kept_away(w: Walk) -> Option<str> {
 
 /// What the catalogs of this distance bring in for the file, each catalog once
 priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> fails { Wants } {
+    let path = w.near().path.clone()
+    let sides = [side.clone() for side in [s.side_file() for s in w.level] if side is .Some(side)]
+    let brought = each(sides) { side => try brought_in(side, .Some(path.clone()), known) }?
     let found: Vec<Shelf> = []
-    let there = w.level.filter() { s => s.missing(known)? is .None }
-    let sides = [at.clone() for at in [s.main_side() for s in there] if at is .Some(at)]
-    known.all([.Side(at.clone()) for at in sides])?
-    let tips: Vec<Fact> = []
-    for at in sides { if known.side(at)? is .Holds(side) { tips.append_move(tips_for(side, .Some(w.near().path.clone()))) } }
-    known.all(tips)?
-    for from in there {
-        let .Some(at) = from.main_side() else { continue }
-        told.unknown_keys(at, known)?
-        match known.side(at)? {
-            .Absent => {},
-            .Broken(why) => found.push(Shelf { file: at.clone(), lost: why.clone(), ..from.clone() }),
-            .Holds(side) => {
-                for i in 0..side.extends.len() {
-                    if best(side.extends[i].files, w.near().path) is .None { continue }
-                    let shelf = named(side, i, Shelf { file: at.clone(), ..from.clone() }, known)?
-                    if shelf.lost.is_empty() && !w.seen.insert(shelf.file.clone()) { continue }
-                    found.push(shelf)
-                }
-            },
-        }
+    for i in 0..sides.len() {
+        told.unknown_keys(sides[i].at, known)?
+        for shelf in brought[i] { if !(shelf is .Catalog(from)) || w.seen.insert(from.at.clone()) { found.push(shelf.clone()) } }
     }
-    found
+    each(found) { s => try s.opened(known) }?
 }
 
-/// The addresses in other repositories that a side file names for a file, or all of them. Nobody asks a repository
-/// that is for other files.
-priv fn tips_for(side: view jyt.side.Side, path: Option<str>) -> Vec<Fact> {
-    let out: Vec<Fact> = []
-    for e in side.extends {
-        if e.catalog is .Shared(shared) && !(path is .Some(p) && best(e.files, p) is .None) { out.push(.Tip(shared.clone())) }
+/// What a side file brings in for a file, or for all files. Nobody asks a repository that is for other files.
+priv fn brought_in(by: Origin, path: Option<str>, known: Facts) -> Vec<Shelf> fails { Wants } {
+    match known.side(by.at)? {
+        .Absent => [],
+        .Broken(why) => [.Lost { origin: by.clone(), why }],
+        .Holds(side) => {
+            let entries = [i for i in 0..side.extends.len() if !(path is .Some(p)) || best(side.extends[i].files, p) is .Some(_)]
+            each(entries) { i => try named(side, i, by, known) }?
+        },
     }
-    out
 }
 
-/// What an entry of `extends` brings in. A path leads to the commit of the side file, and so follows what it follows.
-/// `by` is the side file, and what led to it.
-priv fn named(side: view jyt.side.Side, i: u64, by: Shelf, known: Facts) -> Shelf fails { Wants } {
-    let at = by.file.clone()
+/// What an entry of `extends` names. A path leads to the commit of the side file, and so follows what that one follows.
+priv fn named(side: view jyt.side.Side, i: u64, by: Origin, known: Facts) -> Shelf fails { Wants } {
     let path = match side.extends[i].catalog {
         .Shared(shared) => {
             return match known.tip(shared)? {
-                .Ok(path) => Shelf { file: path.clone(), extended_by: at.clone(), follows: shared.follows() },
-                .Err(why) => Shelf { file: shared.address(), extended_by: at.clone(), lost: why.clone() },
+                .Ok(path) => .Catalog(Origin { at: path.clone(), extended_by: by.at.clone(), follows: shared.follows() }),
+                .Err(why) => .Lost { origin: Origin { at: shared.address(), extended_by: by.at.clone() }, why: why.clone() },
             }
         },
-        .Refused(unclear) => { return Shelf { file: unclear.text.clone(), extended_by: at.clone(), lost: unclear.why.clone() } },
+        .Refused(unclear) => { return .Lost { origin: Origin { at: unclear.text.clone(), extended_by: by.at.clone() }, why: unclear.why.clone() } },
         .File(path) => known.meant(path)?,
         .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
     }
-    if outside(side, path, known)? is .Some(where) { return Shelf { lost: "extends[$i] $where", ..by.clone() } }
-    Shelf { file: path, extended_by: at, follows: by.follows.clone() }
+    if outside(side, path, known)? is .Some(where) { return .Lost { origin: by.clone(), why: "extends[$i] $where" } }
+    .Catalog(Origin { at: path, extended_by: by.at.clone(), follows: by.follows.clone() })
 }
 
 /// The side file that says which other catalogs count, and for which files no public schema does. Another
 /// catalog in the same folder shares its own entries and nothing else.
-fn Shelf.main_side(s: Shelf) -> Option<str> { if s.lost.is_empty() && s.file.ends_with("/catalog.json") { jyt.side.of(s.file) } else { .None } }
+fn Shelf.side_file(s: Shelf) -> Option<Origin> {
+    let .Catalog(from) = s else { return .None }
+    if !from.at.ends_with("/catalog.json") { return .None }
+    .Some(Origin { at: jyt.side.of(from.at)?, ..from.clone() })
+}
 
-/// Why the catalog brings in nothing, or nothing. One can have only a side file, and then it has no entries. The user
-/// can correct the catalog of a folder above the file, so what is beside that one counts also if it cannot be read
-fn Shelf.missing(s: Shelf, known: Facts) -> Option<str> fails { Wants } {
-    if !s.lost.is_empty() { return .Some(s.lost.clone()) }
-    match known.catalog(s.file)? {
-        .Holds(_) => .None,
-        .Broken(why) => if s.extended_by.is_empty() { .None } else { .Some(why.clone()) },
-        .Absent => if s.main_side() is .Some(at) && !(known.side(at)? is .Absent) { .None } else { .Some("there is no such file") },
+/// The same, but lost if nobody finds the catalog or can read it. It can have only a side file, and then it has no
+/// entries.
+fn Shelf.opened(s: Shelf, known: Facts) -> Shelf fails { Wants } {
+    let .Catalog(from) = s else { return s.clone() }
+    let why = match known.catalog(from.at)? {
+        .Holds(_) => { return s.clone() },
+        .Broken(why) => why,
+        .Absent => { if s.side_file() is .Some(side) && !(known.side(side.at)? is .Absent) { return s.clone() }; "there is no such file" },
     }
+    .Lost { origin: from.clone(), why }
 }
 
 /// The pattern that fits a file most closely: one that also names a folder, or else the first

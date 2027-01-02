@@ -92,14 +92,14 @@ priv enum Assigned {
 priv fn assigned(mut walk: Walk, known: Facts, mut told: Told) -> Option<Assigned> fails { Wants } {
     while walk.next(known, mut told)? {
         let layer: jyt.search.Layer = if walk.near().outside { .Computer } else { .Project }
-        known.all([.Catalog(s.file.clone()) for s in walk.level if s.lost.is_empty()])?
         let all: Vec<Meant> = []
         for shelf in walk.level {
-            let from = jyt.search.Schema { layer, named_by: shelf.file.clone(), extended_by: shelf.extended_by.clone(), follows: shelf.follows.clone() }
-            let found: jyt.disk.Read<jyt.catalog.Catalog> = if shelf.lost.is_empty() { known.catalog(shelf.file)? } else { .Broken(shelf.lost.clone()) }
-            match found {
+            let .Catalog(origin) | .Lost { origin, .. } = shelf
+            let from = jyt.search.Schema { layer, named_by: origin.at.clone(), extended_by: origin.extended_by.clone(), follows: origin.follows.clone() }
+            if shelf is .Lost { why, .. } { return .Some(.Broken { schema: from, why: why.clone() }) }
+            match known.catalog(origin.at)? {
                 .Broken(why) => { return .Some(.Broken { schema: from, why }) },
-                .Absent => { if shelf.missing(known)? is .Some(why) { return .Some(.Broken { schema: from, why }) } },
+                .Absent => {},
                 .Holds(catalog) => {
                     for e in catalog.entries {
                         let .Some(pattern) = best(e.patterns, walk.near().path) else { continue }
@@ -113,8 +113,7 @@ priv fn assigned(mut walk: Walk, known: Facts, mut told: Told) -> Option<Assigne
         if all.is_empty() { continue }
         let fitting = once(all).len()
         if all.any({ m => m.closer }) { all = all.filter() { m => m.closer } }
-        known.all([.Tip(shared.clone()) for shared in [m.place.clone() for m in all] if shared is .Ok(.Shared(shared))])?
-        return .Some(.Counts { all: once([m.followed(known)? for m in all]), fitting })
+        return .Some(.Counts { all: once(each(all) { m => try m.followed(known) }?), fitting })
     }
     .None
 }
@@ -165,9 +164,9 @@ priv fn explicit_only(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<
     let walk = Walk.new(nears)
     while walk.next(known, mut told)? {
         for shelf in walk.level {
-            let .Some(at) = shelf.main_side() else { continue }
-            if known.side(at)? is .Holds(side) && best(side.explicit_only, walk.near().path) is .Some(pattern) {
-                return .Some("explicitOnly in $at has the pattern $pattern, so no schema from a public list or an editor extension counts")
+            let .Some(from) = shelf.side_file() else { continue }
+            if known.side(from.at)? is .Holds(side) && best(side.explicit_only, walk.near().path) is .Some(pattern) {
+                return .Some("explicitOnly in ${from.at} has the pattern $pattern, so no schema from a public list or an editor extension counts")
             }
         }
     }

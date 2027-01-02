@@ -37,11 +37,12 @@ pub fn Thing.no_file(t: Thing) -> Option<str> {
     match t { .File => .None, .Closed(why) => .Some(why.clone()), .Folder => .Some("it is a folder"), .Absent => .Some("there is no such file") }
 }
 
+/// What somebody finds who wants to read it, or nothing if it is a file
+pub fn Thing.unread<T>(t: Thing) -> Option<Read<T>> { if t is .Absent { .Some(.Absent) } else if t.no_file() is .Some(why) { .Some(.Broken(why)) } else { .None } }
+
 /// Lets `use` read the file, with the path where it really is
 pub fn read<T>(path: str, use: (str) -> Result<T, jyt.source.Fault>) -> Read<T> needs { std.sys.Fs } {
-    let thing = at(path)
-    if thing is .Absent { return .Absent }
-    if thing.no_file() is .Some(why) { return .Broken(why) }
+    if at(path).unread<T>() is .Some(none) { return none }
     match use(real(path)) { .Ok(holds) => .Holds(holds), .Err(fault) => .Broken(fault.text) }
 }
 

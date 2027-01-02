@@ -83,23 +83,18 @@ pub fn Facts.give_tip(mut f: Facts, at: str, move commit: Result<jyt.commit.Comm
     }
 }
 
-/// Goes on only if all of these are known, so that they are fetched side by side
-pub fn Facts.all(f: Facts, move facts: Vec<Fact>) fails { Wants } {
-    let missing: Vec<Fact> = []
-    for fact in facts { if !f.has(fact) && !missing.contains(fact) { missing.push(fact.clone()) } }
-    if !missing.is_empty() { fail Wants { facts: move missing } }
-}
-
-priv fn Facts.has(f: Facts, fact: Fact) -> bool {
-    match fact {
-        .At(path) => f.at.contains(path) || f.in_commit(path) is .Some(_),
-        .Folder(path) => f.folders.contains(path),
-        .Catalog(path) => f.catalogs.contains(path) || f.no_file<jyt.catalog.Catalog>(path) is .Some(_),
-        .Side(path) => f.sides.contains(path) || f.no_file<jyt.side.Side>(path) is .Some(_),
-        .Beside(path) => f.beside.contains(path),
-        .Text(address) => f.texts.contains(address),
-        .Tip(shared) => f.tips.contains(shared.at),
+/// What `look` finds for each of these, or else all that it lacks for any of them, so that this is fetched side by side
+fn each<T, U>(all: Vec<T>, look: (T) -> Result<U, Wants>) -> Vec<U> fails { Wants } {
+    let found: Vec<U> = []
+    let lacks: Vec<Fact> = []
+    for one in all {
+        match move look(one) {
+            .Ok(it) => found.push(move it),
+            .Err(wants) => { for fact in wants.facts { if !lacks.contains(fact) { lacks.push(fact.clone()) } } },
+        }
     }
+    if !lacks.is_empty() { fail Wants { facts: move lacks } }
+    found
 }
 
 /// The path of a shared file in its commit, or why nobody can get there
@@ -116,13 +111,6 @@ priv fn Facts.in_commit(f: Facts, path: str) -> Option<jyt.disk.Thing> {
     let top = jyt.place.commit_of(path)?
     let commit = f.commits.get_view(top)?
     .Some(commit.at(jyt.place.decoded(path[top.len()..path.len()].clone())))
-}
-
-/// What a catalog or a side file is if its commit has no file there, or else nothing
-priv fn Facts.no_file<T>(f: Facts, path: str) -> Option<jyt.disk.Read<T>> {
-    let thing = f.in_commit(path)?
-    let why = thing.no_file()?
-    .Some(if thing is .Absent { .Absent } else { .Broken(why) })
 }
 
 pub fn Facts.at(f: Facts, path: str) -> There fails { Wants } {
@@ -142,16 +130,16 @@ pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants
     found
 }
 
-pub fn Facts.catalog(f: Facts, path: str) -> jyt.disk.Read<jyt.catalog.Catalog> fails { Wants } {
-    if f.no_file<jyt.catalog.Catalog>(path) is .Some(read) { return read }
-    let .Some(found) = f.catalogs.get_view(path) else { fail Wants { facts: [.Catalog(path.clone())] } }
-    found.to_owned()
-}
+pub fn Facts.catalog(f: Facts, path: str) -> jyt.disk.Read<view jyt.catalog.Catalog> from { f } fails { Wants } { f.content(f.catalogs, .Catalog(path.clone()), path)? }
 
-pub fn Facts.side(f: Facts, path: str) -> jyt.disk.Read<jyt.side.Side> fails { Wants } {
-    if f.no_file<jyt.side.Side>(path) is .Some(read) { return read }
-    let .Some(found) = f.sides.get_view(path) else { fail Wants { facts: [.Side(path.clone())] } }
-    found.to_owned()
+pub fn Facts.side(f: Facts, path: str) -> jyt.disk.Read<view jyt.side.Side> from { f } fails { Wants } { f.content(f.sides, .Side(path.clone()), path)? }
+
+/// What a file holds. Its commit says so if there is none.
+priv fn Facts.content<T>(f: Facts, files: Map<str, jyt.disk.Read<T>>, fact: Fact, path: str) -> jyt.disk.Read<view T> from { files } fails { Wants } {
+    if f.in_commit(path) is .Some(thing) && thing.unread<view T>() is .Some(none) { return none }
+    let .Some(found) = files.get_view(path) else { fail Wants { facts: [fact.clone()] } }
+    if found is .Holds(what) { return .Holds(what) }
+    if found is .Broken(why) { .Broken(why.clone()) } else { .Absent }
 }
 
 pub fn Facts.beside(f: Facts, folder: str) -> view Result<jyt.beside.Beside, str> from { f } fails { Wants } {

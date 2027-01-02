@@ -18,7 +18,6 @@ priv struct Near {
 /// repository itself.
 priv fn nears(path: str, reach: jyt.search.Reach, known: Facts) -> Vec<Near> fails { Wants } {
     let folders = all_above(path)
-    known.all([.Folder(f.clone()) for f in folders])?
     let top = top_of(folders, known)?
     let last: Option<str> = if known.home is .Some(home) && !(top is .Some(t) && jyt.place.is_in(home, t)) { .Some(home.clone()) } else { .None }
     let out: Vec<Near> = []
@@ -57,7 +56,7 @@ priv fn all_above(path: str) -> Vec<str> {
 
 /// The top of the nearest Git repository. A `.git` can also be a file, as in a submodule.
 priv fn top_of(folders: Vec<str>, known: Facts) -> Option<str> fails { Wants } {
-    known.all([.Folder(f.clone()) for f in folders])?
+    let _ = each(folders) { path => try known.folder(path) }?
     for path in folders {
         let folder = known.folder(path)?
         if folder.has_git && distrust(folder.git_of, folder.shared, path).is_empty() { return .Some(path.clone()) }

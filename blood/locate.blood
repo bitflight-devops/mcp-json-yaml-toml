@@ -59,35 +59,28 @@ priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told:
 priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: Told, mut folders: Vec<str>) -> Vec<Held> fails { Wants } {
     let there: Vec<str> = []
     for shelf in level {
-        if shelf.missing(known)? is .Some(why) { told.note(.NotRead, shelf.file, why) } else { there.push(shelf.file.clone()) }
+        match shelf { .Catalog(from) => there.push(from.at.clone()), .Lost { origin, why } => told.note(.NotRead, origin.at, why) }
     }
-    let sides = [at.clone() for at in [jyt.side.of(path) for path in there] if at is .Some(at)]
-    known.all([.Side(at.clone()) for at in sides])?
-    for at in sides { told.unknown_keys(at, known)? }
-    let by_source = [in_source(path, place, known)? for path in there]
+    let by_source = each(there) { path => try in_source(path, place, known) }?
+    for path in there { if jyt.side.of(path) is .Some(at) { told.unknown_keys(at, known)? } }
     if by_source.any({ h => h is .Some(.File(_)) }) { return [h.clone() for h in by_source if h is .Some(h)] }
-    let asked = [there[i].clone() for i in 0..there.len() if by_source[i] is .None]
-    known.all([.At(path.clone()) for path in asked])?
-    known.all([.Beside(jyt.place.above(known.at(path)?.real) ?? "") for path in asked])?
+    let found = each([i for i in 0..there.len()]) { i => if by_source[i] is .Some(h) { .Ok(Option.Some(h.clone())) } else { try beside(there[i], place, known) } }?
     let out: Vec<Held> = []
     for i in 0..there.len() {
         let folder = jyt.place.above(there[i]) ?? ""
-        let found: Option<Held> = if by_source[i] is .Some(h) { .Some(h.clone()) } else { beside(there[i], place, known)? }
-        if !(found is .Some(.Unread { .. })) && !folders.contains(folder) { folders.push(folder) }
-        if found is .Some(h) { out.push(h.clone()) }
+        if !(found[i] is .Some(.Unread { .. })) && !folders.contains(folder) { folders.push(folder) }
+        if found[i] is .Some(h) { out.push(h.clone()) }
     }
     out
 }
 
 /// What the source with the longest start leads to, or nothing if none is for the address
 priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
-    let .Web(address) = place else { return .None }
     let .Some(at) = jyt.side.of(catalog) else { return .None }
-    let side = match known.side(at)? {
-        .Broken(why) => { return .Some(.Unclear("$at cannot be read, and its key sources could say where this schema is: $why")) },
-        .Absent => { return .None },
-        .Holds(side) => side.clone(),
-    }
+    let read = known.side(at)?
+    let .Web(address) = place else { return .None }
+    if read is .Broken(why) { return .Some(.Unclear("$at cannot be read, and its key sources could say where this schema is: $why")) }
+    let .Holds(side) = read else { return .None }
     let parts = jyt.place.secure(address).split("?")
     let longest: Option<jyt.side.SchemaFolder> = .None
     for s in side.sources { if parts[0].starts_with(s.start) && !(longest is .Some(l) && l.start.len() > s.start.len()) { longest = .Some(s.clone()) } }
@@ -111,12 +104,9 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
 /// Names each catalog and folder of a side file that nobody can use. What is wrong with its form is for the
 /// check of the file to say.
 priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
-    let side = match known.side(at)? { .Holds(side) => side.clone(), _ => { return } }
-    known.all(tips_for(side, .None))?
-    for i in 0..side.extends.len() {
-        let shelf = named(side, i, Shelf { file: at.clone() }, known)?
-        if shelf.missing(known)? is .Some(why) { told.note(.NotRead, shelf.file, why) }
-    }
+    let .Holds(side) = known.side(at)? else { return }
+    let shelves = each(brought_in(Origin { at: at.clone() }, .None, known)?) { s => try s.opened(known) }?
+    for shelf in shelves { if shelf is .Lost { origin, why } { told.note(.NotRead, origin.at, why) } }
     for source in side.sources {
         let folder = known.meant(source.folder)?
         if outside(side, folder, known)? is .Some(where) {

@@ -212,6 +212,18 @@ test "without its text, a schema in a commit has the file in the commit and none
     }
 }
 
+priv fn has(known: Facts, fact: Fact) -> bool {
+    match fact {
+        .At(path) => (try known.at(path)) is .Ok(_),
+        .Folder(path) => (try known.folder(path)) is .Ok(_),
+        .Catalog(path) => (try known.catalog(path)) is .Ok(_),
+        .Side(path) => (try known.side(path)) is .Ok(_),
+        .Beside(path) => (try known.beside(path)) is .Ok(_),
+        .Text(address) => (try known.text(address)) is .Ok(_),
+        .Tip(shared) => (try known.tip(shared)) is .Ok(_),
+    }
+}
+
 /// What a search asks another repository or the web for, one line for each time that it has to wait
 priv fn asked(file: jyt.search.Subject, other: Other) -> str {
     let known = Facts.new(.Some("/home/me"))
@@ -223,7 +235,7 @@ priv fn asked(file: jyt.search.Subject, other: Other) -> str {
             for i in 0..KINDS {
                 let one = Facts.new(.None)
                 give_shared(mut one, i, other)
-                if facts.any({ f => (try one.all([f.clone()])) is .Ok(_) }) { give_shared(mut known, i, other) }
+                if facts.any({ f => has(one, f) }) { give_shared(mut known, i, other) }
             }
         } }
     }
