@@ -125,7 +125,7 @@ priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, trie
     let files: Vec<Result<str, str>> = []
     let missing: Vec<str> = []
     let lost: Option<str> = s.failed.lookup(commit.version)
-    if lost is .None && tried { lost = .Some("somebody has removed the saved file") }
+    if lost is .None && tried { lost = .Some("Git got this file, but then there was no saved file with its content") }
     for p in paths {
         if commits.file(commit, p) is .Some(file) { files.push(file) } else if lost is .Some(why) { files.push(.Err(why.clone())) } else { missing.push(jyt.place.from_top(p)) }
     }

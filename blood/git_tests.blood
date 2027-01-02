@@ -489,6 +489,59 @@ test "no part of a login for a proxy gets into an answer" {
     }
 }
 
+priv const WHERE: str = "Git failed, and its message is not shown here, because Git does not say to which address its settings lead. git ls-remote shows why"
+
+test "if Git cannot read its settings, its message counts, unless it has an address" {
+    for (broken, shown) in [("[x\n", true), ("[url \"https://me:hunter2@h/\"]\n\tinsteadOf\n", false), ("[url \"h:orders?key=hunter2\"]\n\tinsteadOf\n", false)] {
+        provide { std.sys.Host, std.tasks.PoolTasks } {
+            let bed = bed()?
+            defer bed.remove()
+            let _ = bed.orders()?
+            let settings = "${bed.top}/settings"
+            put(settings, "${std.sys.Fs.read_text(settings)?}$broken")?
+            provide { std.sys.Env.Fixed(bed.variables()) } {
+                let answers = bed.check()?.answers
+                assert if shown { answers.contains(": fatal: bad config line ") && answers.ends_with(" in file $settings") } else { answers.ends_with(": $WHERE") }
+            }
+        }
+    }
+}
+
+test "the message of Git is not shown if there was no time to ask for its settings" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let .Some(git) = std.sys.which("git", .BinaryOnly) else { return }
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+https://h/gone.git#v1:a.json"}"#)?
+        put("${bed.top}/bin/git", "#!/bin/sh\ncase \"$$*\" in *--get-url*) exec sleep 9;; esac\nexec $git \"$$@\"\n")?
+        let chmod = std.sys.command("chmod")
+        chmod.args = ["755", "${bed.top}/bin/git"]
+        std.sys.Process.run(chmod)?
+        provide { std.sys.Env.Fixed(bed.variables([("PATH", "${bed.top}/bin:${std.sys.Env.var("PATH") ?? ""}")])) } { assert bed.check(2)?.answers.ends_with(": $WHERE") }
+    }
+}
+
+/// Another program that removes each saved file with the title of an order
+priv layer Cleaner: std.sys.Fs needs { std.sys.Fs } {
+    fn set_times(path: str, accessed: std.sys.FileTime, modified: std.sys.FileTime) fails { std.sys.IoError } {
+        std.sys.Fs.set_times(path, accessed, modified)?
+        if (std.sys.Fs.read_text(path) ?? "") == "{\"title\": \"one\"}" { std.sys.Fs.remove(path)? }
+    }
+    ..
+}
+
+test "a saved file that is gone when it is needed is not asked for again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let _ = bed.orders()?
+        provide { std.sys.Env.Fixed(bed.variables()), Cleaner } {
+            assert bed.check()?.answers.ends_with(": Git got this file, but then there was no saved file with its content")
+            assert bed.names()? == "fetch diff-tree fetch cat-file fetch cat-file"
+        }
+    }
+}
+
 test "no login from a setting of Git gets into an answer or a saved file" {
     for address in ["https://me:hunter2@127.0.0.1:1/", "https://hunter2@127.0.0.1:1/", "https://127.0.0.1:1/?key=hunter2&path=", "https://127.0.0.1:1/me:hunter2@"] {
         provide { std.sys.Host, std.tasks.PoolTasks } {

@@ -103,22 +103,25 @@ priv fn Run.fetch(r: Run, options: Vec<str>, names: Vec<str>) needs { std.sys.Pr
     let listed = options.contains("--stdin")
     if !listed { for n in names { args.push(n.clone()) } }
     let _ = r.git(args, if listed { lines(names) } else { "" }) catch { Stopped { why, said } => {
-        if !said.is_empty() && r.secret(said) is .Some(because) { why = "Git failed, and its message is not shown here, because $because" }
-        fail Stopped { why, said }
+        fail Stopped { why: if said.is_empty() { why } else { r.shown(why, said) }, said }
     } }
 }
 
-/// Why nobody may read what Git said. It names the address to which its settings lead, and can name a proxy. This needs no
-/// network
-priv fn Run.secret(r: Run, said: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// The reason of Git, or why it is not shown. Git names the address to which its settings lead, and can name a proxy. To
+/// ask for the settings takes no network
+priv fn Run.shown(r: Run, why: str, said: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let hidden = "Git failed, and its message is not shown here, because"
     try {
         let used = std.text.from_utf8_lossy(r.git(["ls-remote", "--get-url", "--end-of-options", r.url.clone()], "")?).trim()
-        if used.contains("?") || jyt.place.has_login(used) { return .Some("a setting of Git puts a login or a query into the address. git ls-remote shows it") }
+        if used.contains("?") || jyt.place.has_login(used) { return "$hidden a setting of Git puts a login or a query into the address. git ls-remote shows it" }
         let settings = [jyt.place.halves(s, "\n") for s in std.text.from_utf8_lossy(r.git(["config", "--list", "-z"], "")?).split("\0")]
         for v in r.env { settings.push(jyt.place.halves(v, "=")) }
-        for (name, address) in settings { if std.text.ascii_lower_str(name).ends_with("proxy") && shows_login(said, address) { return .Some("a login for a proxy can be in it. In the address of the proxy, a login needs %2F for /, %3F for ?, and %23 for #") } }
-        .None
-    } catch { Stopped { .. } => .Some("a setting of Git puts a login or a query into the address. git ls-remote shows it") }
+        for (name, address) in settings { if std.text.ascii_lower_str(name).ends_with("proxy") && shows_login(said, address) { return "$hidden a login for a proxy can be in it. In the address of the proxy, a login needs %2F for /, %3F for ?, and %23 for #" } }
+        why.clone()
+    } catch { Stopped { why: about, said: all, .. } => {
+        // This is about the settings. An address can be the name of one
+        if all.is_empty() || ["://", "@", "?"].any({ mark => about.contains(mark) }) { "$hidden Git does not say to which address its settings lead. git ls-remote shows why" } else { about }
+    } }
 }
 
 /// Whether a text can hold the login in the address of a proxy, or a part of it. Git reads the address with curl, which
@@ -134,7 +137,8 @@ priv fn Run.git(r: Run, args: Vec<str>, input: str) -> Vec<u8> needs { std.sys.P
     let left = std.time.between(std.sys.Clock.wall(), r.until).ns
     if left <= 0 { fail Stopped { why: TOO_LONG.clone() } }
     let c = std.sys.command(r.program)
-    // Git would clean up in the background. If nobody is there any more to end it, it ends by itself when nothing comes
+    // Git would clean up in the background. Over HTTP, it ends by itself when nothing comes, so it does not stay for long if
+    // this program is killed. Over SSH, it stays until SSH ends
     c.args = ["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=${left / 1_000_000_000 + 1}", "--git-dir=${r.folder}"]
     for a in args { c.args.push(a.clone()) }
     c.cwd = r.folder.clone()
