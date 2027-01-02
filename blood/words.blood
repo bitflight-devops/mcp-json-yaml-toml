@@ -182,6 +182,15 @@ priv fn pattern(text: str) -> str {
     "${text[0..text.floor_char_boundary(2 * LONG)]}... (${std.text.char_count(text)} characters)"
 }
 
+/// What a rule about the size of an object or a list takes
+priv fn size(own: jyt.tape.Tape, row: u64) -> str {
+    let n = std.text.from_utf8_lossy(own.value(row))
+    match std.text.from_utf8_lossy(own.key(row)) {
+        "minItems" => "with at least ${some(n, "item")}", "maxItems" => "with at most ${some(n, "item")}",
+        "minProperties" => "with at least ${some(n, "name")}", _ => "with at most ${some(n, "name")}",
+    }
+}
+
 /// What a rule about one value takes, by its name in the schema. `what` is a string, or a name. `open` says that
 /// the limit itself is not allowed, which the name does not say in draft 4.
 priv fn limit(own: jyt.tape.Tape, row: u64, what: str, open: bool = false) -> str {
@@ -191,8 +200,8 @@ priv fn limit(own: jyt.tape.Tape, row: u64, what: str, open: bool = false) -> st
         "maximum" | "exclusiveMaximum" => if open { "a number below $n" } else { "a number of at most $n" },
         "multipleOf" => "a multiple of $n",
         "minLength" => "a $what with at least ${some(n, "character")}", "maxLength" => "a $what with at most ${some(n, "character")}",
-        "minItems" => "a list with at least ${some(n, "item")}", "maxItems" => "a list with at most ${some(n, "item")}",
-        "minProperties" => "an object with at least ${some(n, "name")}", "maxProperties" => "an object with at most ${some(n, "name")}",
+        "minItems" | "maxItems" => "a list ${size(own, row)}",
+        "minProperties" | "maxProperties" => "an object ${size(own, row)}",
         "pattern" => "a $what that matches ${pattern(std.json.key_str(own.value(row)) ?? "")}",
         _ => "another value",
     }
@@ -320,7 +329,7 @@ priv fn object(names: Set<str>, without: Set<str>) -> str {
 priv fn free(s: jyt.rules.Schema, m: jyt.rules.Members, name: [u8]) -> bool { if s.member(m.of, name) is .Some(e) { e.node == jyt.rules.NONE || s.allows_all(e.node) } else { true } }
 
 priv fn gather(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held, inside: u64, mut h: Shape, what: str) {
-    let node = s.nodes[s.nodes[held.node.to_u64()].to.to_u64()]
+    let node = s.node_of(held.node)
     if inside == MOST_INSIDE { h.whole = false; return }
     for i in node.from..node.until {
         let step = s.steps[i.to_u64()]
@@ -375,7 +384,7 @@ priv fn Shape.only_names(h: Shape) -> bool { h.exact() && !h.names.is_empty() &&
 
 /// Whether a schema only says what names an object has. Everything else fits it, and breaks a rule that forbids it
 priv fn about_objects(mut r: jyt.check.Run, s: jyt.rules.Schema, n: u32, inside: u64) -> bool {
-    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    let node = s.node_of(n)
     if inside == MOST_INSIDE || node.from == node.until { return false }
     for i in node.from..node.until {
         if !r.spend(1) { return false }
@@ -399,7 +408,7 @@ priv fn negated(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held,
     // What is no object fits it too
     if !h.behind.is_empty() && h.types != jyt.rules.OBJECT && !h.only_names() { return .None }
     if h.only_names() { return .Some("an object without ${first_of(h.names, "and")}${if h.names.len() > 1 { " together" } else { "" }}") }
-    if steps.len == 1 && steps[0].rule is .Pattern(_) { return .Some("a $what that does not match ${pattern(std.json.key_str(s.tape_of(s.nodes[s.nodes[held.node.to_u64()].to.to_u64()].place).value(steps[0].row.to_u64())) ?? "")}") }
+    if steps.len == 1 && steps[0].rule is .Pattern(_) { return .Some("a $what that does not match ${pattern(std.json.key_str(s.tape_of(s.node_of(held.node).place).value(steps[0].row.to_u64())) ?? "")}") }
     .Some("${if what == "name" { "any name but" } else { "anything but" }} ${h.text()}")
 }
 
@@ -522,8 +531,7 @@ priv fn instead(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
             .Twice(_) => { let _ = others.insert("another item") },
             .Hidden { .. } => { let _ = others.insert("another value") },
             .MinItems | .MaxItems | .MinMembers(_) | .MaxMembers => {
-                let text = limit(own, row, "")
-                let with = text[text.find("with") ?? 0..].clone()
+                let with = size(own, row)
                 if f.broken is .MinMembers(n) { least = .Some((n.to_u64(), with)) } else { let _ = inner.insert(with) }
             },
             // The values that fit say more than the rule
@@ -569,7 +577,8 @@ priv fn beside(mut r: jyt.check.Run, s: jyt.rules.Schema, p: jyt.rules.Place) ->
 
 /// Who asks for something, and how many they are. `sure` is who asks for it if it is not only about the closest form
 priv struct Who { name: str, sure: str, many: bool }
-priv fn Who.does(w: Who, one: str) -> str { "${w.name} ${if w.many { one[0..one.len() - 1].clone() } else { one.clone() }}" }
+priv fn Who.does(w: Who, what: str) -> str { "${w.name} $what${if w.many { "" } else { "s" }}" }
+priv fn Who.does_not(w: Who, what: str) -> str { "${w.name} ${if w.many { "do" } else { "does" }} not $what" }
 
 priv fn who_of(s: jyt.rules.Schema, f: jyt.check.Fault, part: Part) -> Who {
     let name = if part is .Schema { "JSON Schema" } else { "the schema" }
@@ -676,7 +685,7 @@ priv fn Draft.whole(d: Draft, mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.
     let few = names[0..n].to_vec()
     if n < names.len { few.push("${names.len - n} more") }
     let why = if d.reason is .Unseen { ", because no rule is about these names" } else if takes.is_empty() { "" } else { ": ${if who.many { "they take" } else { "it takes" }} $takes" }
-    "${subject(mut r, t, root, d.object, part)} has ${listed(few, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not allow$why."
+    "${subject(mut r, t, root, d.object, part)} has ${listed(few, "and")}, which ${who.does_not("allow")}$why."
 }
 
 /// Add a name that its object may not have. Those of one object come in one sentence, if the reason is the same.
@@ -749,7 +758,7 @@ priv fn misplaced(t: jyt.tape.Tape, a: jyt.check.Allowed, at: u64, f: jyt.check.
 }
 
 /// What to say of the value at `at` if only this may stand there
-priv fn Takes.instead_of(k: Takes, t: jyt.tape.Tape, at: u64, is: str, who: Who) -> str { if k.is_empty() { "is not allowed by ${who.name}" } else { "$is, and ${who.does("takes")} ${k.text([literal(t, at)])}" } }
+priv fn Takes.instead_of(k: Takes, t: jyt.tape.Tape, at: u64, is: str, who: Who) -> str { if k.is_empty() { "is not allowed by ${who.name}" } else { "$is, and ${who.does("take")} ${k.text([literal(t, at)])}" } }
 
 /// That a value breaks a rule, if nobody can say more. `long` is as in `jyt.check.Broken.Hidden`
 priv fn unsaid(who: Who, long: bool) -> str { "does not fit ${who.name}, and ${if long { "the check took too many steps" } else { "the schema is nested too deep" }} to say why" }
@@ -764,8 +773,8 @@ priv fn says(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt
 /// That a name is not there, which takes no steps to say
 priv fn lacks_name(s: jyt.rules.Schema, f: jyt.check.Fault, who: Who, names: Set<str>) -> Option<str> {
     match f.broken {
-        .Missing(_) => .Some("does not have ${first_of(names, "and")}, which ${who.does("requires")}"),
-        .Needs(name) => .Some("does not have ${name_at(s, f.place, name)}, which ${who.does("requires")} beside ${key_at(s.tape_of(f.place), f.place.row.to_u64())}"),
+        .Missing(_) => .Some("does not have ${first_of(names, "and")}, which ${who.does("require")}"),
+        .Needs(name) => .Some("does not have ${name_at(s, f.place, name)}, which ${who.does("require")} beside ${key_at(s.tape_of(f.place), f.place.row.to_u64())}"),
         _ => .None,
     }
 }
@@ -773,47 +782,47 @@ priv fn lacks_name(s: jyt.rules.Schema, f: jyt.check.Fault, who: Who, names: Set
 priv fn explains(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt.check.Allowed, root: u64, at: u64, f: jyt.check.Fault, who: Who, names: Set<str>, is: str) -> str {
     let own = s.tape_of(f.place)
     if misplaced(t, a, at, f) { let k = Takes.new(); k.add_allowed(mut r, s, a); return k.instead_of(t, at, is, who) }
-    if f.broken is .Never && beside(mut r, s, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.name} does not take here" }
+    if f.broken is .Never && beside(mut r, s, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.does_not("take")} here" }
     if refused(f, at) { return "is not allowed by ${who.name}" }
     if lacks_name(s, f, who, names) is .Some(text) { return text }
     match f.broken {
-        .Values { rules, missing: .Some(name) } => "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("requires")} to be ${fixed(mut r, s, t, a, rules, name)}",
+        .Values { rules, missing: .Some(name) } => "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("require")} to be ${fixed(mut r, s, t, a, rules, name)}",
         .Hidden { long } => unsaid(who, long),
-        .Twice(first) => "$is, the same as ${r.way(t, root, first).path(t)}, and ${who.does("takes")} each item once",
+        .Twice(first) => "$is, the same as ${r.way(t, root, first).path(t)}, and ${who.does("take")} each item once",
         .Contains { node, found, least, most } => {
             let item = shape(mut r, s, f.held(node), 0).full()
-            if found == 0 && least == 1 { "has no item that is $item, and ${who.does("requires")} one" }
-            else { "has ${counted(found, "item")} that ${if found == 1 { "fits" } else { "fit" }} this form, and ${who.does("takes")} ${if most is .Some(n) && found > n.to_u64() { "at most $n" } else { "at least $least" }}: $item" }
+            if found == 0 && least == 1 { "has no item that is $item, and ${who.does("require")} one" }
+            else { "has ${counted(found, "item")} that ${if found == 1 { "fits" } else { "fit" }} this form, and ${who.does("take")} ${if most is .Some(n) && found > n.to_u64() { "at most $n" } else { "at least $least" }}: $item" }
         },
         .Several { from, forms } => {
             let out: Vec<str> = []
             // Whatever is no object fits all of them
-            if !(t.rows[f.at].type is .Object) && forms.all({ (i: u32) -> bool => about_objects(mut r, s, s.lists[(from + i).to_u64()], 0) }) { return "$is, and ${who.does("takes")} an object" }
+            if !(t.rows[f.at].type is .Object) && forms.all({ (i: u32) -> bool => about_objects(mut r, s, s.lists[(from + i).to_u64()], 0) }) { return "$is, and ${who.does("take")} an object" }
             for i in forms[0..std.num.min(forms.len(), MOST_FORMS)] { let form = shape(mut r, s, f.held(s.lists[(from + i).to_u64()]), 0); if form.says_something() { out.push(form.text()) } }
             if !out.is_empty() && forms.len() > out.len() { out.push("${forms.len() - out.len()} more") }
-            "fits ${forms.len()} forms, and ${who.does("takes")} only one of them${if out.is_empty() { "" } else { ": ${listed(out, "and")}" }}"
+            "fits ${forms.len()} forms, and ${who.does("take")} only one of them${if out.is_empty() { "" } else { ": ${listed(out, "and")}" }}"
         },
         .Not(n) => {
             if s.allows_all(n) { return "is not allowed by ${who.name}" }
-            if t.rows[f.at].type is .Object && forbidden(mut r, s, t, f.at, n, true, 0) is .Some(all) { return "has ${first_of(all, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not take ${if all.len() > 1 { "together" } else { "here" }}" }
-            if !(t.rows[f.at].type is .Object) && about_objects(mut r, s, n, 0) { return "$is, and ${who.does("takes")} an object" }
-            let .Some(text) = negated(mut r, s, f.held(n), 0, "string") else { return "$is of a form that ${who.name} ${if who.many { "do" } else { "does" }} not take" }
-            "$is, and ${who.does("takes")} $text"
+            if t.rows[f.at].type is .Object && forbidden(mut r, s, t, f.at, n, true, 0) is .Some(all) { return "has ${first_of(all, "and")}, which ${who.does_not("take")} ${if all.len() > 1 { "together" } else { "here" }}" }
+            if !(t.rows[f.at].type is .Object) && about_objects(mut r, s, n, 0) { return "$is, and ${who.does("take")} an object" }
+            let .Some(text) = negated(mut r, s, f.held(n), 0, "string") else { return "$is of a form that ${who.does_not("take")}" }
+            "$is, and ${who.does("take")} $text"
         },
         .NoForm { forms, others, more, .. } => {
             if others.is_empty() && more == 0 && (a.types == 0 || a.has_type(t, a.at)) && lacks(s, at, forms) is .Some(all) {
                 let each: Set<str> = Set.new()
                 for one in all { let _ = each.insert(first_of(one, "and")) }
-                if each.len() == 1 { return "does not have ${first_of(each, "")}, which ${who.does("requires")}" }
-                if all.all({ (one: Set<str>) -> bool => one.len() == 1 }) { return "has none of ${first_of(each, "and")}, and ${who.does("requires")} one of them" }
-                return "lacks names, and ${who.does("requires")} ${first_of(each, "or")}"
+                if each.len() == 1 { return "does not have ${first_of(each, "")}, which ${who.does("require")}" }
+                if all.all({ (one: Set<str>) -> bool => one.len() == 1 }) { return "has none of ${first_of(each, "and")}, and ${who.does("require")} one of them" }
+                return "lacks names, and ${who.does("require")} ${first_of(each, "or")}"
             }
             let k = Takes.new()
             each(mut r, s, t, a, at, f, mut k, "string")
             k.instead_of(t, at, is, who)
         },
-        .MinItems | .MaxItems => "is a list with ${counted(jyt.check.count(mut r, t, f.at), "item")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
-        .MinMembers(_) | .MaxMembers => "is an object with ${counted(jyt.check.count(mut r, t, f.at), "name")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
+        .MinItems | .MaxItems => "is a list with ${counted(jyt.check.count(mut r, t, f.at), "item")}, and ${who.does("take")} ${limit(own, f.place.row.to_u64(), "")}",
+        .MinMembers(_) | .MaxMembers => "is an object with ${counted(jyt.check.count(mut r, t, f.at), "name")}, and ${who.does("take")} ${limit(own, f.place.row.to_u64(), "")}",
         _ => { let k = Takes.new(); instead(mut r, s, t, a, at, [f.clone()], 0, mut k, "string"); k.instead_of(t, at, is, who) },
     }
 }
@@ -845,7 +854,7 @@ priv fn allowed(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
 /// also for something else. `sure` says that the object fits this schema.
 priv fn forbidden(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, n: u32, sure: bool, inside: u64) -> Option<Set<str>> {
     let out: Set<str> = Set.new()
-    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    let node = s.node_of(n)
     if inside == MOST_INSIDE { return .None }
     for i in node.from..node.until {
         let step = s.steps[i.to_u64()]

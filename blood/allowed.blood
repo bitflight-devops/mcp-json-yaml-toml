@@ -170,7 +170,7 @@ priv fn together(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, nodes: Vec<H
     let i: u64 = 0
     while i < out.len() && out.len() < MOST_THERE && r.left > 0 {
         let h = out.items_view()[i].clone()
-        let node = s.nodes[s.nodes[h.node.to_u64()].to.to_u64()]
+        let node = s.node_of(h.node)
         for step in s.steps_of(h.node) {
             work(mut r, 1)
             match step.rule {
@@ -235,7 +235,7 @@ priv fn narrowed(mut r: Run, s: jyt.rules.Schema, h: Held, types: u8, inside: u6
 /// Leave only the types that a schema takes, and note its values.
 priv fn narrow(mut r: Run, s: jyt.rules.Schema, h: Held, mut left: u8, mut values: Option<(jyt.rules.Place, bool)>, inside: u64) {
     if inside == MOST_BELOW || r.left == 0 { return }
-    let node = s.nodes[s.nodes[h.node.to_u64()].to.to_u64()]
+    let node = s.node_of(h.node)
     for step in s.steps_of(h.node) {
         work(mut r, 1)
         match step.rule {

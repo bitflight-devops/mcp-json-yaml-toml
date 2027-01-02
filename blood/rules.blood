@@ -166,23 +166,27 @@ pub struct Schema {
 @inline
 pub fn Schema.tape_of(s: Schema, p: Place) -> view jyt.tape.Tape from { s } { s.files[p.file.to_u64()].tape }
 
+/// The node itself, or the one that it leads to if it is nothing but a link
+@inline
+pub fn Schema.node_of(s: Schema, n: u32) -> Node { s.nodes[s.nodes[n.to_u64()].to.to_u64()] }
+
 /// Whether nothing fits a node.
 @inline
 pub fn Schema.forbids(s: Schema, n: u32) -> bool {
-    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    let node = s.node_of(n)
     node.from < node.until && s.steps[node.from.to_u64()].rule is .Never
 }
 
 /// Whether everything fits a node.
 @inline
 pub fn Schema.allows_all(s: Schema, n: u32) -> bool {
-    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    let node = s.node_of(n)
     node.from == node.until
 }
 
 /// The rules of a node
 pub fn Schema.steps_of(s: Schema, n: u32) -> [Step] from { s } {
-    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    let node = s.node_of(n)
     s.steps[node.from.to_u64()..node.until.to_u64()]
 }
 

@@ -36,7 +36,7 @@ priv fn describe(mut l: Look, at: u64, answer: Answer) { if l.described.len() < 
 @inline(never)
 priv fn note_fixed(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, name: u64, n: u32, at: Option<u64>) {
     let entry = s.nodes[n.to_u64()].place
-    let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
+    let node = s.node_of(n)
     for i in node.from..node.until {
         let step = s.steps[i.to_u64()]
         if !(step.rule is .Const | .Enum) { continue }
