@@ -97,7 +97,7 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
     }
     // The first name can be empty, and a path that starts with a slash would leave the folder
     let file = jyt.place.under(folder, "./${std.text.join(names, "/")}")
-    if outside(side, file, known)? is .Some(where) { return .Some(.Unclear("$about $where")) }
+    if leads_out(side, file, known)? is .Some(where) { return .Some(.Unclear("$about $where")) }
     .Some(match known.at(file)?.thing { .File => .File(file), .Closed(why) => .Unclear("$about leads to $file, and $why"), _ => .Missing("$about leads to $file, and there is no such file") })
 }
 
@@ -109,7 +109,7 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
     for shelf in shelves { if shelf is .Lost { origin, why } { told.note(.NotRead, origin.at, why) } }
     for source in side.sources {
         let folder = known.meant(source.folder)?
-        if outside(side, folder, known)? is .Some(where) {
+        if leads_out(side, folder, known)? is .Some(where) {
             told.note(.NotRead, at, "sources $where")
         } else {
             let why = match known.at(folder)?.thing { .Folder => "", .Closed(why) => why.clone(), _ => "there is no such folder" }

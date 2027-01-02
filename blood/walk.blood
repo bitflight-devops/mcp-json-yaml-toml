@@ -134,7 +134,7 @@ priv fn named(side: view jyt.side.Side, i: u64, by: Origin, known: Facts) -> She
         .File(path) => known.meant(path)?,
         .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
     }
-    if outside(side, path, known)? is .Some(where) { return .Lost { origin: by.clone(), why: "extends[$i] $where" } }
+    if leads_out(side, path, known)? is .Some(where) { return .Lost { origin: by.clone(), why: "extends[$i] $where" } }
     .Catalog(Origin { at: path, extended_by: by.at.clone(), follows: by.follows.clone() })
 }
 

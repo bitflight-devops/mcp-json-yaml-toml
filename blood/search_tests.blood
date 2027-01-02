@@ -11,7 +11,7 @@ priv layer jyt.web.Web.Heard(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>): 
 }
 
 /// Everyone can add files to `/tmp`, and another user owns what is in `others`.
-priv layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
+layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
     fn other(path: str) -> str { if others.contains(path) { "it belongs to user 7" } else { "" } }
     fn share(folder: str) -> bool { folder == "/tmp" }
 }

@@ -163,3 +163,16 @@ test "without a file, an address leads to the web, or nowhere" {
 https://h/s.json by /p/a/y.json: the server answered HTTP 404. $nowhere"
     }
 }
+
+test "the catalog and the side file are no schemas, also at the top of a commit. In another folder, both names are free" {
+    provide { std.sys.MemFs, jyt.users.Users.Told([]) } {
+        for (folder, expected) in [("/p/.schemas", "a.json"), ("git+https://h/r.git#0123456789012345678901234567890123456789:.schemas", "a.json"), ("/p/contracts", "a.json catalog.json config.json")] {
+            std.sys.Fs.make_dir_all(folder)?
+            for name in ["catalog.json", "config.json", "a.json"] { std.sys.Fs.write("$folder/$name", std.bytes.of_str("{}"))? }
+            let .Ok(found) = jyt.beside.read(folder) else { assert false; return }
+            let names = [f.name.clone() for f in found.files]
+            names.sort()
+            assert std.text.join(names, " ") == expected
+        }
+    }
+}

@@ -29,10 +29,12 @@ pub fn stem_of(name: str) -> Option<str> {
 /// The two files that a project keeps under fixed names hold no schema, and folders further down do not count.
 pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Users } {
     let found = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return .Err("the folder $folder cannot be listed") } }
+    let catalog = jyt.place.under(folder, "catalog.json")
+    let side = jyt.side.of(catalog)
     let files: Vec<Own> = []
     for f in found {
         let path = jyt.place.under(folder, f.name)
-        if stem_of(f.name) is .None || path.ends_with("/${jyt.catalog.PATH}") || path.ends_with("/${jyt.side.PATH}") { continue }
+        if stem_of(f.name) is .None || side is .Some(s) && (path == catalog || path == s) { continue }
         let thing = jyt.disk.at(path)
         if thing is .Absent | .Folder { continue }
         let says: Result<str, str> = if thing.no_file() is .Some(why) { .Err(why) } else { said(path) }

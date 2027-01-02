@@ -25,7 +25,7 @@ priv fn decide(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.
         if std.text.ascii_lower_str(text.text()) == "none" { return .{ outcome: .Nothing { stop: "the file turns its schema off with $$schema=none" } } }
         named = .Some(.{ address: text.text(), layer: .File, named_by: s.path.clone() })
     }
-    if named is .Some(schema) { return usable(read(schema.clone(), folder, known)?, 1, upto, near, known, mut told)? }
+    if named is .Some(schema) { return usable(placed(schema.clone(), folder, known)?, 1, upto, near, known, mut told)? }
     let walk = Walk.new(near)
     if assigned(mut walk, known, mut told)? is .Some(found) {
         return match found {
@@ -46,9 +46,9 @@ priv fn decide(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.
 /// A schema that somebody named, and where its address leads, or why nowhere. That depends on the folder where it is
 /// written. So whoever has one of these never reads the address again: a path that is refused in a commit could
 /// lead to a file of this computer from another folder.
-priv struct Meant { schema: jyt.search.Schema, place: Result<jyt.place.Place, str>, closer: bool = false }
+priv struct Placed { schema: jyt.search.Schema, place: Result<jyt.place.Place, str>, closer: bool = false }
 
-priv fn read(move schema: jyt.search.Schema, folder: str, known: Facts) -> Meant fails { Wants } {
+priv fn placed(move schema: jyt.search.Schema, folder: str, known: Facts) -> Placed fails { Wants } {
     let place: Result<jyt.place.Place, str> = try { .Ok(jyt.place.read(schema.address, folder) { path => known.meant(path)? }?) } catch {
         jyt.place.Unclear { why, text } => { schema.address = text; .Err(why) },
         _ => ?,
@@ -56,11 +56,11 @@ priv fn read(move schema: jyt.search.Schema, folder: str, known: Facts) -> Meant
     if place is .Ok(found) { schema.address = found.address() }
     // A path leads to the commit of the catalog that names it
     if !(place is .Ok(.File(_))) { schema.follows = "" }
-    Meant { schema, place }
+    Placed { schema, place }
 }
 
 /// The same with the commit to which a tag or branch leads now
-priv fn Meant.followed(m: Meant, known: Facts) -> Meant fails { Wants } {
+priv fn Placed.followed(m: Placed, known: Facts) -> Placed fails { Wants } {
     let out = m.clone()
     if m.place is .Ok(.Shared(shared)) {
         match known.tip(shared)? {
@@ -72,8 +72,8 @@ priv fn Meant.followed(m: Meant, known: Facts) -> Meant fails { Wants } {
 }
 
 /// Each schema once. Two entries can name one, also by two tags that lead to one commit, and then the first counts.
-priv fn once(all: Vec<Meant>) -> Vec<Meant> {
-    let out: Map<str, Meant> = Map.new()
+priv fn once(all: Vec<Placed>) -> Vec<Placed> {
+    let out: Map<str, Placed> = Map.new()
     for m in all {
         let identity = if m.place is .Ok(place) { place.identity() } else { m.schema.address.clone() }
         if !out.contains(identity) { out.insert(identity, m.clone()) }
@@ -83,7 +83,7 @@ priv fn once(all: Vec<Meant>) -> Vec<Meant> {
 
 priv enum Assigned {
     /// The schemas that fit most closely, and how many fit
-    Counts { all: Vec<Meant>, fitting: u64 }
+    Counts { all: Vec<Placed>, fitting: u64 }
     /// A catalog cannot be read, so nobody knows
     Broken { schema: jyt.search.Schema, why: str }
 }
@@ -92,7 +92,7 @@ priv enum Assigned {
 priv fn assigned(mut walk: Walk, known: Facts, mut told: Told) -> Option<Assigned> fails { Wants } {
     while walk.next(known, mut told)? {
         let layer: jyt.search.Layer = if walk.near().outside { .Computer } else { .Project }
-        let all: Vec<Meant> = []
+        let all: Vec<Placed> = []
         for shelf in walk.level {
             let .Catalog(origin) | .Lost { origin, .. } = shelf
             let from = jyt.search.Schema { layer, named_by: origin.at.clone(), extended_by: origin.extended_by.clone(), follows: origin.follows.clone() }
@@ -103,7 +103,7 @@ priv fn assigned(mut walk: Walk, known: Facts, mut told: Told) -> Option<Assigne
                 .Holds(catalog) => {
                     for e in catalog.entries {
                         let .Some(pattern) = best(e.patterns, walk.near().path) else { continue }
-                        let m = read(.{ address: e.url.clone(), name: e.name.clone(), description: e.description.clone(), pattern: pattern.clone(), ..from.clone() }, catalog.folder, known)?
+                        let m = placed(.{ address: e.url.clone(), name: e.name.clone(), description: e.description.clone(), pattern: pattern.clone(), ..from.clone() }, catalog.folder, known)?
                         m.closer = jyt.patterns.names_folder(pattern)
                         all.push(m)
                     }
@@ -119,7 +119,7 @@ priv fn assigned(mut walk: Walk, known: Facts, mut told: Told) -> Option<Assigne
 }
 
 /// The answer if this schema counts. That a file is there is cheap to know, so it is always looked at.
-priv fn usable(m: Meant, fitting: u64, upto: jyt.search.Upto, nears: Vec<Near>, known: Facts, mut told: Told) -> jyt.search.Answer fails { Wants } {
+priv fn usable(m: Placed, fitting: u64, upto: jyt.search.Upto, nears: Vec<Near>, known: Facts, mut told: Told) -> jyt.search.Answer fails { Wants } {
     let found = m.followed(known)?
     let schema = found.schema.clone()
     let place = match found.place { .Ok(place) => place.clone(), .Err(why) => { return .{ outcome: .Unusable { schema, why: why.clone() }, fitting } } }
