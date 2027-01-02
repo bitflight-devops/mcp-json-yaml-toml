@@ -66,6 +66,18 @@ test "only the main catalog of a folder brings in others" {
     }
 }
 
+test "a config.json that is not in a folder .schemas is no side file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [])?
+        put("/p/x.json", r#"{"$schema": "https://h/s.json"}"#)?
+        put("/p/.schemas/config.json", r#"{"extends": ["../c/catalog.json"]}"#)?
+        put("/p/c/catalog.json", catalog([]))?
+        put("/p/c/s.json", r#"{"$id": "https://h/s.json"}"#)?
+        put("/p/c/config.json", r#"{"sources": {"https://h/": "gone"}}"#)?
+        assert file_of(search(["/p/x.json"])?.first) == "/p/c/s.json"
+    }
+}
+
 test "nothing takes the place of a catalog that cannot be read" {
     for (extends, answer) in [
         ("../gone", "/p/gone/.schemas/catalog.json through /p/a/.schemas/config.json: there is no such file"),
@@ -178,6 +190,7 @@ test "a root ends the search at its folder, and is named if it keeps others away
         put("/w/p/a/.schemas/config.json", r#"{"root": true, "extends": ["../../b"]}"#)?
         let ends = "root in /w/p/a/.schemas/config.json ends the search there, so what is further away does not count: "
         assert search(["/w/p/a/y.json", "/w/p/a/z.json"])?.answers == "$b\nnothing $ends/w/p/.schemas, /w/.schemas, /home/me/.schemas"
+        assert search(["/w/p/a/z.json"], others: ["/w/.schemas"])?.answers == "nothing $ends/w/p/.schemas, /home/me/.schemas"
         assert search(["/w/p/a/z.json"], reach: .Everyone)?.answers == "nothing $ends/w/p/.schemas"
         put("/w/p/.schemas/config.json", r#"{"root": true}"#)?
         put("/w/p/c/.schemas/config.json", "{}")?
