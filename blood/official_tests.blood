@@ -1,33 +1,32 @@
 /// The official tests of JSON Schema. `scripts/update_json_schema_tests.py` writes the files with them.
-namespace jyt.check
+namespace jyt.check_tests
 
-/// What the lines of a file say wrongly, and how many tests it has
-priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound, jyt.rules.Needed } {
+/// The lines of a file whose value gets a wrong answer, each with that answer, and how many values the file has
+priv fn wrong_lines(name: str) -> (str, u64) needs { std.sys.Fs } fails { jyt.verdict.Refused, std.sys.IoError, std.Malformed, std.NotFound } {
     let wrong: Vec<str> = []
-    let documents: Vec<jyt.rules.Document> = []
-    let prepared: Option<jyt.rules.Schema> = .None
-    let about = ""
     let count: u64 = 0
+    let (about, schema) = ("", "")
+    let others: Vec<(str, str)> = []
     for line in std.sys.Fs.read_text("json_schema_tests/$name")?.split("\n") {
         let part = line.split_once(" ") catch { std.NotFound { .. } => { continue } }
         let rest = part.after
         match part.before {
             "#" => { about = rest.clone() },
-            "schema" => { documents = [given("file:///schema.json", rest)]; prepared = .None },
-            "other" => { let other = rest.split_once(" ")?; documents.push(given(other.before, other.after)) },
+            "schema" => { schema = rest.clone(); others.clear() },
+            "other" => { let other = rest.split_once(" ")?; others.push((other.before.clone(), other.after.clone())) },
             "fits" | "breaks" => {
-                if prepared is .None { prepared = .Some(jyt.rules.prepare(std.mem.take(mut documents))?) }
-                let .Some(s) = prepared else { continue }
                 count += 1
-                let run = Run.new(s)
-                let t = file(rest)
-                // Each of these schemas can be decided, and what is wrong always has a fault
-                let right = match run.whole(s, t, 0) {
-                    .Fits => part.before == "fits" && run.found.faults.is_empty() && run.found.doubts.is_empty(),
-                    .Breaks => part.before == "breaks" && !run.found.faults.is_empty(),
-                    .Unsure => false,
+                let a = provide { std.sys.MemFs } {
+                    let ask = jyt.verdict.Ask { file: "/a.json", schema: .Some("/s.json"), address: "file:///schema.json" }
+                    std.sys.Fs.write("/a.json", std.bytes.of_str(rest))?
+                    std.sys.Fs.write("/s.json", std.bytes.of_str(schema))?
+                    for i in 0..others.len() { std.sys.Fs.write("/$i.json", std.bytes.of_str(others[i].1))?; ask.linked.push((others[i].0.clone(), "/$i.json")) }
+                    jyt.verdict.check(ask)?
                 }
-                if !right { wrong.push("$about: $line") }
+                // Nobody is told that a file fits a schema without rules
+                let right = if part.before == "breaks" { a.verdict == .Some("invalid") && !a.faults.is_empty() }
+                    else { a.faults.is_empty() && (a.verdict == .Some("valid") || (!a.undecided.is_empty() && a.undecided[0] == "The schema cannot be used. It has no rule that a file could break.")) }
+                if !right { wrong.push("$about: $line: ${std.json.encode(a)}") }
             },
             _ => {},
         }
