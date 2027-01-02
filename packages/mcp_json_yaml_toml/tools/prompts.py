@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from fastmcp.prompts import prompt
 
+from mcp_json_yaml_toml.tools.schema import skill_text
+
 
 @prompt
 def explain_config(file_path: str) -> str:
@@ -41,3 +43,11 @@ def suggest_improvements(file_path: str) -> str:
     3. Readability and structure (e.g., comments, organization).
     4. Redundant or deprecated keys.
     """
+
+
+@prompt
+def convert_to_schema(file_path: str) -> str:
+    """Write a schema for a data file, and connect it so that the file is checked."""
+    return f"""Write a JSON Schema for the data file at '{file_path}', as [this guide](https://json-schema.org/learn/getting-started-step-by-step) shows. Then connect it to your project, or to the projects that share it, with the playbook below.
+
+{skill_text("setup-schemas")}"""

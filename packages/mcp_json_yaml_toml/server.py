@@ -17,13 +17,12 @@ from mcp_json_yaml_toml.models.responses import SchemaResponse
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.tools.data import data
 from mcp_json_yaml_toml.tools.hook import check_changed_files
-from mcp_json_yaml_toml.tools.prompts import explain_config, suggest_improvements
-from mcp_json_yaml_toml.tools.schema import (
+from mcp_json_yaml_toml.tools.prompts import (
     convert_to_schema,
-    data_schema,
-    setup_jyt,
-    setup_schemas,
+    explain_config,
+    suggest_improvements,
 )
+from mcp_json_yaml_toml.tools.schema import data_schema, setup_jyt, setup_schemas
 from mcp_json_yaml_toml.version import __version__
 
 mcp = FastMCP(
