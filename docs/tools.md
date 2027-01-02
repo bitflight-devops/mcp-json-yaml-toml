@@ -443,7 +443,7 @@ The server downloads a catalog again if its copy is more than 24 hours old. To l
 
 The call ends after 50 seconds at most. `not_fetched` then also names each address whose server did not answer in that time, or was not asked yet. The next `refresh` starts with the oldest copies.
 
-After a failure, a server waits up to a minute before a check asks for that address again. `refresh` ends this wait in the server that gets the call, also for an address of which nothing is saved.
+If a check could not fetch an address, a running server waits up to a minute before it asks for that address again. `refresh` ends this wait in the server that gets the call, also for an address of which nothing is saved.
 
 ### `list`
 

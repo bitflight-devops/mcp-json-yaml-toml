@@ -407,7 +407,7 @@ New: https://schemas.example.com/order.json: /home/me/.cache/mcp-json-yaml-toml/
 3 saved addresses: 2 new, 1 unchanged.
 ```
 
-If you have no such command, because your client starts the server with `uvx`, put `uvx mcp-json-yaml-toml@latest` in place of `mcp-json-yaml-toml`. An agent can fetch the same versions with the action [`refresh`](tools.md#refresh). A running server uses them from its next check on. The command does not end the [wait after a failure](tools.md#refresh) in that server. If its check came before the release, use the action there.
+If you have no such command, because your client starts the server with `uvx`, put `uvx mcp-json-yaml-toml@latest` in place of `mcp-json-yaml-toml`. An agent can fetch the same versions with the action [`refresh`](tools.md#refresh). A running server uses them from its next check on. The command does not end the [wait after a failure](tools.md#refresh) in that server. To end it, use the action there.
 
 An address counts as new if the server there sends another schema, catalog, or commit than the saved one. If an address cannot be fetched, the saved copy stays, and the command ends with exit code 1. That is also so if the server sends JSON that can be no schema, such as a text or `null`. The other addresses are fetched all the same:
 
