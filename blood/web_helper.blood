@@ -51,6 +51,7 @@ priv fn Helper.ask(mut h: Helper, command: Vec<str>, addresses: Vec<str>) needs 
 }
 
 priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> needs { std.sys.Process, std.sys.Clock } {
+    let time_is_up = false
     loop {
         if std.tasks.scope_cancelled() { return .None }
         let made_here: Option<Answer> = try h.made_here.pop()
@@ -58,14 +59,14 @@ priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> 
         if h.unanswered.is_empty() { return .None }
         let answer = h.take() catch { Unreadable => { h.stop("the program that downloads gave an answer that cannot be read"); continue } }
         if answer.is_some() { return move answer }
+        if time_is_up { return .None }
         h.output.consume(h.taken)
         h.taken = 0
         let left = std.num.max(std.time.between(std.sys.Clock.wall(), until).ns, 0)
-        let before = h.output.len()
+        time_is_up = left == 0
         let program = move h.program
         h.program = receive(move program, mut h.output, left.to_u64())
         h.fail_unanswered_if_ended()
-        if left == 0 && h.output.len() == before && h.made_here.is_empty() { return .None }
     }
 }
 
