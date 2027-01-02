@@ -7,6 +7,9 @@ import os
 import re
 import ssl
 import sys
+import threading
+import time
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.request import getproxies
@@ -18,7 +21,7 @@ if sys.platform == "darwin":
     import truststore
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator, Mapping
+    from collections.abc import Generator, Iterator
 
 # Where OpenSSL looks if no variable names another folder
 SYSTEM_FOLDER = ssl.get_default_verify_paths().openssl_capath
@@ -38,6 +41,12 @@ if sys.platform == "win32":
     # There, /etc is a folder that every user of the computer can create
     SYSTEM_FILES = ()
 
+# How long the certificates count that were read last. Reading them takes a tenth of a
+# second, and a schema can link to hundreds of others
+KEEP_SECONDS = 60
+# Downloads start side by side, and one of them reads the certificates for all
+certificates_lock = threading.Lock()
+
 # First in the numbers of OpenSSL, then in those of macOS. No other way to check the
 # certificate, and no further CA, changes that it is for another host
 FOR_ANOTHER_HOST = {62, 64, -67602}
@@ -50,9 +59,7 @@ class UntrustedCertificateError(httpx.ConnectError):
 
 
 @contextlib.contextmanager
-def open_download(
-    url: str, *, timeout: float, headers: Mapping[str, str] | None = None
-) -> Generator[httpx.Response]:
+def open_download(url: str, *, timeout: float) -> Generator[httpx.Response]:
     """Request a URL and follow its redirects.
 
     Yields:
@@ -71,7 +78,7 @@ def open_download(
                 verify=context,
                 mounts=proxies_with_tls(context),
             )
-            request = stack.enter_context(client).stream("GET", url, headers=headers)
+            request = stack.enter_context(client).stream("GET", url)
             try:
                 answer = stack.enter_context(request)
                 break
@@ -138,8 +145,8 @@ def trusting_contexts() -> Iterator[ssl.SSLContext]:
         Each way to check a certificate. One is enough, if it accepts every host of the
         download.
     """
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    add_certificates(context)
+    with certificates_lock:
+        context = shared_context(int(time.monotonic() // KEEP_SECONDS))
     yield context
     if sys.platform == "darwin":
         # Only macOS can tell what its keychains trust. It is asked last, because it
@@ -147,6 +154,14 @@ def trusting_contexts() -> Iterator[ssl.SSLContext]:
         context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         add_certificates(context)
         yield context
+
+
+@lru_cache(maxsize=1)
+def shared_context(period: int) -> ssl.SSLContext:
+    """Trust what this computer trusts in a period of time."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    add_certificates(context)
+    return context
 
 
 def add_certificates(context: ssl.SSLContext) -> None:

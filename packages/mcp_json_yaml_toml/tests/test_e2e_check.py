@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
-from mcp_json_yaml_toml.yaml_utils import load_yaml_documents
 
 pytestmark = pytest.mark.e2e
 
-HOOKS = Path(__file__).parents[3] / ".pre-commit-hooks.yaml"
+CHECKOUT = Path(__file__).parents[3]
 
 LEAVE_A_MARK = """
 public static class Planted {
@@ -33,7 +36,7 @@ def run(folder: Path, *command: str, **env: str) -> subprocess.CompletedProcess[
     return subprocess.run(
         command,
         cwd=folder,
-        env=os.environ | {"YQ_BINARY_PATH": str(get_yq_binary_path())} | env,
+        env=os.environ | env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         encoding="utf-8",
@@ -61,7 +64,38 @@ def test_check_when_the_output_cannot_show_a_name_then_still_reports_the_file(
     result = run(tmp_path, *command, PYTHONIOENCODING="ascii")
 
     assert result.returncode == 1
-    assert "\\xf6\\xdfe.json: cannot be parsed" in result.stdout
+    assert "\\xf6\\xdfe.json: Line 1 cannot be read" in result.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="No test can press Ctrl-C there")
+def test_check_when_a_person_presses_ctrl_c_during_a_download_then_ends_at_once(
+    home: Path, tmp_path: Path
+) -> None:
+    command = [*server_command(), "check", "app.json"]
+    env = os.environ | {"HOME": str(home), "NO_PROXY": "127.0.0.1"}
+    with socket.create_server(("127.0.0.1", 0)) as silent_server:
+        silent_server.settimeout(60)
+        address = f"http://127.0.0.1:{silent_server.getsockname()[1]}/app.json"
+        (tmp_path / "links.json").write_text(json.dumps({"$ref": address}), "utf-8")
+        (tmp_path / "app.json").write_text('{"$schema": "./links.json"}', "utf-8")
+        with subprocess.Popen(
+            command,
+            cwd=tmp_path,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        ) as check:
+            download, _ = silent_server.accept()
+            with download:
+                os.killpg(check.pid, signal.SIGINT)
+                try:
+                    out, err = check.communicate(timeout=5)
+                finally:
+                    check.kill()
+
+    assert out == b""
+    assert b"Traceback" not in err
 
 
 def test_check_when_it_runs_then_does_not_load_the_mcp_libraries(
@@ -92,20 +126,47 @@ def test_server_module_when_it_is_run_as_a_program_then_takes_the_same_commands(
     result = run(tmp_path, sys.executable, "-m", module, "check", "broken.json")
 
     assert result.returncode == 1
-    assert "broken.json: cannot be parsed" in result.stdout
+    assert "broken.json: Line 1 cannot be read" in result.stdout
 
 
-def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_commit(
-    home: Path, tmp_path: Path
-) -> None:
-    # A build of the package from Git would download all its dependencies
-    [[hook]] = load_yaml_documents(HOOKS.read_text(encoding="utf-8"))
-    [program, *arguments] = hook["entry"].split()
-    assert program == "mcp-json-yaml-toml"
+def replace_line(text: str, line: str, replacement: str) -> str:
+    replaced, count = re.subn(rf"(?m){line}$", lambda _: replacement, text)
+    assert count == 1, f"{line} is there {count} times"
+    return replaced
+
+
+def commit_hook(folder: Path) -> str:
+    """Make a repository with the hook of this checkout, and return its address.
+
+    The runner would build the package and download all its dependencies, so the hook runs
+    the server that is there.
+    """
+    hook = (CHECKOUT / ".pre-commit-hooks.yaml").read_text("utf-8")
     [server, *start] = server_command()
     # prek reads a backslash in the entry as the start of an escape
-    hook |= {"language": "system", "entry": Path(server).as_posix()}
-    hook["args"] = [*start, *arguments]
+    command = shlex.join([Path(server).as_posix(), *start, "check", "--"])
+    entry = f"entry: {json.dumps(command)}"
+    hook = replace_line(hook, "entry: mcp-json-yaml-toml check --", entry)
+    hook = replace_line(hook, "language: python", "language: system")
+    folder.mkdir()
+    (folder / ".pre-commit-hooks.yaml").write_text(hook, "utf-8")
+    for command in (
+        "git init -q",
+        "git add -A",
+        "git -c user.name=t -c user.email=t@example.org commit -qm x",
+        "git tag v7.9.0",
+    ):
+        run(folder, *command.split())
+    return folder.as_uri()
+
+
+@pytest.mark.parametrize(
+    "page",
+    ["docs/commit-hook.md", "packages/mcp_json_yaml_toml/skills/setup-jyt/SKILL.md"],
+)
+def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_commit(
+    home: Path, tmp_path: Path, page: str
+) -> None:
     project = tmp_path / "project"
     schemas = home / ".cache/mcp-json-yaml-toml/schemas"
     for folder in (project / ".schemas", schemas):
@@ -120,8 +181,12 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
         (folder / "catalog.json").write_text(
             json.dumps({"schemas": [entry]}), encoding="utf-8"
         )
-    config = {"repos": [{"repo": "local", "hooks": [hook]}]}
-    (project / ".pre-commit-config.yaml").write_text(json.dumps(config), "utf-8")
+    blocks = MarkdownIt().parse((CHECKOUT / page).read_text("utf-8"))
+    [shown] = [b.content for b in blocks if b.type == "fence" and "hooks:" in b.content]
+    repository = "repo: https://github.com/bitflight-devops/mcp-json-yaml-toml"
+    shown = replace_line(shown, repository, f"repo: {commit_hook(tmp_path / 'hook')}")
+    shown = replace_line(shown, "rev: .+", "rev: v7.9.0")
+    (project / ".pre-commit-config.yaml").write_text(shown, "utf-8")
     (project / "notes.txt").touch()
     run(project, "git", "init", "-q")
 
@@ -173,7 +238,7 @@ def default_program_search(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("default_program_search")
-@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd", "yq.exe"])
+@pytest.mark.parametrize("name", ["git.exe", "git.bat", "git.cmd"])
 def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_it(
     home: Path, tmp_path: Path, name: str
 ) -> None:
@@ -181,8 +246,6 @@ def test_check_when_the_project_has_a_program_named_like_a_tool_then_never_runs_
     (project / "app.yaml").write_text("port: 80\n", encoding="utf-8")
 
     env = {"HOME": str(home), "USERPROFILE": str(home)}
-    if name.startswith("yq"):
-        env["YQ_BINARY_PATH"] = ""
     result = run(project, *server_command(), "check", "app.yaml", **env)
 
     assert not mark.exists(), f"check ran {name} of the project: {result.stderr}"
@@ -223,7 +286,7 @@ def test_extension_when_the_project_has_a_program_named_uvx_then_runs_the_instal
     programs = tmp_path / "installed programs"
     programs.mkdir()
     installed = plant(programs / "uvx.exe")
-    extension = HOOKS.parent / "plugins/json-yaml-toml/hooks/post/check.js"
+    extension = CHECKOUT / "plugins/json-yaml-toml/hooks/post/check.js"
     node = [str(shutil.which("node")), "--input-type=module", "--eval", START_EXTENSION]
 
     # Windows allows quotes around a folder in PATH

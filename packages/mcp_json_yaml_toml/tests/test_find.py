@@ -533,7 +533,7 @@ def test_associate_when_an_added_catalog_has_a_path_then_its_name_works(
     data_schema("associate", str(project / MANIFEST), schema_name="App")
 
     checked = data_schema("validate", str(project / MANIFEST))
-    assert checked["schema_message"] == "$: 'id' is a required property"
+    assert 'does not have "id"' in checked["schema_message"]
 
 
 @pytest.mark.parametrize("url", [f"{STORE}/app.json", f"{STORE}/s.json#/$defs/app"])
@@ -605,7 +605,7 @@ def test_associate_when_the_schema_is_in_an_added_folder_then_its_name_works(
 
     checked = data_schema("validate", str(project / MANIFEST))
     assert checked["schema_info"]["source"] == "user"
-    assert checked["schema_message"] == "$: 'id' is a required property"
+    assert 'does not have "id"' in checked["schema_message"]
 
 
 @pytest.mark.parametrize(

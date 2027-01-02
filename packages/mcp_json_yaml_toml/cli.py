@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 from importlib import import_module
 
@@ -34,6 +35,8 @@ def main() -> None:  # pragma: no cover
     )
     options = parser.parse_args()
     if options.command == "check":
+        # Python would wait for all downloads that run before it ends
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
         sys.exit(check_files(options.files))
     if options.command == "refresh":
         sys.exit(refresh_schemas())

@@ -178,14 +178,14 @@ class TestIsFormatEnabled:
 
         assert result is True
 
-    def test_is_format_enabled_when_xml_then_returns_false(
+    def test_is_format_enabled_when_nobody_reads_the_format_then_returns_false(
         self, clean_environment: None
     ) -> None:
-        """Test XML is not enabled by default.
+        """Test that an unknown format is not enabled.
 
-        Tests: Non-default format exclusion
+        Tests: Unknown format exclusion
         How: Check is_format_enabled for xml
-        Why: Verify XML not in defaults
+        Why: The program reads no XML
         """
         result = is_format_enabled("xml")
 
@@ -248,11 +248,11 @@ class TestGetEnabledFormatsStr:
         How: Set MCP_CONFIG_FORMATS and get string
         Why: Verify string representation matches config
         """
-        monkeypatch.setenv("MCP_CONFIG_FORMATS", "yaml,xml")
+        monkeypatch.setenv("MCP_CONFIG_FORMATS", "yaml,xml,json")
 
         result = get_enabled_formats_str()
 
-        assert result == "yaml,xml"
+        assert result == "yaml,json"
 
     def test_get_enabled_formats_str_when_single_format_then_returns_single(
         self, monkeypatch: pytest.MonkeyPatch

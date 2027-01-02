@@ -1,0 +1,78 @@
+/// The way from a value down to one that is in it.
+namespace jyt.way
+
+/// A value on the way: its number in the list or object around it, and a number for its path, without the
+/// positions in lists and with them
+@derive(Copy)
+priv struct Stop { row: u64, number: u64, likeness: u64, place: u64 }
+
+/// It goes on from the last row, so that a walk to each of a million rows passes each of them once.
+pub struct Way { priv stops: Vec<Stop> }
+
+/// The way to a value itself
+pub fn Way.new(root: u64) -> Way { Way { stops: [Stop { row: root, number: 0, likeness: 0, place: 0 }] } }
+
+pub fn Way.restart(mut w: Way, root: u64) {
+    w.stops.clear()
+    w.stops.push(Stop { row: root, number: 0, likeness: 0, place: 0 })
+}
+
+/// Go to a row in the value that the way starts at.
+pub fn Way.go(mut w: Way, t: jyt.tape.Tape, row: u64) {
+    let left: Option<Stop> = .None
+    loop {
+        let top = w.stops[w.stops.len() - 1]
+        if top.row <= row && row < t.after(top.row) { break }
+        left = .Some(top)
+        w.stops.truncate(w.stops.len() - 1)
+    }
+    loop {
+        let top = w.stops[w.stops.len() - 1]
+        if top.row == row { return }
+        let next = Stop { row: top.row + 1, number: 0, likeness: 0, place: 0 }
+        if left is .Some(l) && l.row <= row { next = l }
+        left = .None
+        while t.after(next.row) <= row { next.row = t.after(next.row); next.number += 1 }
+        next.likeness = jyt.tape.mix(top.likeness, if t.rows[top.row].type is .Object { std.hash.xxh64(t.key(next.row), 1) } else { 1 })
+        next.place = jyt.tape.mix(top.place, if t.rows[top.row].type is .Object { next.likeness } else { next.number })
+        w.stops.push(next)
+    }
+}
+
+/// The part of the way from a value on it
+pub fn Way.behind(w: Way, row: u64) -> Way { Way { stops: [stop for stop in w.stops if stop.row >= row] } }
+
+/// A number for the place that does not depend on positions in lists
+pub fn Way.likeness(w: Way) -> u64 { w.stops[w.stops.len() - 1].likeness }
+
+/// A number for the place itself
+pub fn Way.place(w: Way) -> u64 { w.stops[w.stops.len() - 1].place }
+
+/// How many objects and lists are around the value
+pub fn Way.depth(w: Way) -> u64 { w.stops.len() - 1 }
+
+/// The row of the object or list around the value, or of the value itself if nothing is around it
+pub fn Way.around(w: Way) -> u64 { w.stops[std.num.max(w.stops.len(), 2) - 2].row }
+
+/// The number of the value in the list or object around it
+pub fn Way.number(w: Way) -> u64 { w.stops[w.stops.len() - 1].number }
+
+/// The row of each value on the way, from the one at its start, and its number in the one around it
+pub fn Way.numbers(w: Way) -> Vec<(u64, u64)> { [(stop.row, stop.number) for stop in w.stops] }
+
+/// The row of the last object or list on the way that is an item of a list, or else of the value at its start
+pub fn Way.item(w: Way, t: jyt.tape.Tape) -> u64 {
+    let i = w.stops.len() - 1
+    while i > 0 { if t.rows[w.stops[i - 1].row].type is .List && t.rows[w.stops[i].row].type.holds() { break }; i -= 1 }
+    w.stops[i].row
+}
+
+/// The key path. It is empty for the value at the start.
+pub fn Way.path(w: Way, t: jyt.tape.Tape) -> str {
+    let out = ""
+    for i in 1..w.stops.len() {
+        let stop = w.stops[i]
+        out = jyt.path.below(out, if t.rows[w.stops[i - 1].row].type is .Object { .Name(std.text.from_utf8_lossy(t.key(stop.row))) } else { .Item(stop.number.to_i64()) })
+    }
+    out
+}

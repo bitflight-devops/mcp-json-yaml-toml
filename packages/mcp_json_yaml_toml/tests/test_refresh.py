@@ -28,6 +28,7 @@ from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.schemas.manager import ADDRESS, download_path
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.search import breaks
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOLD,
@@ -95,9 +96,7 @@ class Web:
 @pytest.fixture(autouse=True)
 def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
     manager = start_manager(tmp_path, mocker)
-    # The second one gets the schemas that another schema links to
-    for user in ("refresh", "services.schema_validation"):
-        mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
+    mocker.patch("mcp_json_yaml_toml.refresh.schema_manager", manager)
     return manager
 
 
@@ -126,10 +125,6 @@ def shop(tmp_path: Path) -> Path:
 def refresh() -> dict[str, Any]:
     result: dict[str, Any] = data_schema("refresh")
     return result
-
-
-def breaks(value_type: str) -> str:
-    return f"$.id: 7 is not of type '{value_type}'"
 
 
 def add_catalog(url: str = CATALOG) -> dict[str, Any]:

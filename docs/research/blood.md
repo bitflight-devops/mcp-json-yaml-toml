@@ -5,13 +5,13 @@
 ## The choice
 
 1. **The whole server becomes one program.** It reads the files, makes the outline, finds the schemas, checks the data, speaks MCP, and is the command `mcp-json-yaml-toml`. In the wheel of `uv` 0.14.0, the command `uv` is the Rust program itself, and Python runs only for `python -m uv`. Ours will be the same.
-2. **One part at a time.** A part is a whole tool, from reading the file to the answer. The pull request that moves it deletes its Python code. The outline goes first, then the schemas, then the server itself.
+2. **One part at a time.** A part is a whole tool, from reading the file to the answer. The pull request that moves it deletes its Python code. The outline went first, and [the check](#the-second-part) second. The search for schemas and the server itself are still Python.
 3. **Released part by part.** The outline is the first part that people get, with [pull request 279](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/279), which lists the parts that follow. Until the last one, the package is half program and half Python. The maintainer first wanted all parts at once, and on 1 January 2027 chose not to wait.
 4. **No system loses the server without a word.** Python goes only when the program works on Windows. Intel Macs may stay on the last Python version if Blood does not work there, and the documentation then says so.
 5. **`data_diff` does not move.** It is removed, because agents [compared as well without it](removed-tools.md).
-6. **The check covers JSON Schema draft 7 and 2020-12 first.** We read `$schema` in 357 of the 714 schemas that SchemaStore hosts: 332 name draft 7, 20 name 2020-12, and 5 name another version or none. A file whose schema uses another version is reported as "not checked". The Python check goes only when the Blood one passes the official tests for both versions.
-7. **Blood reads YAML in place of `yq`,** when merge keys work and both agree on a large set of real files.
-8. **YAML that breaks the indentation rule of YAML 1.2 is read as `yq` reads it.** Two examples are a closing bracket and a quoted line that are not indented enough. The outline then adds a note with the line.
+6. **The check covers JSON Schema draft 4, 6, 7, 2019-09, and 2020-12.** Of the 1,376 schemas that we could read from the catalog of SchemaStore on 1 January 2027, 41 name draft 4, 11 name draft 6, and 15 name 2019-09. The templates of Azure use draft 4 too. A file whose schema uses another version is reported as "not checked". The Python check had to stay until the one in Blood passed the official tests for all five versions. It does, and the Python one is gone.
+7. **Blood reads YAML in place of `yq`.** The condition was that merge keys work and both agree on [a large set of real files](#how-we-know-that-the-outlines-are-right). The server does not run `yq` any more.
+8. **YAML that breaks the indentation rule of YAML 1.2 is read.** Two examples are a closing bracket and a quoted line that are not indented enough. `yq` reads most of these files too, and gives the same values. The outline then adds a note with the line.
 9. **The Python code is a reference and not a contract.** The version in Blood can give a better answer, and need not give the same one. We ran the program on real files that we collected, to find faults. [A list](#what-differs-from-the-python-outline) has the kinds of differences, with the reason for each. The comparison runs again when the version of Blood changes.
 10. **The outline is for large files that have no schema,** such as a log in JSON Lines with several kinds of records, which can have gigabytes. So the program reads such a file record by record and keeps only a summary. A log of 1 GB takes 7 seconds and 14 MB of memory that way. With all values in one table, it took 13.8 seconds and 4.7 GB.
 
@@ -82,7 +82,7 @@ We ran small programs with Blood 0.0.28 on Linux, except where the table says ot
 | TOML                                  | Works, with the line of an error. It refuses integers of more than 64 bits                                                                                                                                |
 | JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we read                                                                                                                  |
 | Regular expressions of JSON Schema    | Work with limits: `\d` and `\w` also match characters outside ASCII                                                                                                                                       |
-| A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). One covers both of our versions                                                                                                  |
+| A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). We wrote [our own](#the-second-part)                                                                                             |
 | Downloads over HTTPS                  | Work with the certificates of the system. They ignore the proxy settings, and the library for encryption has no build for our Linux wheel. Its authors call it early, not audited, and not for production |
 | File locks, safe writes, starting Git | Work                                                                                                                                                                                                      |
 | Windows                               | With Blood 0.0.29, `jyt-core` gives the same outlines as Python on x86_64. Blood calls Windows experimental                                                                                               |
@@ -100,9 +100,9 @@ An earlier version of this page said that there is none, which was wrong. On 31 
 | [BunhourLong/blood-json-schema](https://github.com/BunhourLong/blood-json-schema/tree/7accb0bb83e55d3b99e41981c079c9ee24b7234e) | 2020-12                 | 1,349 of 1,402                             | 11,169 |
 | [NusretOzates/blood-jsonschema](https://github.com/NusretOzates/blood-jsonschema/tree/ad7d15f)                                  | A part of it            | Not run                                    | 557    |
 
-On the 4,886 test files of SchemaStore, Blood-Libs and the Rust library behind our check both gave an answer for 4,837, and the same one for 4,825. The other 12 are all files for Azure IoT Edge, where the Rust library also checks `contentMediaType`.
+On the 4,886 test files of SchemaStore, Blood-Libs and `jsonschema-rs`, which was behind our check then, both gave an answer for 4,837, and the same one for 4,825. The other 12 are all files for Azure IoT Edge, where the Rust library also checks `contentMediaType`.
 
-Our check needs two things that Blood-Libs does not do:
+Our check needs two things that Blood-Libs did not do:
 
 - **Say "not checked".** None of the four has such an answer. Blood-Libs reads a schema with an unknown version as 2020-12 and can then call the file valid. Miskoto and BunhourLong refuse such a schema.
 - **Say why each form of a `oneOf` failed.** Of the four, only BunhourLong does.
@@ -112,6 +112,8 @@ We did not compare the places that their errors name.
 ### A YAML reader that follows `yq`
 
 The outline reads YAML with Blood's own library. `yaml.blood` adds what was missing: it applies merge keys, it takes each number that `yq` takes, such as `1_000` and `0b11`, and it gives a line that is not indented enough more spaces and reads the file again. [`uq`](https://github.com/kaumnen/uq/tree/851182519615f53894bdc3751a257d0e173c9008e45f33f837b250e36aa6c5ba/src/yaml), a program in Blood with the MIT license, has a port of `go-yaml` 4.0.0, the library that reads YAML in `yq` 4.55.1. We have only read it.
+
+The library gives the line of a fault, and not that of a value. But `Doc.as_bytes_with` gives no text if the file it is given ends before that text, so a few calls find where each text ends. This needs no second reading. It adds about 0.03 seconds and 7 MB to a file of 9.7 MB. The line is not known for a list without a key, for an object in braces without one, and for a text that does not stand in the file as it is, such as one with a `\`. On 1 January 2027, we compared 3.1 million values of 41,000 files with the marks of `libyaml`. 37 differ, because `libyaml` starts a value at its tag or its anchor, and these stood in a line above it.
 
 ## The first part
 
@@ -145,9 +147,7 @@ On 1 January 2027, a script read each line of an outline and counted in the same
 | TOML   | 950   | 398                 | 552             |                                                                                                                                                   |
 | YAML   | 2,100 | 2,034               | 39              | 13 have a list or an object as a key, which JSON cannot name. 2 have a key twice. 8 have only comments. `yq` refuses 2, and the program refuses 2 |
 
-We also let the program read all 23,492 YAML files that we had. `yq` reads 9 of them that the program refuses. Each has one of four things: a `%YAML` line of an odd form, an anchor behind `---` on the line of the first key, an empty line in a block of text that is wider than the block, or UTF-16.
-
-Then we broke the program in 16 places on purpose. Its tests noticed each one.
+We also let the program read all 23,492 YAML files that we had. `yq` reads 9 of them that the program refuses. Each has one of four things: a `%YAML` line of an odd form, an anchor behind `---` on the line of the first key, a block of text that holds only empty lines, if a comment after it starts further left than one of them but further right than its key, or UTF-16.
 
 On 2 January 2027 we moved from Blood 0.0.29 to 0.0.30 and did not compare the files again, because the new compiler makes the same code from ours. The two programs for Linux on x86_64 are the same byte for byte. For Linux on ARM, for both kinds of Mac, and for Windows, we compared the LLVM IR, from which LLVM makes the program, and it is the same. The program for Windows also names the version of Blood.
 
@@ -175,6 +175,30 @@ Each of these is on purpose, except the one with a link to an issue:
 | A key of more than 64 KB                                   | Read                                         | Refused, with the line. A log is read without that line                              | No outline can show it, and 48 such names of 4 MB took more than 1 GB of memory          |
 | A system without the program                               | The same outline                             | A message that says so                                                               | The code exists once                                                                     |
 
+## The second part
+
+The check of a file against its schema is in the program now, from reading the file to the sentences. `validate`, the command `check`, and the check after an edit use it. The Python validator is deleted, and so are the download of `yq` and the code that ran it.
+
+Python calls the program more than once for a file:
+
+1. Without a schema, the program reads the file. It says whether the file can be read, and which schema it names itself. Python then looks for the schema that counts.
+2. With a schema, the program reads only the schema at first, and names every linked schema that it needs. Python downloads them, and calls again until the program names no more. The program opens the data file only when it has them all, or the reason why one is missing.
+3. After an edit, and only if there is something to report, Python also gives it the version from the last commit. The program then lists only what is new.
+
+What the program does with them:
+
+- **It checks by the rules of five versions of JSON Schema:** draft 4, draft 6, draft 7, 2019-09, and 2020-12. `official_tests.blood` runs the required official tests of each, and all pass. The optional ones, and those that need a check of `format`, are left out.
+- **It says "not checked" where it cannot decide,** with the reason. Examples are a schema of another version, a linked schema that is missing, a [YAML tag](yaml-tags.md), and a [date without quotes](dates.md) in TOML. A file is `valid` only if all of it was read and every rule was decided.
+- **It writes the sentences.** Each one names the line, the key path, what stands there, and what the schema takes there. For a value that fits no form of an `anyOf` or `oneOf`, it says what is wrong with [the closest one](union-errors.md).
+
+Python still does this:
+
+- It finds the schema of a file, in the order of [How a schema is chosen](../schema-choice.md).
+- It downloads catalogs and schemas, and keeps the copies.
+- It asks Git for the last commit, and remembers what the check after an edit has reported.
+- It judges the form of the side file `.schemas/config.json`, with the library `jsonschema` ([#345](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/345)).
+- It is the MCP server and the command `mcp-json-yaml-toml`.
+
 ## What `uv` does to build its wheels, and what we take from it
 
 We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh/uv/tree/26bb5c7/.github/workflows), just after its version 0.14.0.
@@ -193,11 +217,16 @@ We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh
 | Programs signed for macOS and Windows, a list of what each one contains, and a proof of its origin | Not planned. Signing needs accounts with Apple and Microsoft                                                                              |
 | 32-bit systems, ARM on Windows, and processors such as s390x and riscv64                           | Blood builds for none of them, or does not run what it builds                                                                             |
 
+For its commit hook, `uv` has [another repository](https://github.com/astral-sh/uv-pre-commit/blob/9c045ec19dc98040ec6b39dc18b1939e9640187a/pyproject.toml). Each tag there is a package that only names the release of `uv` to install. Our hook names this repository, so that no second one needs a commit for each release. Its source has no program, so a release also keeps `jyt-core` in this repository, as one Git ref for each system. These refs are neither branches nor tags, so a normal clone does not get them. `hatch_build.py` gets the one for its system with Git.
+
+The program could also come from the published package of the release, or from the files of a GitHub release. We tried both. With the package, the hook cannot be installed while `uv` or `pip` holds back new packages, or while the index does not have the release. The build would also install the dependencies twice. With the files of a GitHub release, the build needs a way to github.com past the index that the person set. A Git ref needs only what the runner has used already, which is Git and the repository. It costs space on GitHub, 1.3 MB for the program for Linux on x86_64. A program that did not change takes no more space.
+
+On one Linux machine with four cores and a copy of the repository on it, the middle of three first installs took 12.5 seconds with pre-commit 4.7.0, and 5.1 seconds with prek 0.6.2. With version 7.8.1, whose hook is pure Python, it took 12.3 and 4.0 seconds. All packages were in the cache.
+
 `uv` runs on macOS 11 and newer. Ours needs macOS 15, because Blood builds for that by default. It can go down to 14.4, but a wheel cannot ask for 14.4: `packaging`, which names the wheels that fit, looks only at the 14.
 
 ## What we do not know
 
 - **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, [the comparison with other readers](#how-we-know-that-the-outlines-are-right) found no line that is wrong. Nothing takes over from a program that fails, so each part needs such a proof. A new version of Blood needs it again if it makes another program from our code.
-- **Whether we write the validator or take one.** All of them are too new to trust without our own tests.
 - **How much each release of Blood breaks.** It promises no compatibility before 1.0. We pin the compiler by its SHA-256 and choose when to move.
 - **How the outline does on other data.** The times come from one kind of record.

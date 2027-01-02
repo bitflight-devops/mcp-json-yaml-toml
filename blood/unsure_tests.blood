@@ -1,0 +1,198 @@
+/// Values that nobody can decide, and what they leave open.
+namespace jyt.check_tests
+
+/// The format of a file, a schema with a rule that stays open for a value, that value, and the reason
+priv fn open_cases() -> Vec<(str, str, str, str)> {
+    [
+        ("toml", r#"{"minLength": 3}"#, "2020-01-01", "it is a date or time"),
+        ("yaml", r#"{"type": "integer"}"#, "!env X", "it has the tag !env"),
+        ("json", r#"{"pattern": "a\\Z"}"#, r#""a""#, "the schema has the pattern a\\Z"),
+        ("json", r#"{"$ref": "b.json"}"#, "1", "the schema links to file:///b.json"),
+        ("json", r#"{"multipleOf": 1234567890123456789}"#, "1", "which cannot be worked out here"),
+        ("json", r##"{"$ref": "#/$defs/list"}"##, "${"[".repeat(400)}${"]".repeat(400)}", "nested too deep"),
+        ("json", r##"{"$ref": "#/$defs/circle"}"##, "1", "leads back to itself without an end"),
+    ]
+}
+
+/// What the answer says of a value in a file of this format. A file in TOML is always an object, so the value is in `v` there
+priv fn says_in(format: str, schema: str, data: str) -> str {
+    if format == "toml" { return says_of("/a.toml", alone("{\"properties\": {\"v\": $schema}}"), "v = ${data.replace("\"a\": ", "a = ")}\n") }
+    says_of("/a.$format", alone(schema), "$data\n")
+}
+
+priv fn with_defs(rule: str) -> str { "{$rule, \"$$defs\": {\"list\": {\"items\": {\"$$ref\": \"#/$$defs/list\"}}, \"circle\": {\"$$ref\": \"#/$$defs/circle\"}}}" }
+
+test "a value that is open stays open behind every rule that asks for its answer" {
+    for (format, schema, value, why) in open_cases() {
+        for (rule, data) in [
+            ("\"allOf\": [OPEN]", "VALUE"), ("\"anyOf\": [false, OPEN]", "VALUE"), ("\"oneOf\": [false, OPEN]", "VALUE"), ("\"oneOf\": [true, OPEN]", "VALUE"), ("\"not\": OPEN", "VALUE"), ("\"not\": {\"not\": OPEN}", "VALUE"),
+            ("\"if\": OPEN, \"then\": false", "VALUE"), ("\"if\": OPEN, \"else\": false", "VALUE"), ("\"if\": true, \"then\": OPEN", "VALUE"), ("\"if\": false, \"else\": OPEN", "VALUE"),
+            ("\"contains\": OPEN", "[VALUE]"), ("\"contains\": OPEN, \"minContains\": 0, \"maxContains\": 0", "[VALUE]"), ("\"contains\": {\"not\": OPEN}", "[VALUE]"),
+            ("\"items\": OPEN", "[VALUE]"), ("\"properties\": {\"a\": OPEN}", "{\"a\": VALUE}"), ("\"additionalProperties\": OPEN", "{\"a\": VALUE}"), ("\"not\": {\"properties\": {\"a\": OPEN}}", "{\"a\": VALUE}"),
+            ("\"unevaluatedItems\": OPEN", "[VALUE]"), ("\"unevaluatedProperties\": OPEN", "{\"a\": VALUE}"),
+        ] {
+            let said = says_in(format, with_defs(rule.replace("OPEN", schema)), data.replace("VALUE", value))
+            assert said.starts_with("not checked\n? ") && said.contains(why)
+        }
+    }
+}
+
+test "every rule that is open for the same value is said" {
+    for rule in [r#""if": {"$ref": "b.json"}, "then": {"pattern": "a\\Z"}"#, r#""if": {"$ref": "b.json"}, "else": {"pattern": "a\\Z"}"#, r#""anyOf": [{"$ref": "b.json"}, {"pattern": "a\\Z"}]"#] {
+        assert says("{$rule}", "\"a\"") == "not checked\n? The file was not fully checked: the schema links to file:///b.json, which could not be used: no such file.\n? The file was not fully checked: the schema has the pattern a\\Z, and \\Z means nothing in the patterns of JSON Schema."
+    }
+    assert says(r#"{"if": {"$ref": "b.json"}, "then": false, "else": false}"#, "1") == "invalid\nThe file is not allowed by the closest of 2 forms in the schema."
+}
+
+test "a number that no program can hold is open" {
+    for rule in [r#""type": "integer""#, r#""minimum": 3"#, r#""const": 1"#] { assert says("{$rule}", "1e3000000000") == "not checked\n? The file was not fully checked: 1e3000000000 is a number that cannot be compared exactly here." }
+    assert says(r#"{"const": [1]}"#, "[1e3000000000]") == "not checked\n? Line 1: .[0] was not fully checked: 1e3000000000 is a number that cannot be compared exactly here."
+    assert says(r#"{"type": "string"}"#, "1e3000000000") == "invalid\nThe file is 1e3000000000, and the schema takes a string."
+}
+
+test "what is open does not matter where the other rules decide" {
+    for (format, schema, value, _) in open_cases() {
+        for rule in ["\"anyOf\": [OPEN, true]", "\"not\": {\"allOf\": [OPEN, false]}", "\"if\": OPEN, \"then\": true"] { assert says_in(format, with_defs(rule.replace("OPEN", schema)), value) == "valid" }
+        assert says_in(format, with_defs("\"contains\": OPEN, \"minContains\": 0".replace("OPEN", schema)), "[$value]") == "valid"
+        for rule in ["\"allOf\": [OPEN, false]", "\"oneOf\": [true, OPEN, true]", "\"not\": {\"anyOf\": [OPEN, true]}", "\"if\": OPEN, \"then\": false, \"else\": false"] { assert says_in(format, with_defs(rule.replace("OPEN", schema)), value).starts_with("invalid\n") }
+    }
+}
+
+test "a date is a text or nothing that JSON knows" {
+    let open = "not checked\n? Line 1: .v was not fully checked: it is a date or time without quotes, and JSON has no type for that."
+    for rule in [r#""type": "string""#, r#""const": "2020-01-01""#, r#""enum": [5, "x"]"#, r#""pattern": "a""#, r#""maxLength": 3"#] { assert says_in("toml", "{$rule}", "2020-01-01") == open }
+    for (rule, takes) in [(r#""type": ["integer", "object"]"#, "a whole number or an object"), (r#""const": 5"#, "5"), (r#""enum": [5, null]"#, "5 or null")] { assert says_in("toml", "{$rule}", "2020-01-01") == "invalid\nLine 1: .v is 2020-01-01, and the schema takes $takes." }
+    for rule in [r#""minimum": 5"#, r#""items": false"#, r#""minProperties": 3"#] { assert says_in("toml", "{$rule}", "2020-01-01") == "valid" }
+}
+
+test "a tag leaves every rule open that looks at the value" {
+    for rule in [r#""type": "string""#, r#""minimum": 5"#, r#""items": false"#, r#""required": ["a"]"#, r#""const": 1"#] { assert says_in("yaml", "{$rule}", "!x 1") == "not checked\n? The file was not fully checked: it has the tag !x, and only the program that reads the file knows what that makes of it." }
+    assert says_in("yaml", r#"{"allOf": [true]}"#, "!x 1") == "valid"
+    assert says_in("yaml", "false", "!x 1") == "invalid\nThe file is not allowed by the schema."
+}
+
+test "a key that is a list or an object leaves every rule open that asks for its name" {
+    let open = "not checked\n? The file was not fully checked: one of its keys is an object or a list, and only the program that reads the file knows its name."
+    for rule in [
+        r#""required": ["b"]"#, r#""required": ["[...]"]"#, r#""properties": {"b": false}"#, r#""properties": {"[...]": {"type": "string"}}"#, r#""patternProperties": {"b": false}"#,
+        r#""properties": {"b": true}, "additionalProperties": false"#, r#""patternProperties": {"b": true}, "additionalProperties": {"type": "string"}"#, r#""properties": {"b": true}, "unevaluatedProperties": false"#, r#""propertyNames": {"maxLength": 3}"#,
+        r#""dependentRequired": {"b": ["c"]}"#, r#""dependentSchemas": {"b": false}"#, r#""const": {"[...]": 1}"#, r#""enum": [5, {"b": 1}]"#, r#""not": {"required": ["[...]"]}"#, r#""if": {"required": ["b"]}, "then": false"#,
+    ] {
+        let said = says_in("yaml", "{$rule}", "? [a]\n: 1")
+        assert "$rule: ${if said.starts_with(open) { open } else { said }}" == "$rule: $open"
+    }
+    // Two of them can have different names
+    assert says_in("yaml", r#"{"uniqueItems": true}"#, "- ? [a]\n  : 1\n- ? [b]\n  : 1").starts_with("not checked\n? ")
+    // What is wrong beside it is still found
+    let rule = r#"{"properties": {"image": {"type": "string"}}}"#
+    assert says_in("yaml", rule, "image: 5\n{{ key }}: 1") == "${open.replace("not checked", "invalid\nLine 1: .image is 5, and the schema takes a string.")}"
+}
+
+test "what is so whatever the name of a key is stays decided" {
+    for (rule, data, want) in [
+        (r#""type": "object", "maxProperties": 1"#, "{{ key }}: 1", "valid"),
+        (r#""required": ["b"], "propertyNames": true"#, "b: 1\n{{ key }}: 1", "valid"),
+        (r#""type": "string""#, "{{ key }}: 1", "invalid\nThe file is an object, and the schema takes a string."),
+        (r#""const": 5"#, "{{ key }}: 1", "invalid\nThe file is an object, and the schema takes 5."),
+        (r#""minProperties": 2"#, "{{ key }}: 1", "invalid\nThe file is an object with 1 name, and the schema takes an object with at least 2 names."),
+        (r#""properties": {"image": {"type": "string"}}"#, "image: {{ name }}", "invalid\nLine 1: .image is an object, and the schema takes a string."),
+        // No rule is about one name only
+        (r#""additionalProperties": {"type": "string"}"#, "{{ key }}: 1", "invalid\n.[\"{...}\"] is 1, and the schema takes a string."),
+        // A name that only looks like such a key
+        (r#""properties": {"[...]": {"type": "string"}}, "required": ["[...]"]"#, "'[...]': 1", "invalid\nLine 1: .[\"[...]\"] is 1, and the schema takes a string."),
+    ] { assert says_in("yaml", "{$rule}", data) == want }
+}
+
+test "a key that is a list or an object is no reason to leave another rule open" {
+    let open = "? The file was not fully checked: one of its keys is an object or a list, and only the program that reads the file knows its name."
+    let unseen = "? WHERE was not fully checked: another rule that could be about it was not decided."
+    for (rule, data, want) in [
+        // The reason is there once for all rules about the object
+        (r#""required": ["b"], "propertyNames": {"maxLength": 3}"#, "{{ key }}: 1", "not checked\n$open"),
+        // One of the rules for names is about it in any case, or perhaps none is
+        (r#""properties": {"b": true}, "additionalProperties": {"type": "string"}, "unevaluatedProperties": false"#, "{{ key }}: 1", "not checked\n$open"),
+        (r#""properties": {"b": true}, "unevaluatedProperties": false"#, "{{ key }}: 1", "not checked\n$open\n${unseen.replace("WHERE", ".[\"{...}\"]")}"),
+        // A name that other rules depend on
+        (r#""dependentSchemas": {"[...]": {"type": "string"}}"#, "? [a]\n: 1", "not checked\n$open"),
+        (r#""dependentSchemas": {"b": {"maxProperties": 2}}"#, "{{ key }}: 1", "valid"),
+        (r#""dependentSchemas": {"b": {"additionalProperties": true}}, "unevaluatedProperties": {"type": "string"}"#, "c: 1\n{{ key }}: x", "not checked\n${unseen.replace("WHERE", "Line 1: .c")}"),
+        // Another type or another number of names makes another value
+        (r#""uniqueItems": true"#, "- {{ key }}: 1\n- 1\n- {b: 1, c: 1}", "valid"),
+        (r#""const": {"b": 1, "c": 2}"#, "{{ key }}: 1", "invalid\nThe file is an object, and the schema takes {\"b\": 1, \"c\": 2}."),
+        // It can come from elsewhere, or stand in a value whose type is open
+        (r#""required": ["b"]"#, "<<:\n  {{ key }}: 1", "not checked\n$open"),
+        (r#""type": "string""#, "!t\n{{ key }}: 1", "not checked\n? The file was not fully checked: it has the tag !t, and only the program that reads the file knows what that makes of it."),
+    ] { assert says_in("yaml", "{$rule}", data) == want }
+}
+
+test "a key that is an alias has the name that it stands for" {
+    for (rule, want) in [(r#""required": ["b"]"#, "valid"), (r#""properties": {"b": {"type": "string"}}"#, "invalid\nLine 2: .b is 1, and the schema takes a string.")] { assert says_in("yaml", "{$rule}", "x: &a b\n*a : 1") == want }
+}
+
+test "the comparison of the items of a list has a limit" {
+    for (n, want) in [(50u64, "valid"), (5_000, "not checked\n? The file was not fully checked: the check took too many steps.")] {
+        // None is like another one, and only what reads the file knows all names of the object
+        let data = "- {{ key }}: 1\n${std.text.join(["  k$i: 1\n" for i in 0..n], "")}${std.text.join(["- $i\n" for i in 0..n], "")}"
+        assert says_in("yaml", r#"{"uniqueItems": true}"#, data) == want
+    }
+}
+
+test "a value with a date or tag in it is equal to nothing for sure, and different from some" {
+    let open = "not checked\n? Line 1: .v[1] was not fully checked: it is a date or time without quotes, and JSON has no type for that."
+    assert says_in("toml", r#"{"const": [1, "a"]}"#, "[1, 2020-01-01]") == open
+    assert says_in("toml", r#"{"const": [1, "a"]}"#, "[2, 2020-01-01]") == "invalid\nLine 1: .v is a list, and the schema takes [1, \"a\"]."
+    assert says_in("yaml", r#"{"enum": [["a"], ["b", "c"]]}"#, "[!x a]") == "not checked\n? Line 1: .[0] was not fully checked: it has the tag !x, and only the program that reads the file knows what that makes of it."
+    assert says_in("toml", r#"{"uniqueItems": true}"#, "[1, 2020-01-01]") == open
+    assert says_in("toml", r#"{"uniqueItems": true}"#, "[2020-01-01]") == "valid"
+    assert says_in("toml", r#"{"uniqueItems": true}"#, "[1, 2020-01-01, 1]") == "invalid\nLine 1: .v[2] is 1, the same as .v[0], and the schema takes each item once."
+}
+
+test "a name that a pattern cannot be looked for in leaves open which rule it has" {
+    let schema = r#"{"patternProperties": {"a\\Z": {"type": "string"}}, "additionalProperties": OTHERS}"#
+    assert says(schema.replace("OTHERS", "true"), r#"{"a": "x"} | {"a": 1}"#) == "not checked\nOf 2 lines, 1 was not fully checked.\n? Line 2: .a was not fully checked: the schema has the pattern a\\Z, and \\Z means nothing in the patterns of JSON Schema."
+    assert says(schema.replace("OTHERS", "false"), r#"{"a": "x"} | {"a": 1}"#) == "not checked\nOf 2 lines, 2 were not fully checked.\n? Line 1: .a was not fully checked: another rule that could be about it was not decided. This is so for other values too.\n? Line 2: .a was not fully checked: the schema has the pattern a\\Z, and \\Z means nothing in the patterns of JSON Schema."
+}
+
+test "what an open rule looked at is open for the rest" {
+    let schema = r##"{"anyOf": [{"properties": {"a": true, "k": {"$ref": "b.json"}}}], "unevaluatedProperties": false}"##
+    assert says(schema, r#"{"a": 1}"#) == "valid"
+    assert says(schema, r#"{"a": 1, "c": 1}"#) == "invalid\nLine 1: .c is not allowed by the schema, in which no rule is about this name."
+    assert says(schema, r#"{"a": 1, "k": 1}"#).contains("? Line 1: .a was not fully checked: another rule that could be about it was not decided.")
+    assert says(schema.replace("false}", "{\"type\": \"integer\"}}"), r#"{"a": 1, "k": 1}"#) == "not checked\n? Line 1: .k was not fully checked: the schema links to file:///b.json, which could not be used: no such file."
+    assert says(r#"{"patternProperties": {"a\\Z": true}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "not checked\n? Line 1: .a was not fully checked: another rule that could be about it was not decided."
+    assert says(r#"{"if": {"$ref": "b.json"}, "then": {"properties": {"a": true}}, "unevaluatedProperties": false}"#, r#"{"a": 1}"#) == "not checked\n? Line 1: .a was not fully checked: another rule that could be about it was not decided."
+    // Nobody knows at which names or items a schema looks that is not there
+    for link in ["\"$$ref\": \"b.json\"", "\"allOf\": [{\"$$ref\": \"b.json\"}]"] {
+        for (rule, data, path) in [("unevaluatedProperties", "{\"a\": 1}", ".a"), ("unevaluatedItems", "[1]", ".[0]")] {
+            assert says("{$link, \"$rule\": false}", data) == "not checked\n? The file was not fully checked: the schema links to file:///b.json, which could not be used: no such file.\n? Line 1: $path was not fully checked: another rule that could be about it was not decided."
+        }
+    }
+}
+
+test "a name or an item is left over only if each rule that could look at it was put to the value" {
+    let deep = "${"{\"allOf\": [".repeat(310)}true${"]}".repeat(310)}"
+    for rule in [
+        "\"$$ref\": \"b.json\"", "\"$$ref\": \"#/$$defs/none\"", "\"$$ref\": \"#\"", "\"allOf\": [{\"$$ref\": \"#\"}]", "\"anyOf\": [true, {\"$$ref\": \"#\"}]", "\"dependentSchemas\": {\"a\": {\"$$ref\": \"b.json\"}}, \"contains\": {\"$$ref\": \"b.json\"}",
+        "\"$$ref\": \"#/$$defs/n\", \"$$defs\": {\"n\": {\"type\": [\"object\", \"array\"], \"$$ref\": \"#/$$defs/n\"}}", "\"allOf\": [$deep]",
+    ] {
+        for (data, one) in [("{\"a\": 1}", ".a"), ("[1]", ".[0]")] {
+            let schema = "{$rule, \"unevaluatedProperties\": LEFT, \"unevaluatedItems\": LEFT}"
+            let said = says(schema.replace("LEFT", "false"), data)
+            assert "${said.starts_with("not checked\n")} ${said.contains("$one was not fully checked: another rule that could be about it was not decided.")} $rule" == "true true $rule"
+            // What is left over has to be a number, and it is one
+            assert !says(schema.replace("LEFT", "{\"type\": \"number\"}"), data).contains("another rule")
+            // Another rule is sure to look at it
+            assert !says("{\"properties\": {\"a\": true}, \"prefixItems\": [true], ${schema.replace("LEFT", "false")[1..]}", data).contains("another rule")
+        }
+    }
+}
+
+test "documents that hold nothing are counted beside the others, also in a valid file" {
+    for (text, want) in [
+        ("1\n---\n---\n2\n", "valid\nOf 3 documents, 1 is empty and was not checked."),
+        ("1\n---\n---\n# why\n", "valid\nOf 3 documents, 2 are empty and were not checked."),
+        ("1\n---\n---\n!t x\n---\na\n", "invalid\nOf 4 documents, 1 does not fit the schema, 1 was not fully checked, and 1 is empty and was not checked.\nDocument 3, line 6 is \"a\", and the schema takes a whole number.\n? Document 2, line 4 was not fully checked: it has the tag !t, and only the program that reads the file knows what that makes of it."),
+        // This is about the file, and not about one of its documents
+        ("---\n---\n", "invalid\nThe file has no value, and the schema takes a whole number."),
+    ] { assert says_of("/a.yaml", alone(r#"{"type": "integer"}"#), text) == want }
+}

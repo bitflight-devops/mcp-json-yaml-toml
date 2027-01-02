@@ -1,0 +1,295 @@
+/// Where the links of a schema lead to.
+namespace jyt.rules
+
+/// The name by which a schema finds itself again from inside another one. No name in a schema can have a space
+priv const ITSELF: str = "the schema itself"
+
+/// What is at an address that links can lead to: a file, or the reason why there is none
+priv enum Source { File(u32), Missing(str) }
+
+/// Nothing is known about an address
+@derive(Copy)
+priv struct Absent {}
+
+/// Why a link that leads to a known address leads to no schema
+priv struct Unusable { why: Why }
+
+/// An address that a link can be compared with. A link that is no address stays as it is.
+priv fn resolve(base: str, link: str) -> str {
+    try { std.url.resolve(base, link)?.href() } catch { std.Malformed { .. } => {
+        // A schema can have no address, and its links can still have one
+        try { std.url.parse(link)?.href() } catch { std.Malformed { .. } => if link.is_empty() { base.clone() } else { link.clone() } }
+    } }
+}
+
+/// A part of an address without percent signs, which an address needs for most characters beyond ASCII
+priv fn decoded(part: str) -> str {
+    let text = ""
+    std.url.decode_segment(part, mut text) catch { std.Malformed { .. } => { text = part.clone() } }
+    text
+}
+
+/// The address without the part behind `#`, and that part
+priv fn split(address: str) -> (str, str) {
+    let at = address.find("#") catch { NotFound { .. } => { return (address.clone(), "") } }
+    (address[0..at].clone(), address[at + 1..].clone())
+}
+
+priv fn add_source(mut b: Builder, move d: Document) {
+    let Document { address, given } = move d
+    let source = match move given {
+        .Missing(why) => Source.Missing(move why),
+        .Tape(tape) => {
+            b.at.push(Vec.filled(tape.rows.len(), NONE))
+            b.schema.files.push(File { address: address.clone(), tape: move tape })
+            Source.File(b.schema.files.len().to_u32() - 1)
+        },
+    }
+    b.sources.insert(move address, move source)
+}
+
+/// Make the root of a file a node.
+priv fn load(mut b: Builder, file: u32) -> u32 {
+    let address = b.schema.files[file.to_u64()].address.clone()
+    let node = b.schema.nodes.len().to_u32()
+    b.bases.push(Base { address: address.clone(), node })
+    // A schema that names no version has the one of the first file, or else the newest
+    if b.dialects.is_empty() { let _ = dialect(mut b, address, if entry(mut b, .{ file, row: 0 }, "$$schema") is .Some(row) { text_at(b, file, row) ?? NEWEST } else { NEWEST }) }
+    let _ = child(mut b, Node { from: 0, until: 0, place: .{ file, row: 0 }, to: node, base: b.bases.len().to_u32() - 1, dialect: 0, linked: false, tracks: false, shares: false }, 0)
+    b.places.insert(move address, node)
+    node
+}
+
+/// The row of a name in an object of a schema, or of a number in a list
+priv fn entry(mut b: Builder, place: Place, name: str) -> Option<u64> {
+    let t = b.schema.tape_of(place)
+    let row = place.row.to_u64()
+    if row >= t.rows.len() || !t.rows[row].type.holds() { return .None }
+    let object = (place.file.to_u64() << 32) | row
+    // Many links lead through the same large object
+    if b.entered.insert(object) {
+        let i = row + 1
+        let n: u64 = 0
+        while i < t.after(row) {
+            b.entries.insert(if t.rows[row].type is .List { std.hash.xxh64(std.bytes.of_str("$n"), object) } else { std.hash.xxh64(t.key(i), object) }, i.to_u32())
+            i = t.after(i)
+            n += 1
+        }
+    }
+    if b.entries.lookup(std.hash.xxh64(std.bytes.of_str(name), object)) is .Some(i) { .Some(i.to_u64()) } else { .None }
+}
+
+/// Give a node an address. The first one that asks for an address keeps it, and the schema of the caller is read
+/// before the files that it links to. The answer is whether the node has it.
+priv fn claim(mut b: Builder, move address: str, at: u32) -> bool {
+    if b.places.lookup_str(address) is .Some(node) { return node == at }
+    b.places.insert(move address, at)
+    true
+}
+
+/// Note the address or the name that a schema gives itself. A copy of a file often still has the address of the first
+/// one. It keeps the address that it was given by, and its links stay in it.
+priv fn name_address(mut b: Builder, at: u32, mut n: Node, hidden: bool) {
+    let named = text_of(b, n, .IdOrName)
+    let .Some(id) = if named.is_some() { named.clone() } else { text_of(b, n, .Id) } else { return }
+    let (address, name) = split(resolve(b.bases[n.base.to_u64()].address, id))
+    if !id.starts_with("#") && claim(mut b, address.clone(), at) && !hidden { b.bases.push(Base { address: address.clone(), node: at }); n.base = b.bases.len().to_u32() - 1 }
+    if named.is_some() && !name.is_empty() { let _ = claim(mut b, "${b.bases[n.base.to_u64()].address}#${decoded(name)}", at) }
+}
+
+priv fn name_anchors(mut b: Builder, at: u32, n: Node) {
+    for word in [Word.Anchor, .ByScope] {
+        let .Some(name) = text_of(b, n, word) else { continue }
+        if claim(mut b, "${b.bases[n.base.to_u64()].address}#$name", at) && word is .ByScope { b.by_scope.push((move name, n.base, at)) }
+    }
+    if b.bases[n.base.to_u64()].node == at && has_flag(mut b, n, .Outermost) { b.by_scope.push((ITSELF.clone(), n.base, at)) }
+}
+
+priv fn read_links(mut b: Builder, n: Node) {
+    if row_of_either(b, .Link, .LinkAlone) is .Some(i) { read_link(mut b, n, i, .Link) }
+    for word in [Word.LinkByScope, .LinkOutward] { if row_of(b, word) is .Some(i) { read_link(mut b, n, i, word) } }
+}
+
+priv fn read_link(mut b: Builder, n: Node, row: u64, word: Word) {
+    let .Some(text) = text_at(b, n.place.file, row) else { undecided(mut b, row, .Wants(.Text)); return }
+    // What another value means is not defined
+    if word is .LinkOutward && text != "#" { undecided(mut b, row, .Wants(.Itself)); return }
+    let base = b.bases[n.base.to_u64()].address
+    // Most links stay in the same schema
+    let address = if text.starts_with("#") { "$base$text" } else { resolve(base, text) }
+    let by_scope: Option<str> = match word { .LinkByScope => .Some(decoded(split(address).1)), .LinkOutward => .Some(ITSELF.clone()), _ => .None }
+    b.links.push(Link { address: move address, by_scope: move by_scope })
+    push(mut b, .Link(NONE), row)
+}
+
+/// The nodes that the top of a schema leads to, each once
+priv struct Reached { nodes: Vec<u32>, met: Vec<bool> }
+
+priv fn Reached.add(mut r: Reached, n: u32) {
+    if n == NONE { return }
+    while r.met.len() <= n.to_u64() { r.met.push(false) }
+    if r.met[n.to_u64()] { return }
+    r.met[n.to_u64()] = true
+    r.nodes.push(n)
+}
+
+/// Add the nodes that a rule puts to a value or to a part of it.
+priv fn Reached.add_rule(mut r: Reached, s: Schema, rule: Rule) {
+    match rule {
+        .Members(m) => {
+            let m = s.members[m.to_u64()]
+            let e = m.first.to_u64()
+            while e < s.named.len() && s.named[e].of == m.of { r.add(s.named[e].node); e += 1 }
+            for (_, n, _) in s.by_pattern.view_of()[m.patterns.to_u64()..m.until.to_u64()] { r.add(n) }
+            r.add(m.others)
+        },
+        .Items { from, until, rest } => { r.add_list(s, from, until); r.add(rest) },
+        .All { from, until } | .Any { from, until } | .One { from, until } => { r.add_list(s, from, until) },
+        .Names(n) | .When(n) | .Not(n) | .Link(n) | .NoMoreItems(n) | .NoMoreMembers(n) | .Contains { node: n, .. } | .Dynamic { node: n, .. } => { r.add(n) },
+        .If { condition, then, other } => { r.add(condition); r.add(then); r.add(other) },
+        .Never | .Undecided(_) | .Type(_) | .Const | .Enum | .Minimum(_) | .Above(_) | .Maximum(_) | .Below(_) | .Multiple(_) | .MinLength(_) | .MaxLength(_)
+        | .MinItems(_) | .MaxItems(_) | .MinMembers(_) | .MaxMembers(_) | .Pattern(_) | .Unique | .Needs => {},
+    }
+}
+
+priv fn Reached.add_list(mut r: Reached, s: Schema, from: u32, until: u32) { for n in s.lists.view_of()[from.to_u64()..until.to_u64()] { r.add(n) } }
+
+/// Go to everything that the root leads to, and give each link there its node. That can need more files, with links of
+/// their own. Any other link gets none, because no value comes there.
+priv fn follow(mut b: Builder, root: u32) fails { Needed } {
+    let known: Map<str, u32> = Map.new()
+    let needed: Set<str> = Set.new()
+    let scoped: Vec<(u64, u32, str)> = []
+    // The schemas with each name that is for links by scope, and the names that such links lead to
+    let named: Map<str, Vec<(u32, u32)>> = Map.new()
+    let bases: Set<(u32, str)> = Set.new()
+    let names: Set<str> = Set.new()
+    let meant: Vec<(u64, u32, str)> = []
+    let r = Reached { nodes: [], met: [] }
+    r.add(root)
+    let i: u64 = 0
+    while i < r.nodes.len() {
+        let n = b.schema.nodes[r.nodes[i].to_u64()]
+        let link = b.links_from[r.nodes[i].to_u64()].to_u64()
+        if b.dialects[n.dialect.to_u64()].wants is .Some(address) { let _ = needed.insert(address.clone()) }
+        i += 1
+        for step in n.from.to_u64()..n.until.to_u64() {
+            let rule = b.schema.steps[step].rule
+            if !(rule is .Link(_)) { r.add_rule(b.schema, rule); continue }
+            let Link { address, by_scope } = std.mem.replace(mut b.links[link], Link { address: "", by_scope: .None })
+            link += 1
+            let node = known.lookup_str(address) ?? NONE
+            if node == NONE {
+                let (file, part) = split(address)
+                node = target(mut b, file, part) catch {
+                    Absent { .. } => { let _ = needed.insert(move file); continue },
+                    Unusable { why } => { b.schema.steps[step].rule = open(mut b, move why); continue },
+                }
+                known.insert(move address, node)
+            }
+            b.schema.steps[step].rule = .Link(node)
+            r.add(node)
+            if move by_scope is .Some(name) { scoped.push((step, node, move name)) }
+        }
+        if i < r.nodes.len() { continue }
+        // Each value can come to such a name through other schemas
+        for (name, base, to) in std.mem.replace(mut b.by_scope, []) {
+            if names.contains_str(name) { r.add(to) }
+            named.push_entry(name.clone(), (base, to))
+            let _ = bases.insert((base, name.clone()))
+        }
+        for (step, node, name) in std.mem.replace(mut scoped, []) {
+            // A schema without the name itself has a plain link
+            if !bases.contains((b.schema.nodes[node.to_u64()].base, name.clone())) { continue }
+            if names.insert(name.clone()) { for (_, to) in named.get_cloned_str(name) ?? [] { r.add(to) } }
+            meant.push((step, node, name.clone()))
+        }
+    }
+    if !needed.is_empty() { fail Needed { addresses: needed.items_view().to_vec() } }
+    let ids: Map<str, u32> = Map.new()
+    for name in names.items_view() { if bind(mut b, named.get_cloned_str(name) ?? []) is .Some(id) { ids.insert(name.clone(), id) } }
+    for (step, node, name) in meant { if ids.lookup_str(name) is .Some(id) { b.schema.steps[step].rule = .Dynamic { node, name: id } } }
+    // A link by scope needs every schema on the way to it
+    if !b.schema.by_scope { for i in 0..r.met.len() { if r.met[i] { b.schema.nodes[i].to = end_of(b.schema, i.to_u32()) } } }
+    for i in 0..r.met.len() {
+        if !r.met[i] { continue }
+        let n = b.schema.nodes[i]
+        for step in n.from..n.until { if b.schema.steps[step.to_u64()].rule is .Link(node) { let to = b.schema.nodes[node.to_u64()].to; b.schema.nodes[to.to_u64()].linked = true } }
+    }
+}
+
+/// The node behind nodes that are nothing but a link
+priv fn end_of(s: Schema, start: u32) -> u32 {
+    let n = start
+    // Links can lead in a circle. The check says so then
+    for _ in 0..64 {
+        let node = s.nodes[n.to_u64()]
+        if node.until != node.from + 1 { break }
+        let .Link(next) = s.steps[node.from.to_u64()].rule else { break }
+        n = next
+    }
+    n
+}
+
+/// Make links that lead to a name ones by scope, if it stands in several schemas. The answer is a number for it then.
+priv fn bind(mut b: Builder, all: Vec<(u32, u32)>) -> Option<u32> {
+    if all.len() < 2 { return .None }
+    // The node in the first one
+    let id = all[0].1
+    for (from, to) in all {
+        b.schema.scopes.insert((id.to_u64() << 32) | from.to_u64(), to)
+        b.schema.nodes[to.to_u64()].linked = true
+    }
+    b.schema.by_scope = true
+    .Some(id)
+}
+
+/// What somebody gave for an address, or what this program has for it
+priv fn source_at(mut b: Builder, address: str) -> Option<Source> {
+    if !b.sources.contains_str(address) && jyt.metaschemas.text(address) is .Some(text) { add_source(mut b, Document { address: address.clone(), given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) }) }
+    b.sources.get_cloned_str(address)
+}
+
+/// The root of the schema with an address
+priv fn root_at(mut b: Builder, address: str) -> u32 fails { Absent, Unusable } {
+    if b.places.lookup_str(address) is .Some(node) { return node }
+    match source_at(mut b, address) {
+        .Some(.File(file)) => load(mut b, file),
+        .Some(.Missing(why)) => { fail Unusable { why: .Missing { address: address.clone(), why: why.clone() } } },
+        .None => { fail Absent {} },
+    }
+}
+
+/// The node that an address leads to
+priv fn target(mut b: Builder, address: str, part: str) -> u32 fails { Absent, Unusable } {
+    let root = root_at(mut b, address)?
+    // Its own rules give its parts their names and addresses
+    build(mut b)
+    // The percent signs go first, so "%2F" parts two steps as "/" does: https://www.rfc-editor.org/rfc/rfc6901#section-6
+    let path = decoded(part)
+    if path.is_empty() { return root }
+    if !path.starts_with("/") {
+        let .Some(node) = b.places.lookup_str("$address#$path") else { fail Unusable { why: .Nowhere("$address#$part") } }
+        return node
+    }
+    let n = b.schema.nodes[root.to_u64()]
+    let place = n.place
+    let steps = path.split("/")
+    for i in 1..steps.len() {
+        let .Some(row) = inside(mut b, place, steps[i]) else { fail Unusable { why: .Nowhere("$address#$part") } }
+        place.row = row.to_u32()
+        let known = b.at[place.file.to_u64()][row]
+        if known != NONE { n = b.schema.nodes[known.to_u64()] }
+    }
+    let node = child(mut b, n, place.row.to_u64())
+    build(mut b)
+    node
+}
+
+/// The row of a step of a path, which is a name or the number of an item
+priv fn inside(mut b: Builder, place: Place, step: str) -> Option<u64> {
+    let t = b.schema.tape_of(place)
+    let row = place.row.to_u64()
+    if !(t.rows[row].type is .List) { return entry(mut b, place, step.replace("~1", "/").replace("~0", "~")) }
+    entry(mut b, place, "${std.num.parse_u64(step) ?? std.u64.MAX}")
+}

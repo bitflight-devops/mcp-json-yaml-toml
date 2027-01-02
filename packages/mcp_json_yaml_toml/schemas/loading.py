@@ -11,31 +11,17 @@ from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
-import tomlkit
 from strong_typing.exception import JsonKeyError, JsonTypeError, JsonValueError
 from strong_typing.serialization import json_to_object
-from tomlkit.exceptions import ParseError, TOMLKitError
 
-from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.json_text import load_json_with_comments
 from mcp_json_yaml_toml.schemas.config_file import file_exists
 from mcp_json_yaml_toml.schemas.models import SchemaCatalog
-from mcp_json_yaml_toml.yaml_utils import query_first_document
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from strong_typing.core import Schema
 
 logger = logging.getLogger(__name__)
-
-# A file that names a schema has one of these: the name of the key, the comment for TOML
-# editors, or a part of the key written as an escape. One pattern for all is much slower.
-WAYS_TO_NAME_A_SCHEMA = (
-    re.compile(rb"\$(?i:schema)"),
-    re.compile(rb"#:schema"),
-    re.compile(rb"\\(?:(?:u00|U000000|x)(?:24|6[1358dD]|73)|[\r\n])"),
-)
 
 # Names that many unrelated schemas use, so a match on the name alone proves nothing
 GENERIC_SCHEMA_NAMES = frozenset({"schema", "schema.json"})
@@ -67,118 +53,6 @@ def try_load_local_schema(schema_path: Path) -> Schema | None:
     if isinstance(data, dict) and all(isinstance(k, str) for k in data):
         return data
     return None
-
-
-def extract_from_json(content: str) -> str | None:
-    """Extract $schema from JSON/JSONC content."""
-    try:
-        data = load_json_with_comments(content)
-    except ValueError:
-        return None
-
-    url = data.get("$schema") if isinstance(data, dict) else None
-    return url if isinstance(url, str) else None
-
-
-def header_comments(content: str) -> str:
-    """Get the comments before the first value of YAML or TOML text, one on each line.
-
-    Only these can name the file's schema, as in YAML and TOML editors. One further
-    down can be part of a text value, such as another file in a Kubernetes ConfigMap.
-    """
-    comments = []
-    for line in content.removeprefix("\ufeff").splitlines():
-        # A comment or a value can follow the mark that starts a YAML document
-        text = re.sub(r"^---(?!\S)", "", line).strip()
-        if text.startswith("#"):
-            comments.append(text)
-        elif text and not text.startswith("%"):
-            break
-    return "\n".join(comments)
-
-
-def extract_from_yaml(content: str) -> str | None:
-    """Extract $schema from YAML content.
-
-    Supports:
-    - A comment at the top: # yaml-language-server: $schema=URL or # $schema: URL
-    - Top-level $schema key
-    """
-    for comment in header_comments(content).splitlines():
-        if re.match(r"#\s+(?:yaml-language-server\s*:|\$schema:)", comment) and (
-            named := re.search(r"\$schema(?:=|:\s*)(\S+)", comment)
-        ):
-            return named.group(1)
-
-    try:
-        url = query_first_document(content, '.["$schema"]')
-    except YQError:
-        return None
-    return url if isinstance(url, str) else None
-
-
-def extract_from_toml(content: str) -> str | None:
-    """Extract schema URL from TOML content.
-
-    Supports:
-    - Taplo directive at the top: #:schema URL
-    - Top-level $schema key
-    """
-    directive_match = re.search(
-        r"^#:schema[^\S\n]+(\S+)", header_comments(content), re.MULTILINE
-    )
-    if directive_match:
-        return directive_match.group(1)
-
-    try:
-        url = tomlkit.parse(content).get("$schema")
-    except (ParseError, TOMLKitError):
-        return None
-    return url if isinstance(url, str) else None
-
-
-def extract_schema_url_from_content(file_path: Path) -> str | None:
-    """Get the schema URL that a file names, or None if it names none."""
-    # A log can have hundreds of megabytes, and JSON Lines has no place for a URL
-    if not schema_url_reader(file_path.name) or not file_path.exists():
-        return None
-
-    try:
-        return schema_url_in(file_path.read_bytes(), file_path.name)
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
-def schema_url_in(content: bytes, filename: str) -> str | None:
-    """Get the schema URL that JSON, YAML, or TOML names.
-
-    It is the value of a top-level "$schema" key, or stands in a comment.
-
-    Raises:
-        UnicodeDecodeError: If the content could name one, but is not UTF-8.
-    """
-    read = schema_url_reader(filename)
-    # To parse a large file takes seconds, and most data files name no schema
-    if not read or not any(way.search(content) for way in WAYS_TO_NAME_A_SCHEMA):
-        return None
-    return read(content.decode("utf-8"))
-
-
-def schema_url_reader(filename: str) -> Callable[[str], str | None] | None:
-    """Get what reads the schema URL in a file, or None if its format has no place for one."""
-    # Path.suffix is empty for a dotfile such as ".jsonc"
-    match filename.lower().rpartition(".")[2]:
-        case "json" | "jsonc":
-            return extract_from_json
-        case "yaml" | "yml":
-            # YAML files might contain JSON, so fall back to JSON extraction
-            return lambda content: (
-                extract_from_yaml(content) or extract_from_json(content)
-            )
-        case "toml":
-            return extract_from_toml
-        case _:
-            return None
 
 
 def turns_schema_off(in_file: str | None) -> bool:

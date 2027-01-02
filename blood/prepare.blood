@@ -1,0 +1,388 @@
+/// Reads the objects of a schema, and gives each its steps.
+namespace jyt.rules
+
+/// A schema with an address of its own. Links in it start there
+priv struct Base { address: str, node: u32 }
+
+/// A link that waits until all that it can lead to has a name. `by_scope` is the name that the schemas around it
+/// can have too
+priv struct Link { address: str, by_scope: Option<str> }
+
+priv struct Builder {
+    schema: Schema
+    /// The rows of the rules in the object that is read, by `Word`. No rule stands in row 0
+    found: Vec<u32>
+    /// The node of each row of each file
+    at: Vec<Vec<u32>>
+    bases: Vec<Base>
+    dialects: Vec<Dialect>
+    dialect_of: Map<str, u32>
+    /// The links that wait, in the order of their steps, and for each node where its own ones start
+    links: Vec<Link>
+    links_from: Vec<u32>
+    pattern_of: Map<str, u32>
+    /// By address
+    sources: Map<str, Source>
+    /// The nodes of addresses, and of names behind them
+    places: Map<str, u32>
+    /// Names that links can find by scope, each with its schema and its node, until `follow` has looked at them
+    by_scope: Vec<(str, u32, u32)>
+    /// The entries of the objects that links lead through
+    entries: Map<u64, u32>
+    entered: Set<u64>
+    built: u64
+}
+
+priv fn row_of(b: Builder, word: Word) -> Option<u64> { let row = b.found[word.index()]; if row == 0 { .None } else { .Some(row.to_u64()) } }
+
+/// The row of a rule that is one word in some versions, and another one in the others
+priv fn row_of_either(b: Builder, one: Word, other: Word) -> Option<u64> { if row_of(b, one) is .Some(row) { .Some(row) } else { row_of(b, other) } }
+
+priv fn type_of(b: Builder, n: Node, row: u64) -> jyt.tape.Type { b.schema.tape_of(n.place).rows[row].type }
+
+priv fn after(b: Builder, n: Node, row: u64) -> u64 { b.schema.tape_of(n.place).after(row) }
+
+priv fn text_at(b: Builder, file: u32, row: u64) -> Option<str> {
+    let t = b.schema.files[file.to_u64()].tape
+    if !(t.rows[row].type is .String) { return .None }
+    try { .Some(std.json.key_str(t.value(row))?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn text_of(b: Builder, n: Node, word: Word) -> Option<str> { if row_of(b, word) is .Some(row) { text_at(b, n.place.file, row) } else { .None } }
+
+priv fn push(mut b: Builder, rule: Rule, row: u64) { b.schema.steps.push(Step { rule, row: row.to_u32() }) }
+
+/// The rule that stands for what nobody can decide
+priv fn open(mut b: Builder, move why: Why) -> Rule {
+    b.schema.whys.push(move why)
+    .Undecided(b.schema.whys.len().to_u32() - 1)
+}
+
+priv fn undecided(mut b: Builder, row: u64, move why: Why) {
+    let rule = open(mut b, move why)
+    push(mut b, rule, row)
+}
+
+/// The node of a row, new if it has none
+priv fn child(mut b: Builder, n: Node, row: u64) -> u32 {
+    let known = b.at[n.place.file.to_u64()][row]
+    if known != NONE { return known }
+    let node = b.schema.nodes.len().to_u32()
+    b.schema.nodes.push(Node { from: 0, until: 0, place: .{ file: n.place.file, row: row.to_u32() }, to: node, base: n.base, dialect: n.dialect, linked: false, tracks: false, shares: false })
+    b.at[n.place.file.to_u64()][row] = node
+    node
+}
+
+priv fn child_of(mut b: Builder, n: Node, word: Word) -> u32 { if row_of(b, word) is .Some(row) { child(mut b, n, row) } else { NONE } }
+
+/// The nodes of all values of a list, as a part of `lists`
+priv fn children(mut b: Builder, n: Node, row: u64) -> (u32, u32) {
+    let from = b.schema.lists.len().to_u32()
+    let i = row + 1
+    while i < after(b, n, row) {
+        let c = child(mut b, n, i)
+        b.schema.lists.push(c)
+        i = after(b, n, i)
+    }
+    (from, b.schema.lists.len().to_u32())
+}
+
+/// Give all nodes their steps, and those that come with them.
+priv fn build(mut b: Builder) {
+    while b.built < b.schema.nodes.len() {
+        let at = b.built
+        let n = b.schema.nodes[at]
+        let row = n.place.row.to_u64()
+        n.from = b.schema.steps.len().to_u32()
+        b.links_from.push(b.links.len().to_u32())
+        match type_of(b, n, row) {
+            .Boolean => { if b.schema.tape_of(n.place).value(row)[0] == 'f' { push(mut b, .Never, row) } },
+            .Object => { read_object(mut b, at.to_u32(), mut n) },
+            _ => { undecided(mut b, row, .Wants(.Schema)) },
+        }
+        n.until = b.schema.steps.len().to_u32()
+        let asks: u32 = 0
+        for i in n.from..n.until { asks += asks_of(b.schema, b.schema.steps[i.to_u64()].rule) }
+        n.shares = asks > 1
+        b.schema.nodes[at] = n
+        b.built += 1
+    }
+}
+
+/// How many schemas a rule can put to the same part of a value, as far as more than one is concerned
+priv fn asks_of(s: Schema, rule: Rule) -> u32 {
+    match rule {
+        .Members(m) => if s.members[m.to_u64()].patterns == s.members[m.to_u64()].until { 1 } else { 2 },
+        .Items { .. } | .Names(_) | .When(_) | .Link(_) | .NoMoreItems(_) | .NoMoreMembers(_) => 1,
+        .Contains { .. } | .Dynamic { .. } | .All { .. } | .Any { .. } | .One { .. } | .Not(_) | .If { .. } => 2,
+        _ => 0,
+    }
+}
+
+/// Find the rules of an object by the words of its dialect.
+priv fn look_up(mut b: Builder, n: Node) {
+    let row = n.place.row.to_u64()
+    for w in 0..WORDS { b.found[w] = 0 }
+    let t = b.schema.tape_of(n.place)
+    let i = row + 1
+    while i < t.after(row) {
+        if b.dialects[n.dialect.to_u64()].words.lookup_bytes(t.key(i)) is .Some(word) { b.found[word.index()] = i.to_u32() }
+        i = t.after(i)
+    }
+}
+
+priv fn has_address(b: Builder, n: Node) -> bool { text_of(b, n, .Id).is_some() || text_of(b, n, .IdOrName).is_some() }
+
+/// Find the rules of an object that names a version. It counts at the top of a file, and where the schema has an
+/// address of its own, in the words of that version or of the one around it.
+priv fn look_up_named(mut b: Builder, mut n: Node, is_root: bool) {
+    let .Some(name) = text_of(b, n, .Version) else { return }
+    let around = n.dialect
+    let counts = is_root || has_address(b, n)
+    n.dialect = dialect(mut b, b.bases[n.base.to_u64()].address.clone(), name)
+    if n.dialect == around { return }
+    look_up(mut b, n)
+    if counts || has_address(b, n) { return }
+    n.dialect = around
+    look_up(mut b, n)
+}
+
+priv fn read_object(mut b: Builder, at: u32, mut n: Node) {
+    let row = n.place.row.to_u64()
+    let is_root = b.bases[n.base.to_u64()].node == at
+    look_up(mut b, n)
+    look_up_named(mut b, mut n, is_root)
+    if b.dialects[n.dialect.to_u64()].problem is .Some(why) { undecided(mut b, row, why.clone()); return }
+    let hidden = text_of(b, n, .LinkAlone).is_some()
+    if !hidden || is_root { name_address(mut b, at, mut n, hidden) }
+    name_anchors(mut b, at, n)
+    for word in [Word.Definitions, .Defs] {
+        if row_of(b, word) is .Some(list) && type_of(b, n, list) is .Object {
+            // They need no list, only their names and steps
+            let from = b.schema.lists.len()
+            let _ = children(mut b, n, list)
+            b.schema.lists.truncate(from)
+        }
+    }
+    if !hidden {
+        read_limits(mut b, n)
+        read_members(mut b, n)
+        read_parts(mut b, n)
+    }
+    read_links(mut b, n)
+    if hidden { return }
+    read_forms(mut b, n)
+    // What looks at the results of the others comes last
+    if row_of(b, .NoMoreItems) is .Some(i) { n.tracks = true; let c = child(mut b, n, i); push(mut b, .NoMoreItems(c), i) }
+    if row_of(b, .NoMoreMembers) is .Some(i) { n.tracks = true; let c = child(mut b, n, i); push(mut b, .NoMoreMembers(c), i) }
+}
+
+priv fn number_at(b: Builder, n: Node, row: u64) -> Option<jyt.number.Number> { if type_of(b, n, row) is .Number { jyt.number.read(b.schema.tape_of(n.place).value(row)) } else { .None } }
+
+priv fn count_at(b: Builder, n: Node, row: u64) -> Option<u32> {
+    let .Some(number) = number_at(b, n, row) else { return .None }
+    let .Some(count) = number.as_count(NONE.to_u64()) else { return .None }
+    .Some(count.to_u32())
+}
+
+priv fn type_bit(name: [u8]) -> u8 {
+    let bit: u8 = 1
+    for type in TYPES { if std.bytes.eq(name, type) { return bit }; bit <<= 1 }
+    0
+}
+
+/// A set of types, or 0 if something else stands there
+priv fn types_at(b: Builder, n: Node, row: u64) -> u8 {
+    let t = b.schema.tape_of(n.place)
+    if t.rows[row].type is .String { return type_bit(t.value(row)) }
+    if !(t.rows[row].type is .List) { return 0 }
+    let bits: u8 = 0
+    for i in row + 1..t.after(row) {
+        let bit = type_bit(t.value(i))
+        if bit == 0 { return 0 }
+        bits |= bit
+    }
+    bits
+}
+
+/// Whether a rule that is true or false is there, and true
+priv fn has_flag(mut b: Builder, n: Node, word: Word) -> bool {
+    let .Some(i) = row_of(b, word) else { return false }
+    if !(type_of(b, n, i) is .Boolean) { undecided(mut b, i, .Wants(.Boolean)); return false }
+    b.schema.tape_of(n.place).value(i)[0] == 't'
+}
+
+/// The rules about a value itself
+priv fn read_limits(mut b: Builder, n: Node) {
+    if row_of_either(b, .Type, .TypeAsWritten) is .Some(i) {
+        let types = types_at(b, n, i)
+        if types & INTEGER != 0 && row_of(b, .TypeAsWritten).is_some() { types |= AS_WRITTEN }
+        if types > 0 { push(mut b, .Type(types), i) } else { undecided(mut b, i, .Wants(.Type)) }
+    }
+    if row_of(b, .Const) is .Some(i) { push(mut b, .Const, i) }
+    if row_of(b, .Enum) is .Some(i) { if !(type_of(b, n, i) is .List) { undecided(mut b, i, .Wants(.List)) } else { push(mut b, if after(b, n, i) == i + 1 { .Never } else { .Enum }, i) } }
+    for word in [Word.Minimum, .Above, .Maximum, .Below, .Multiple] {
+        let .Some(i) = row_of(b, word) else { continue }
+        let .Some(number) = number_at(b, n, i) else { undecided(mut b, i, .Wants(.Number)); continue }
+        let k = b.schema.numbers.len().to_u32()
+        b.schema.numbers.push(move number)
+        push(mut b, match word {
+            .Minimum => if has_flag(mut b, n, .AboveFlag) { Rule.Above(k) } else { .Minimum(k) }, .Above => .Above(k),
+            .Maximum => if has_flag(mut b, n, .BelowFlag) { Rule.Below(k) } else { .Maximum(k) }, .Below => .Below(k),
+            _ => .Multiple(k),
+        }, i)
+    }
+    for word in [Word.MinLength, .MaxLength, .MinItems, .MaxItems, .MinMembers, .MaxMembers] {
+        let .Some(i) = row_of(b, word) else { continue }
+        let .Some(k) = count_at(b, n, i) else { undecided(mut b, i, .Wants(.Count)); continue }
+        push(mut b, match word { .MinLength => Rule.MinLength(k), .MaxLength => .MaxLength(k), .MinItems => .MinItems(k), .MaxItems => .MaxItems(k), .MinMembers => .MinMembers(k), _ => .MaxMembers(k) }, i)
+    }
+    if row_of(b, .Pattern) is .Some(i) {
+        if text_at(b, n.place.file, i) is .Some(text) { let k = pattern(mut b, text); push(mut b, .Pattern(k), i) } else { undecided(mut b, i, .Wants(.Text)) }
+    }
+    if has_flag(mut b, n, .Unique) && row_of(b, .Unique) is .Some(i) { push(mut b, .Unique, i) }
+    if row_of_either(b, .Either, .Needs) is .Some(list) {
+        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Object)); return }
+        let i = list + 1
+        while i < after(b, n, list) {
+            if type_of(b, n, i) is .List { push(mut b, .Needs, i) } else if row_of(b, .Either).is_some() { let c = child(mut b, n, i); push(mut b, .When(c), i) } else { undecided(mut b, i, .Wants(.List)) }
+            i = after(b, n, i)
+        }
+    }
+}
+
+priv fn pattern(mut b: Builder, move text: str) -> u32 {
+    if b.pattern_of.lookup_str(text) is .Some(k) { return k }
+    let k = b.schema.patterns.len().to_u32()
+    b.schema.patterns.push(text.clone())
+    b.pattern_of.insert(move text, k)
+    k
+}
+
+/// `properties`, `patternProperties`, `additionalProperties`, and `required` look at the same names, so
+/// they are one step.
+priv fn read_members(mut b: Builder, n: Node) {
+    let of = b.schema.members.len().to_u32()
+    let file = n.place.file
+    let m = Members { of, first: b.schema.named.len().to_u32(), patterns: 0, until: 0, others: NONE, others_row: NONE, required: NONE, bits: 0, many: false, names_row: NONE, patterns_row: NONE }
+    let asks = false
+    // Without one of the two, nobody knows which names are the others
+    let complete = true
+    if row_of(b, .Members) is .Some(list) {
+        asks = true
+        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Object)); complete = false } else { m.names_row = list.to_u32() }
+        let i = list + 1
+        while m.names_row != NONE && i < after(b, n, list) {
+            let c = child(mut b, n, i)
+            let _ = add_member(mut b.schema, of, .{ file, row: i.to_u32() }, c, 0)
+            i = after(b, n, i)
+        }
+    }
+    if row_of(b, .ByPattern) is .Some(list) {
+        asks = true
+        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Object)); complete = false } else { m.patterns_row = list.to_u32() }
+        m.patterns = b.schema.by_pattern.len().to_u32()
+        let i = list + 1
+        while m.patterns_row != NONE && i < after(b, n, list) {
+            let k = pattern(mut b, std.text.from_utf8_lossy(b.schema.tape_of(n.place).key(i)))
+            let c = child(mut b, n, i)
+            b.schema.by_pattern.push((k, c, i.to_u32()))
+            i = after(b, n, i)
+        }
+        m.until = b.schema.by_pattern.len().to_u32()
+    }
+    if row_of(b, .MoreMembers) is .Some(i) && complete { asks = true; m.others = child(mut b, n, i); m.others_row = i.to_u32() }
+    if row_of(b, .Required) is .Some(list) {
+        if type_of(b, n, list) is .List { asks = true; m.required = list.to_u32(); read_required(mut b, n, mut m, list) } else { undecided(mut b, list, .Wants(.List)) }
+    }
+    if !asks { return }
+    b.schema.members.push(m)
+    push(mut b, .Members(of), n.place.row.to_u64())
+}
+
+priv fn read_required(mut b: Builder, n: Node, mut m: Members, list: u64) {
+    let bit: u64 = 1
+    for i in list + 1..after(b, n, list) {
+        if !(type_of(b, n, i) is .String) { undecided(mut b, i, .Wants(.Text)); continue }
+        // A name with a backslash stands differently in a list, and few objects need more than 64 names
+        if bit == 0 || std.bytes.find_byte_opt(b.schema.tape_of(n.place).value(i), '\\').is_some() { m.many = true; continue }
+        if !add_member(mut b.schema, m.of, .{ file: n.place.file, row: i.to_u32() }, NONE, bit) { continue }
+        m.bits |= bit
+        bit = if bit == 0x8000_0000_0000_0000 { 0 } else { bit * 2 }
+    }
+}
+
+/// The rules for the parts of a value that are not about its names
+priv fn read_parts(mut b: Builder, n: Node) {
+    if row_of(b, .Names) is .Some(i) { let c = child(mut b, n, i); push(mut b, .Names(c), i) }
+    read_items(mut b, n)
+    if row_of_either(b, .Contains, .ContainsSeen) is .Some(i) {
+        let least: u32 = 1
+        let most = NONE
+        // With a wrong count, no number of items is too low or too high
+        if row_of(b, .MinContains) is .Some(k) { if count_at(b, n, k) is .Some(c) { least = c } else { least = 0; undecided(mut b, k, .Wants(.Count)) } }
+        if row_of(b, .MaxContains) is .Some(k) { if count_at(b, n, k) is .Some(c) { most = c } else { undecided(mut b, k, .Wants(.Count)) } }
+        let node = child(mut b, n, i)
+        push(mut b, .Contains { node, least, most, marks: row_of(b, .ContainsSeen).is_some() }, i)
+    }
+}
+
+priv fn read_items(mut b: Builder, n: Node) {
+    // The list with a schema for each of the first items, and the schema for the others
+    let (listed, others) = if row_of(b, .ItemsOrList) is .Some(i) {
+        if type_of(b, n, i) is .List { (Option<u64>.Some(i), row_of(b, .MoreItems)) } else { (Option<u64>.None, Option<u64>.Some(i)) }
+    } else { (row_of(b, .Prefix), row_of(b, .Items)) }
+    if listed is .Some(i) && !(type_of(b, n, i) is .List) { undecided(mut b, i, .Wants(.Schemas)); return }
+    let (from, until) = if listed is .Some(i) { children(mut b, n, i) } else { (0u32, 0u32) }
+    let rest = if others is .Some(i) { child(mut b, n, i) } else { NONE }
+    if from < until || rest != NONE { push(mut b, .Items { from, until, rest }, n.place.row.to_u64()) }
+}
+
+/// The rules that put other schemas to the same value
+priv fn read_forms(mut b: Builder, n: Node) {
+    for word in [Word.All, .Any, .One] {
+        let .Some(i) = row_of(b, word) else { continue }
+        let (from, until) = if type_of(b, n, i) is .List { children(mut b, n, i) } else { (0u32, 0u32) }
+        if from == until { undecided(mut b, i, .Wants(.Schemas)); continue }
+        push(mut b, match word { .All => Rule.All { from, until }, .Any => .Any { from, until }, _ => .One { from, until } }, i)
+    }
+    if row_of(b, .Not) is .Some(i) { let c = child(mut b, n, i); push(mut b, .Not(c), i) }
+    if row_of(b, .If) is .Some(i) {
+        let condition = child(mut b, n, i)
+        let then = child_of(mut b, n, .Then)
+        let other = child_of(mut b, n, .Else)
+        push(mut b, .If { condition, then, other }, i)
+    }
+    if row_of(b, .When) is .Some(list) {
+        if !(type_of(b, n, list) is .Object) { undecided(mut b, list, .Wants(.Object)); return }
+        let i = list + 1
+        while i < after(b, n, list) {
+            let c = child(mut b, n, i)
+            push(mut b, .When(c), i)
+            i = after(b, n, i)
+        }
+    }
+}
+
+/// A schema file, or why it is not there
+pub struct Document { pub address: str, pub given: Given }
+pub enum Given { Tape(jyt.tape.Tape), Missing(str) }
+
+/// Addresses of schemas that were not given. Rules and links lead to them from the top of the schema, in this order
+pub struct Needed { pub addresses: Vec<str> }
+
+/// Prepare a schema. `documents` are the files that it can link to, by the addresses that `Needed` has, and the first
+/// one is the schema itself.
+pub fn prepare(move documents: Vec<Document>) -> Schema fails { Needed } {
+    let b = Builder {
+        schema: Schema { files: [], nodes: [], steps: [], lists: [], members: [], by_pattern: [], patterns: [], numbers: [], whys: [], by_scope: false, named: [], table: Vec.filled(64, NONE), scopes: Map.new() },
+        found: Vec.filled(WORDS, 0), at: [], bases: [], dialects: [], dialect_of: Map.new(), links: [], links_from: [], pattern_of: Map.new(), sources: Map.new(), places: Map.new(), by_scope: [], entries: Map.new(), entered: Set.new(), built: 0,
+    }
+    documents[0].address = split(resolve(documents[0].address, "")).0
+    for d in move documents { add_source(mut b, move d) }
+    let root = load(mut b, 0)
+    build(mut b)
+    follow(mut b, root)?
+    let Builder { schema, .. } = move b
+    schema
+}
