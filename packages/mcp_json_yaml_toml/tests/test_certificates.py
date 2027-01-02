@@ -498,7 +498,6 @@ def test_schema_when_windows_keeps_a_bad_certificate_then_uses_the_others(
     company: trustme.CA,
     stores_of_windows: dict[str, list[bytes]],
     start_proxy: StartProxy,
-    tmp_path: Path,
 ) -> None:
     stores_of_windows["ROOT"] += [b"not a certificate", to_der(company)]
     start_proxy(company.issue_cert)
@@ -510,7 +509,6 @@ def test_schema_when_windows_keeps_an_intermediate_ca_without_its_root_then_refu
     company: trustme.CA,
     stores_of_windows: dict[str, list[bytes]],
     start_proxy: StartProxy,
-    tmp_path: Path,
 ) -> None:
     intermediate = company.create_child_ca()
     stores_of_windows["ROOT"].append(to_der(trustme.CA()))
@@ -540,7 +538,7 @@ def test_schema_when_windows_blocks_a_ca_that_it_also_trusts_then_refuses_it(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="elsewhere, /etc is protected")
 def test_schema_when_a_user_of_windows_creates_a_folder_named_etc_then_ignores_it(
-    company: trustme.CA, start_proxy: StartProxy, tmp_path: Path
+    company: trustme.CA, start_proxy: StartProxy
 ) -> None:
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         pytest.skip("it writes outside of the folder for tests")

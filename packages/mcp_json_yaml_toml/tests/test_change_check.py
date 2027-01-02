@@ -591,8 +591,8 @@ def test_check_when_the_chosen_schema_is_missing_or_broken_then_reports_it(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(config)))
 
-    cannot_be_used = "The schema" if schema else "A schema for this file"
-    assert result.startswith(f"{config}: {cannot_be_used} c")
+    start = "The schema cannot" if schema else "A schema for this file could not"
+    assert result.startswith(f"{config}: {start} be used")
     assert "rules/app.schema.json" in result
     assert problem in result
 
@@ -814,7 +814,7 @@ def test_check_when_one_file_has_many_errors_then_its_report_counts_the_rest(
     tmp_path: Path,
 ) -> None:
     schema = tmp_path / "s.json"
-    names = [f"{letter * 300}" for letter in "abcdefghijklmnopqrst"]
+    names = [letter * 300 for letter in "abcdefghijklmnopqrst"]
     integers = {name: {"type": "integer"} for name in names}
     schema.write_text(json.dumps({"properties": integers}), "utf-8")
     path = tmp_path / "app.json"

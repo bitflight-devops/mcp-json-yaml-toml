@@ -99,8 +99,9 @@ def test_validate_when_a_linked_schema_links_further_then_follows_all(
     assert server.asked == ["/a/server.json", "/b/port.json"]
 
 
+@pytest.mark.usefixtures("validate")
 def test_validate_when_the_schema_was_downloaded_then_its_links_start_from_its_address(
-    tmp_path: Path, server: SchemaServer, validate: Callable[..., dict[str, Any]]
+    tmp_path: Path, server: SchemaServer
 ) -> None:
     server.schemas = {
         "/a/app.json": {"properties": {"port": {"$ref": "port.json"}}},
