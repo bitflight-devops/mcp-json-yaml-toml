@@ -5,10 +5,19 @@
 /// `jyt-core schema FILE` writes a schema, or the part at the key path: `{"value": ...}` if it is short,
 /// or else `{"title": ..., "description": ...}` with the same names as an outline. It ends with 3 if the
 /// file holds no schema.
+///
+/// `jyt-core search FILE... -- HELPER...` writes which schema applies to each file, and where its text is:
+/// `[{"path": ..., "unread": null, "answer": ...}]`, or why the file cannot be read and no answer. What
+/// follows `--` is the command that starts the helper for downloads, as in `jyt.web.Web.Helper`. With
+/// `--choice`, it gets no text from the web.
 namespace jyt
 
 priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N] [--document N] [--by FIELD]
-       jyt-core schema FILE [--key KEY_PATH] [--page N]"
+       jyt-core schema FILE [--key KEY_PATH] [--page N]
+       jyt-core search FILE... [--given SCHEMA] [--choice] -- HELPER..."
+
+/// How long a search waits for downloads, in seconds. The helper gives up on each address after 10
+priv const WAIT: i64 = 30
 
 @derive(std.Json)
 priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str>, names: Option<str> }
@@ -47,9 +56,52 @@ priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.sch
     std.json.encode(LongSchema { title: s.title.clone(), description: s.description.clone(), text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
 }
 
+@derive(std.Json)
+priv struct Searched { path: str, unread: Option<str>, answer: Option<jyt.search.Answer> }
+
+priv struct Search { files: Vec<str>, given: str = "", upto: jyt.search.Upto = .Text, helper: Vec<str> = [] }
+
+/// What the arguments of a search ask for, or nothing if they are not clear
+priv fn searched(args: Vec<str>) -> Option<Search> {
+    if args.is_empty() || args[0] != "search" { return .None }
+    let ask = Search { files: [] }
+    let i: u64 = 1
+    while i < args.len() && args[i] != "--" {
+        match args[i] {
+            "--given" => { i += 1; if i < args.len() { ask.given = args[i].clone() } },
+            "--choice" => { ask.upto = .Choice },
+            file => ask.files.push(file.clone()),
+        }
+        i += 1
+    }
+    while i + 1 < args.len() { i += 1; ask.helper.push(args[i].clone()) }
+    if ask.files.is_empty() || ask.helper.is_empty() { .None } else { .Some(move ask) }
+}
+
+/// No search is made for a file that cannot be read.
+priv fn search(ask: Search) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let out: Vec<Searched> = []
+    let subjects: Vec<jyt.search.Subject> = []
+    for path in ask.files {
+        let unread: Option<str> = .None
+        try { subjects.push(.{ path: path.clone(), given: ask.given.clone(), names: jyt.source.named(path)? }) } catch {
+            jyt.source.Fault { text } => { unread = .Some(text) }
+        }
+        out.push(Searched { path: path.clone(), unread, answer: .None })
+    }
+    let now = std.sys.Clock.wall()
+    provide { jyt.web.Web.Helper(ask.helper) } {
+        let answers = jyt.search.find(subjects, ask.upto, std.time.add(now, std.time.seconds(WAIT)) ?? now).answers
+        let next: u64 = 0
+        for i in 0..out.len() { if out[i].unread is .None { out[i].answer = .Some(answers[next].clone()); next += 1 } }
+    }
+    std.json.encode(out)
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
+        if searched(args) is .Some(ask) { std.sys.Stdio.write_out(search(ask))?; return 0 }
         let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
         try {
             std.sys.Stdio.write_out(if args[0] == "schema" { schema(ask)? } else { outline(ask)? })?
