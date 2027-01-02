@@ -218,7 +218,7 @@ A field that has no value is left out.
 
 ### Systems with the program
 
-`jyt-core` reads the files and checks them. It is a program that the packages for Linux, Windows, and macOS 15 or newer contain. On another system, a call that has to read a file ends with an error that says that the program is missing.
+`jyt-core` reads the files and checks them. The packages contain it for a 64-bit Python on Linux and macOS 15 or newer, both for x86_64 and ARM, and on Windows for x86_64. On another system, and with a 32-bit Python, a call that has to read a file ends with an error that says that the program is missing.
 
 ## `data_schema`
 

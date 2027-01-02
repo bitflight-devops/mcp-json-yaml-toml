@@ -85,6 +85,9 @@ jobs:
         if: steps.version.outputs.tag
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          # This wheel runs on any system. hatch_build.py is a hook that would put jyt-core into it if
+          # an earlier run kept that for this commit
+          HATCH_BUILD_NO_HOOKS: "true"
         run: |
           git tag "$TAG"
           uv build --wheel
@@ -188,9 +191,72 @@ jobs:
           path: ${{ runner.temp }}/*.mcpb
           if-no-files-found: error
 
+  keep:
+    name: Keep jyt-core for the commit hook
+    needs: [build, wheels]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the wheel for every system
+        uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: dist
+
+      # An earlier run can have left refs for this commit, and people use them if it was released.
+      # The program there is from the same source, so --force can replace it.
+      - name: Push jyt-core to where hatch_build.py looks for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          git init --quiet programs
+          cd programs
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          refs=()
+          for wheel in ../dist/*/*.whl; do
+            system=${wheel##*-}
+            system=${system%.whl}
+            unzip -j "$wheel" '*/binaries/jyt-core*' -d "$system"
+            git add "$system"
+            tree=$(git write-tree --prefix="$system/")
+            commit=$(git commit-tree "$tree" -m "jyt-core of $SHA for $system")
+            refs+=("$commit:refs/jyt-core/$SHA/$system")
+          done
+          git -c credential.helper='!gh auth git-credential' \
+            push --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "${refs[@]}"
+
+  # Builds with the newest dependencies, so it gets no permission.
+  hook:
+    name: Check a file with the commit hook
+    needs: [build, keep]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Get the commit as prek and pre-commit do
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          git init --quiet hook
+          git -C hook remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -C hook fetch --quiet --depth=1 origin "$SHA"
+          git -C hook checkout --quiet FETCH_HEAD
+
+      - name: Build the hook and check a file, which fails without jyt-core
+        run: |
+          echo '{}' > data.json
+          uvx --from ./hook mcp-json-yaml-toml check -- data.json
+
   publish:
     name: Publish to PyPI
-    needs: [build, wheels, bundle]
+    needs: [build, wheels, bundle, hook]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
