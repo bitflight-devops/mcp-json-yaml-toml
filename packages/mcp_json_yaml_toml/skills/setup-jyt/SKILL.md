@@ -13,7 +13,7 @@ The user opts in to each part. Data files are all `.json`, `.jsonc`, `.jsonl`, `
 - In the project's top folder, check every data file that git tracks with one command. It lists the files with a problem, and counts those without a schema. More than about 1,500 files give several counts:
 
   ```bash
-  git ls-files -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml' | xargs -0 uvx mcp-json-yaml-toml@latest check --
+  git ls-files -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml' | xargs -0 uvx jyt@latest check --
   ```
 
 - Read each file that cannot be parsed. It is broken by mistake, broken on purpose as test data, or a template that another tool fills in, such as a Helm chart.

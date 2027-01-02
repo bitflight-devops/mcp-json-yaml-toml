@@ -1,6 +1,6 @@
 # Check data files before each commit
 
-The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does, but without [the schemas from outside the project](#schemas-from-outside-the-project). As a commit hook, it stops a commit that has a broken file or an error against an explicit schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
+The command `jyt check` checks JSON, JSON Lines, YAML, and TOML files as [`validate`](tools.md#validate) does, but without [the schemas from outside the project](#schemas-from-outside-the-project). As a commit hook, it stops a commit that has a broken file or an error against an explicit schema. It needs no MCP client, so it covers each edit, whichever tool or person made it. You can set it up by hand as on this page, or let an agent do it with the [prompt `setup_jyt`](tools.md#prompts-and-skills).
 
 ## Set up the hook with prek or pre-commit
 
@@ -33,17 +33,17 @@ pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-t
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [husky](https://typicode.github.io/husky/get-started.html) first. Then add this line to `.husky/pre-commit`:
 
 ```bash
-git diff --cached --name-only --diff-filter=d -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml' | xargs -0 uvx mcp-json-yaml-toml@latest check --
+git diff --cached --name-only --diff-filter=d -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml' | xargs -0 uvx jyt@latest check --
 ```
 
-Keep `@latest`. Without it, `uvx` can run an older release that it has in its cache. An older release does not know `check`. It starts the server and ends without an error, so the commit passes unchecked.
+Keep `@latest`. Without it, `uvx` can run an older release that it has in its cache.
 
 This line checks the files on the disk. If you add only a part of a file to a commit, an error in that part gets through if the file on the disk is right. prek and pre-commit put the other changes aside first.
 
 ## Run the check by hand
 
 ```bash
-uvx mcp-json-yaml-toml@latest check config.yaml package.json
+uvx jyt@latest check config.yaml package.json
 ```
 
 The output has a line for each problem, and a last line that counts the files:

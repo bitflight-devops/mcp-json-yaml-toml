@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/test.yml"><img src="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/test.yml/badge.svg" alt="Test"></a>
   <a href="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/auto-publish.yml"><img src="https://github.com/bitflight-devops/mcp-json-yaml-toml/actions/workflows/auto-publish.yml/badge.svg" alt="Publish"></a>
-  <a href="https://badge.fury.io/py/mcp-json-yaml-toml"><img src="https://badge.fury.io/py/mcp-json-yaml-toml.svg" alt="PyPI version"></a>
+  <a href="https://badge.fury.io/py/jyt"><img src="https://badge.fury.io/py/jyt.svg" alt="PyPI version"></a>
   <a href="https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml?utm_source=badge"><img src="https://img.shields.io/endpoint?url=https://codspeed.io/badge.json" alt="CodSpeed"/></a>
 </p>
 
@@ -59,7 +59,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. In 
   "mcpServers": {
     "json-yaml-toml": {
       "command": "uvx",
-      "args": ["mcp-json-yaml-toml"]
+      "args": ["jyt"]
     }
   }
 }
@@ -76,7 +76,7 @@ On an Intel Mac, [set one variable](docs/clients.md#install-the-server-on-an-int
 Run the prompt `setup_jyt` of the server once for each project, and answer its questions:
 
 - With the plugin in Claude Code: `/mcp__plugin_json-yaml-toml_json-yaml-toml__setup_jyt`
-- After `claude mcp add json-yaml-toml -- uvx mcp-json-yaml-toml`: `/mcp__json-yaml-toml__setup_jyt`
+- After `claude mcp add json-yaml-toml -- uvx jyt`: `/mcp__json-yaml-toml__setup_jyt`
 - In another client: its command for MCP prompts. If it has none, ask the agent to follow the skill [`setup-jyt`](packages/mcp_json_yaml_toml/skills/setup-jyt/SKILL.md), which uses the playbook [`setup-schemas`](packages/mcp_json_yaml_toml/skills/setup-schemas/SKILL.md).
 
 The agent looks at your data files, shows you what it recommends, and sets up only the parts that you choose:

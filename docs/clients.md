@@ -59,7 +59,7 @@ Create `.mcp.json` in the top folder of your project, or `~/.copilot/mcp-config.
     "json-yaml-toml": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["mcp-json-yaml-toml"]
+      "args": ["jyt"]
     }
   }
 }
@@ -76,7 +76,7 @@ Add this key to `~/.config/zed/settings.json`, or on Windows to `%APPDATA%\Zed\s
   "context_servers": {
     "json-yaml-toml": {
       "command": "uvx",
-      "args": ["mcp-json-yaml-toml"],
+      "args": ["jyt"],
       "env": {}
     }
   }
@@ -97,7 +97,7 @@ mcpServers:
   - name: json-yaml-toml
     command: uvx
     args:
-      - mcp-json-yaml-toml
+      - jyt
 ```
 
 The documentation of Continue describes [MCP servers](https://docs.continue.dev/customize/deep-dives/mcp).
@@ -111,7 +111,7 @@ These clients read the same JSON:
   "mcpServers": {
     "json-yaml-toml": {
       "command": "uvx",
-      "args": ["mcp-json-yaml-toml"]
+      "args": ["jyt"]
     }
   }
 }
@@ -150,7 +150,7 @@ Add `env` to `~/.claude/settings.json`:
 Codex does not pass the variables of your shell to the server. Run this command, which puts your own entry in place of the server of the plugin:
 
 ```bash
-codex mcp add json-yaml-toml --env MCP_CONFIG_FORMATS=yaml,toml -- uvx mcp-json-yaml-toml@latest --hook
+codex mcp add json-yaml-toml --env MCP_CONFIG_FORMATS=yaml,toml -- uvx jyt@latest --hook
 ```
 
 Without `--hook`, the check after each edit fails.
@@ -193,7 +193,7 @@ env:
 Set `UV_NO_BUILD_PACKAGE` to `cryptography caio` before the first start, in the place that [Change the settings of the server](#change-the-settings-of-the-server) names for your client. It needs `uv` 0.6.5 or newer, because older versions ignore it. To try it in a terminal:
 
 ```bash
-UV_NO_BUILD_PACKAGE="cryptography caio" uvx mcp-json-yaml-toml --help
+UV_NO_BUILD_PACKAGE="cryptography caio" uvx jyt --help
 ```
 
 The newest versions of these two libraries have no package for Intel Macs, so `uvx` compiles them. That takes a few minutes, and it fails if the Mac has no OpenSSL to build with. With the variable, `uvx` takes the last versions that have a package: `cryptography` 48.0.1 and `caio` 0.13.0. They are older, so they miss later security fixes.
@@ -207,12 +207,7 @@ To try a change to the server, clone this repository and start the server from t
   "mcpServers": {
     "json-yaml-toml": {
       "command": "uv",
-      "args": [
-        "run",
-        "--project",
-        "/path/to/mcp-json-yaml-toml",
-        "mcp-json-yaml-toml"
-      ]
+      "args": ["run", "--project", "/path/to/mcp-json-yaml-toml", "jyt"]
     }
   }
 }
@@ -231,7 +226,7 @@ To try a change to the server, clone this repository and start the server from t
 2. Start the MCP Inspector with the server:
 
    ```bash
-   npx @modelcontextprotocol/inspector uvx mcp-json-yaml-toml
+   npx @modelcontextprotocol/inspector uvx jyt
    ```
 
    The Inspector prints the address of a page. Open the page, connect the server that it lists, and open the tools of the server. If you see `data` and `data_schema`, the server works and the fault is in the settings of your client.

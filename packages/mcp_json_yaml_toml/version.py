@@ -6,4 +6,4 @@ from importlib.metadata import version
 
 __all__ = ["__version__"]
 
-__version__ = version("mcp-json-yaml-toml")
+__version__ = version("jyt")

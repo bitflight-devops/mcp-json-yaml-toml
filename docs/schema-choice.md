@@ -396,7 +396,7 @@ A schema can link to other schemas with `http` or `https`. The server does not l
 If somebody released a schema a minute ago, you do not have to wait until the server looks for it. Run this command:
 
 ```bash
-mcp-json-yaml-toml refresh
+jyt refresh
 ```
 
 It asks for each copy that this computer has saved with its address, from the web and from other Git repositories, for all your projects:
@@ -407,7 +407,7 @@ New: https://schemas.example.com/order.json: /home/me/.cache/mcp-json-yaml-toml/
 3 saved addresses: 2 new, 1 unchanged.
 ```
 
-If you have no such command, because your client starts the server with `uvx`, put `uvx mcp-json-yaml-toml@latest` in place of `mcp-json-yaml-toml`. An agent can do the same with the action [`refresh`](tools.md#refresh). A running server uses the new versions from its next check on.
+If you have no such command, because your client starts the server with `uvx`, put `uvx jyt@latest` in place of `jyt`. An agent can do the same with the action [`refresh`](tools.md#refresh). A running server uses the new versions from its next check on.
 
 An address counts as new if the server there sends another schema, catalog, or commit than the saved one. If an address cannot be fetched, the saved copy stays, and the command ends with exit code 1. That is also so if the server sends JSON that can be no schema, such as a text or `null`. The other addresses are fetched all the same:
 

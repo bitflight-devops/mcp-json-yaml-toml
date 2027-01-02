@@ -56,7 +56,7 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          STATUS=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/mcp-json-yaml-toml/${TAG#v}/json")
+          STATUS=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/jyt/${TAG#v}/json")
           case "$STATUS" in
             404) ;;
             200)
@@ -207,12 +207,12 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           sort > expected <<EOF
-          mcp_json_yaml_toml-${TAG#v}-py3-none-any.whl
-          mcp_json_yaml_toml-${TAG#v}-py3-none-macosx_15_0_arm64.whl
-          mcp_json_yaml_toml-${TAG#v}-py3-none-macosx_15_0_x86_64.whl
-          mcp_json_yaml_toml-${TAG#v}-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl
-          mcp_json_yaml_toml-${TAG#v}-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl
-          mcp_json_yaml_toml-${TAG#v}-py3-none-win_amd64.whl
+          jyt-${TAG#v}-py3-none-any.whl
+          jyt-${TAG#v}-py3-none-macosx_15_0_arm64.whl
+          jyt-${TAG#v}-py3-none-macosx_15_0_x86_64.whl
+          jyt-${TAG#v}-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl
+          jyt-${TAG#v}-py3-none-manylinux_2_17_x86_64.musllinux_1_2_x86_64.whl
+          jyt-${TAG#v}-py3-none-win_amd64.whl
           EOF
           find dist -type f -printf '%f\n' | sort > built
           if ! diff --unified expected built; then

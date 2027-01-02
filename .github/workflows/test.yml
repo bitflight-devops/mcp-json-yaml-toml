@@ -224,7 +224,7 @@ jobs:
       # Python compiles the server then. On a slow Mac that takes longer than a test waits
       - name: Start the server for the first time
         timeout-minutes: 5
-        run: '"$MCP_SERVER_DIR/mcp-json-yaml-toml" </dev/null'
+        run: '"$MCP_SERVER_DIR/jyt" </dev/null'
 
       - name: Run end-to-end tests
         timeout-minutes: 10

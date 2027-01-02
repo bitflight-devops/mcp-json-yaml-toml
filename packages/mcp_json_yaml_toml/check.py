@@ -1,4 +1,4 @@
-"""The command ``mcp-json-yaml-toml check``."""
+"""The command ``jyt check``."""
 
 from __future__ import annotations
 

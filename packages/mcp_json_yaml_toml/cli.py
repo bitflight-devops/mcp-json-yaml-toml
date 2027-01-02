@@ -15,7 +15,7 @@ __all__ = ["main"]
 def main() -> None:  # pragma: no cover
     """Check files, fetch new versions of schemas, or start the MCP server."""
     parser = argparse.ArgumentParser(
-        prog="mcp-json-yaml-toml",
+        prog="jyt",
         description="Without a command, start the MCP server on standard input and output.",
         allow_abbrev=False,
     )

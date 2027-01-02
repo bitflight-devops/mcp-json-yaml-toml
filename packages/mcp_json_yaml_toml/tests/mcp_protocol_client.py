@@ -45,8 +45,8 @@ def server_command() -> list[str]:
     # Absolute paths, because the server's own PATH may lead to neither program
     directory = os.environ.get("MCP_SERVER_DIR")
     if directory is None:
-        return [shutil.which("uv") or "uv", "run", "--no-sync", "mcp-json-yaml-toml"]
-    server = shutil.which("mcp-json-yaml-toml", path=directory)
+        return [shutil.which("uv") or "uv", "run", "--no-sync", "jyt"]
+    server = shutil.which("jyt", path=directory)
     if server is None:
         raise FileNotFoundError(f"No server in MCP_SERVER_DIR ({directory!r})")
     return [server]

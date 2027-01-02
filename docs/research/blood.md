@@ -4,7 +4,7 @@
 
 ## The choice
 
-1. **The whole server becomes one program.** It reads the files, makes the outline, finds the schemas, checks the data, speaks MCP, and is the command `mcp-json-yaml-toml`. In the wheel of `uv` 0.14.0, the command `uv` is the Rust program itself, and Python runs only for `python -m uv`. Ours will be the same.
+1. **The whole server becomes one program.** It reads the files, makes the outline, finds the schemas, checks the data, speaks MCP, and is the command `jyt`. In the wheel of `uv` 0.14.0, the command `uv` is the Rust program itself, and Python runs only for `python -m uv`. Ours will be the same.
 2. **One part at a time.** A part is a whole tool, from reading the file to the answer. The pull request that moves it deletes its Python code. The outline goes first, then the schemas, then the server itself.
 3. **Released part by part.** The outline is the first part that people get, with [pull request 279](https://github.com/bitflight-devops/mcp-json-yaml-toml/pull/279), which lists the parts that follow. Until the last one, the package is half program and half Python. The maintainer first wanted all parts at once, and on 1 January 2027 chose not to wait.
 4. **No system loses the server without a word.** Python goes only when the program works on Windows. Intel Macs may stay on the last Python version if Blood does not work there, and the documentation then says so.
