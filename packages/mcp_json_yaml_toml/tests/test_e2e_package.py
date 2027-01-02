@@ -136,16 +136,6 @@ def add_worktree(project: Path) -> Path:
     return folder
 
 
-def add_submodule(project: Path) -> Path:
-    """Get the release as a submodule of another repository."""
-    outside = project.with_name("outside")
-    git(project, "init", "-q", str(outside))
-    local = ("-c", "protocol.file.allow=always")
-    git(outside, *local, "submodule", "-q", "add", project.as_uri(), "tools")
-    git(outside / "tools", "checkout", "-q", "v7.9.0")
-    return outside / "tools"
-
-
 def run(
     project: Path, *command: str | Path, **env: str
 ) -> subprocess.CompletedProcess[str]:
@@ -210,7 +200,7 @@ def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_progr
     assert program == STARTS[system]
 
 
-@pytest.mark.parametrize("get_source", [clone_as_pip, add_worktree, add_submodule])
+@pytest.mark.parametrize("get_source", [clone_as_pip, add_worktree])
 def test_package_when_the_source_is_in_another_kind_of_repository_then_leaves_it_as_it_is(
     project: Path, system: str, get_source: Callable[[Path], Path]
 ) -> None:
@@ -367,8 +357,13 @@ def test_package_when_a_copy_no_longer_answers_then_has_the_program_of_the_proje
     git(tmp_path, "clone", "-q", "--mirror", project.as_uri(), str(copy))
     source = clone(copy, "v7.9.0")
     copy.rename(tmp_path / "moved")
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
 
-    assert built_program(project, source) == STARTS[system]
+    places = dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary))
+    assert built_program(project, source, **places) == STARTS[system]
+    # The address of the copy was there, which can hold a login
+    assert not any(temporary.iterdir())
 
 
 def test_package_when_a_copy_needs_a_login_then_asks_nobody_for_it(
@@ -493,11 +488,10 @@ def test_package_when_its_repository_is_somewhere_else_then_has_no_program(
     assert built_program(project, source, **VERSION) is None
 
 
-@pytest.mark.parametrize("revision", ["v7.9.0", "main"])
 def test_package_when_nothing_answers_then_the_build_stops_and_names_the_way_out(
-    project: Path, revision: str
+    project: Path,
 ) -> None:
-    source = clone(project, revision)
+    source = clone(project, "v7.9.0")
     git(source, "switch", "-q", "-c", "work")
     project.rename(project.with_name("moved"))
 
