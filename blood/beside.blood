@@ -27,7 +27,7 @@ pub fn stem_of(name: str) -> Option<str> {
 }
 
 /// Whether a file in this folder can hold a schema. The two that a project keeps under fixed names hold none.
-pub fn counts(folder: str, name: str) -> bool {
+priv fn counts(folder: str, name: str) -> bool {
     let catalog = jyt.place.under(folder, "catalog.json")
     let path = jyt.place.under(folder, name)
     stem_of(name) is .Some(_) && !(jyt.side.of(catalog) is .Some(side) && (path == catalog || path == side))
@@ -47,8 +47,24 @@ pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Us
     .Ok(Beside { shared: jyt.users.Users.share(folder), files })
 }
 
+/// The same for a folder in a commit. `names` are those of its files, and `files` has where the content of each is on
+/// this disk, or why it is not. If one could not be fetched, nobody knows what it says, and it can have any name.
+pub fn in_commit(commit: jyt.commit.Commit, folder: str, names: Vec<str>, files: Vec<Result<str, str>>) -> Result<Beside, str> needs { std.sys.Fs } {
+    let out: Vec<Own> = []
+    for i in 0..names.len() {
+        if files[i] is .Err(why) && commit.at(jyt.place.under(folder, names[i])) is .File { return .Err(why.clone()) }
+        let says: Result<str, str> = match files[i] { .Ok(file) => said(file), .Err(why) => .Err(why.clone()) }
+        // Nobody but its authors can add a file to a commit
+        out.push(Own { name: names[i].clone(), says, owner: "" })
+    }
+    .Ok(Beside { shared: false, files: out })
+}
+
+/// The names of the files in a folder of a commit that can hold a schema
+pub fn names(commit: jyt.commit.Commit, folder: str) -> Vec<str> { [name.clone() for name in commit.names(folder) if counts(folder, name)] }
+
 /// What the schema in a file says as its address, as in `Own`
-pub fn said(file: str) -> Result<str, str> needs { std.sys.Fs } {
+priv fn said(file: str) -> Result<str, str> needs { std.sys.Fs } {
     try { .Ok(jyt.source.whole(.{ path: file.clone(), schema: true }) { t => .Ok(address_in(t)) }?) } catch { jyt.source.Fault { text } => .Err(text) }
 }
 

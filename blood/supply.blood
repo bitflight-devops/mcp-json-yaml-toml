@@ -115,7 +115,12 @@ priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, trie
     let .Some(commits) = s.commits else { return true }
     let .Some(commit) = s.known.commit(path) else { return true }
     let exact = jyt.place.version_of(commit.top)
-    let paths: Vec<str> = if fact is .Beside(_) { [jyt.place.under(path, name) for name in commit.names(path) if jyt.beside.counts(path, name)] } else { [path.clone()] }
+    let names: Vec<str> = []
+    let paths: Vec<str> = [path.clone()]
+    if fact is .Beside(_) {
+        names = jyt.beside.names(commit, path)
+        paths = [jyt.place.under(path, name) for name in names]
+    }
     let files: Vec<Result<str, str>> = []
     let missing: Vec<str> = []
     let lost: Option<str> = s.failed.lookup(exact)
@@ -130,7 +135,7 @@ priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, trie
     match fact {
         .Catalog(_) => s.known.give_catalog(path, read(files[0]) { file => try jyt.catalog.read(file, path) }),
         .Side(_) => s.known.give_side(path, read(files[0]) { file => try jyt.side.read(file, path) }),
-        .Beside(_) => s.known.give_beside(path, beside(commit, paths, files)),
+        .Beside(_) => s.known.give_beside(path, jyt.beside.in_commit(commit, path, names, files)),
         _ => s.known.give_text(path, files[0].clone()),
     }
     true
@@ -141,19 +146,6 @@ priv fn read<T>(file: Result<str, str>, use: (str) -> Result<T, jyt.source.Fault
         .Ok(at) => match use(at) { .Ok(holds) => .Holds(holds), .Err(fault) => .Broken(fault.text) },
         .Err(why) => .Broken(why.clone()),
     }
-}
-
-/// Nobody but its authors can add a file to a commit. If one of its files could not be fetched, nobody knows what it
-/// says, and it can have any name
-priv fn beside(commit: jyt.commit.Commit, paths: Vec<str>, files: Vec<Result<str, str>>) -> Result<jyt.beside.Beside, str> needs { std.sys.Fs } {
-    let out: Vec<jyt.beside.Own> = []
-    for i in 0..paths.len() {
-        if files[i] is .Err(why) && commit.at(paths[i]) is .File { return .Err(why.clone()) }
-        let says: Result<str, str> = match files[i] { .Ok(file) => jyt.beside.said(file), .Err(why) => .Err(why.clone()) }
-        let parts = paths[i][commit.top.len()..paths[i].len()].clone().split("/")
-        out.push(.{ name: jyt.place.decoded(parts[parts.len() - 1]), says, owner: "" })
-    }
-    .Ok(.{ shared: false, files: out })
 }
 
 priv fn Supply.order(mut s: Supply, fact: jyt.choice.Fact, version: jyt.place.Version, known: Option<jyt.commit.Commit>, paths: Vec<str>) {
