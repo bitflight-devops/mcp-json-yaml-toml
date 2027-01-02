@@ -1,0 +1,41 @@
+name: Platform Tests
+
+on:
+  workflow_call:
+  workflow_dispatch: # For a branch, before its merge
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: End-to-end
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: "3.15"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Build the wheel with jyt-core
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+
+      - name: Install the server from its wheel, as users get it
+        shell: bash
+        run: |
+          uv tool install dist/*.whl
+          echo "MCP_SERVER_DIR=$(uv tool dir --bin)" >> "$GITHUB_ENV"
+
+      - name: Run end-to-end tests
+        timeout-minutes: 10
+        run: uv run pytest -m e2e --no-cov
