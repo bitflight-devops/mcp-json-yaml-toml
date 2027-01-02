@@ -62,7 +62,7 @@ priv fn parse(text: [u8]) -> yaml.Doc fails { yaml.Error } {
     yaml.Doc.parse(text, yaml.Options { documents: .Stream, max_input_bytes: text.len, max_nodes: MOST_NODES, max_decoded_bytes: std.num.max(text.len * 2, 1024) })?
 }
 
-priv fn fault_of(text: [u8]) -> Option<yaml.Error> { try { let _ = parse(text)?; .None } catch { yaml.Error { kind, line, col, offset, msg } => .Some(yaml.Error { kind, line, col, offset, msg }) } }
+priv fn fault_of(text: [u8]) -> Option<yaml.Error> { try { let _ = parse(text)?; .None } catch { e => .Some(e) } }
 
 /// Whether the line of a fault starts further left than the bracket or the text in quotes around it allows
 priv fn is_outside(e: yaml.Error) -> bool { e.msg.ends_with("not indented enough") }
@@ -154,7 +154,7 @@ priv fn tree(text: [u8], mut fixed: std.bytes.Bytes, mut outside: Vec<u64>) -> y
             let l = jyt.tape.Lines.new()
             outside = [l.at(text, at).to_u64() for at in starts]
             return doc
-        } catch { yaml.Error { kind, line, col, offset, msg } => yaml.Error { kind, line, col, offset, msg } }
+        } catch { e => e }
         if e.kind is .NodeLimit { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_NODES keys and values" } }
         let at = in_file(starts, now, e.offset)
         if !is_outside(e) || starts.contains(at) || left < now.len {

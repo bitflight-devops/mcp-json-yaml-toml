@@ -225,10 +225,10 @@ priv fn below(mut r: Run, s: jyt.rules.Schema, nodes: Vec<Held>, object: bool, n
     out
 }
 
-/// The types that a schema takes, if it has no other rule. A whole number is a number too
+/// The types that a schema takes, if it has no other rule
 priv fn only_types(s: jyt.rules.Schema, n: u32) -> Option<u8> {
     let steps = s.steps_of(n)
-    if steps.len == 1 && steps[0].rule is .Type(bits) { .Some(if bits & jyt.rules.NUMBER != 0 { bits | jyt.rules.INTEGER } else { bits }) } else { .None }
+    if steps.len == 1 && steps[0].rule is .Type(bits) { .Some(common(bits, ALL_TYPES)) } else { .None }
 }
 
 /// The types that one schema takes of these

@@ -141,7 +141,7 @@ pub fn repeats(t: jyt.tape.Tape, list: u64, mut left: u64) -> Repeats {
     }
     items.sort()
     let found: Option<(u64, u64)> = .None
-    for k in 1..std.num.max(items.len(), 1) {
+    for k in 1..items.len() {
         let j = k
         while j > 0 && items[j - 1].0 == items[k].0 {
             j -= 1
