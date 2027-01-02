@@ -18,7 +18,7 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
 
 4. **Give** each file its schema.
 
-   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects share it, save it in the `.schemas` folder of the repository that holds their schemas instead, with an entry in the `catalog.json` there. Keep it in one file, because the server does not find a second schema file next to it that it links to.
+   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects share it, save it in the `.schemas` folder of the repository that holds their schemas instead, with an entry in the `catalog.json` there. Keep it in one file, because the server does not follow a link from a schema to a file next to it.
 
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
