@@ -73,6 +73,6 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
    }
    ```
 
-5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, has no schema, or has one that cannot be loaded from here.
+5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, has no schema because the user wants none, or has one that cannot be loaded from here.
 
 Leave the data as it is. Tell the user what you wrote and where, which files break their schema and how, which have no schema, which schemas could not be loaded and why, and to commit the changes.
