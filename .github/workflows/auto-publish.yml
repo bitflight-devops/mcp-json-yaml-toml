@@ -204,8 +204,8 @@ jobs:
           pattern: package-*
           path: dist
 
-      # A run that failed can have left refs for this commit. Nobody uses them before the tag exists,
-      # so --force replaces them.
+      # An earlier run can have left refs for this commit, and people use them if it was released.
+      # The program there is from the same source, so --force can replace it.
       - name: Push jyt-core to where hatch_build.py looks for it
         env:
           GH_TOKEN: ${{ github.token }}
