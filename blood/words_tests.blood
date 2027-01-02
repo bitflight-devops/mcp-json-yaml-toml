@@ -480,7 +480,7 @@ test "names are only counted exactly if all of them were read" {
 }
 
 /// A schema that asks for the schema `name` many times
-priv fn linked(name: str) -> str { "{\"allOf\": [${std.text.join(["{\"$$ref\": \"#/$name\"}" for _ in 0..200], ", ")}]}" }
+priv fn linked(name: str, rule: str = "allOf", times: u64 = 200) -> str { "{\"$rule\": [${std.text.join(["{\"$$ref\": \"#/$name\"}" for _ in 0..times], ", ")}]}" }
 
 test "the sentences about a file have a limit, and say less behind it" {
     let schema = "{\"a\": ${linked("b")}, \"b\": ${linked("c")}, \"c\": ${linked("d")}, \"d\": {\"type\": \"string\"}, \"properties\": {\"m\": {\"type\": \"string\"}, \"n\": {\"not\": {\"$$ref\": \"#/a\"}}, \"o\": {\"type\": \"string\"}, \"p\": ${closed("\"properties\": {\"q\": {}}")}, \"r\": {\"required\": [\"s\"]}}}"
@@ -497,4 +497,47 @@ test "the sentences about a file have a limit, and say less behind it" {
         "Line 1: .o is 1, and the schema takes a string.",
         "Line 1: .p.x is not allowed by the schema, which takes only \"q\".",
     ]
+}
+
+/// The sentences about these names when no steps are left
+priv fn no_steps_for(names: [str]) -> str { std.text.join(["Line 1: .$name does not fit the schema, and the check took too many steps to say why." for name in names], "\n") }
+
+test "behind the limit, a value that is refused for what it holds is not said to have a name that is not allowed" {
+    let schema = "{\"a\": ${linked("b")}, \"b\": ${linked("c")}, \"c\": ${linked("d")}, \"d\": {\"type\": \"string\"}, \"properties\": {\"n\": {\"not\": {\"$$ref\": \"#/a\"}}, \"y\": RULE, \"z\": RULE}, \"required\": [\"z\"]}"
+    let data = "{\"n\": \"x\", \"y\": {\"b\": 1}, \"z\": {\"b\": 1}}"
+    for rule in ["{\"dependentSchemas\": {\"b\": false}}", "{\"if\": {\"required\": [\"b\"]}, \"then\": false}"] {
+        assert std.text.join(said(schema.replace("RULE", rule), data)?, "\n") == no_steps_for(["n", "y", "z"])
+    }
+    // These are refused whatever they hold
+    assert std.text.join(said(schema.replace("RULE", "false"), data)?, "\n") == "${no_steps_for(["n"])}\nThe file has \"y\" and \"z\", which the schema does not allow."
+}
+
+test "a value that is refused for what it holds is not said to have a name that is not allowed" {
+    for (rule, want) in [
+        ("{\"dependentSchemas\": {\"b\": false}}", "has \"b\", which the schema does not take here."),
+        ("{\"dependentSchemas\": {\"b\": {\"$$ref\": \"#/no\"}}}", "has \"b\", which the schema does not take here."),
+        ("{\"dependentSchemas\": {\"b\": {\"allOf\": [false]}}}", "has \"b\", which the schema does not take here."),
+        ("{\"if\": {\"required\": [\"b\"]}, \"then\": false}", "is an object of a form that the schema does not take."),
+        ("{\"if\": {\"required\": [\"c\"]}, \"else\": false}", "is an object of a form that the schema does not take."),
+    ] {
+        let schema = "{\"no\": false, \"properties\": {\"y\": $rule, \"z\": $rule}, \"required\": [\"z\"]}"
+        assert std.text.join(said(schema, "{\"y\": {\"b\": 1}, \"z\": {\"b\": 1}}")?, "\n") == "Line 1: .y $want\nLine 1: .z $want"
+    }
+}
+
+test "every search for the words of a sentence takes from the same steps" {
+    for (rule, times, last, not, value, want) in [
+        // The words have the text of the pattern
+        ("allOf", 200u64, "{\"pattern\": \"${"x|".repeat(1_000)}\"}", "{\"$$ref\": \"#/a\"}", "\"x\"", "and the schema takes anything but a string that matches "),
+        // All forms have to be about objects
+        ("anyOf", 2_100, needing("q"), "{\"$$ref\": \"#/a\"}", "\"x\"", ".n is \"x\", and the schema takes an object."),
+        // Only the last form names what the value must not have
+        ("anyOf", 2_100, "{\"minProperties\": 1}", "{\"anyOf\": [{\"$$ref\": \"#/a\"}, ${needing("q")}]}", "{\"q\": 1}", ".n has \"q\", which the schema does not take here."),
+    ] {
+        for links in [2u64, times] {
+            let schema = "{\"a\": ${linked("b", rule, links)}, \"b\": ${linked("c", rule, links)}, \"c\": $last, \"properties\": {\"n\": {\"not\": $not}, \"o\": {\"type\": \"string\"}}}"
+            let text = std.text.join(said(schema, "{\"n\": $value, \"o\": 1}")?, "\n")
+            if links == times { assert text == no_steps_for(["n", "o"]) } else { assert text.contains(want) && text.ends_with("\nLine 1: .o is 1, and the schema takes a string.") }
+        }
+    }
 }

@@ -396,7 +396,7 @@ test "a linked schema that is no correct schema is a part that was not checked" 
 
 test "a part of the schema that cannot be used is a gap, and a value that JSON has no type for is none" {
     let schema = "{\"properties\": {\"a\": {\"$$ref\": \"#/nowhere\"}, \"b\": {\"type\": \"string\"}, \"c\": {\"minimum\": 0}}, \"unevaluatedProperties\": false}"
-    for (text, gap) in [("b: x\n", false), ("b: !t x\n", false), ("b: !t x\nc: .nan\n", false), ("a: 1\n", true), ("a: 1\nb: !t x\n", true), ("b: 1\n", false)] {
+    for (text, gap) in [("b: x\n", false), ("b: !t x\n", false), ("b: !t x\nc: .nan\n", false), ("a: 1\n", true), ("a: 1\nb: !t x\n", true), ("b: 1\n", false), ("b: x\n{{ key }}: 1\n", false)] {
         assert checked("/a.yaml", text, schema)?.gap == gap
     }
     assert !checked("/a.toml", "b = 2020-01-01\n", schema)?.gap

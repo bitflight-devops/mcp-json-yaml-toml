@@ -71,6 +71,38 @@ test "a tag leaves every rule open that looks at the value" {
     assert says_in("yaml", "false", "!x 1") == "invalid\nThe file is not allowed by the schema."
 }
 
+test "a key that is a list or an object leaves every rule open that asks for its name" {
+    let open = "not checked\n? The file was not fully checked: one of its keys is an object or a list, and only the program that reads the file knows its name."
+    for rule in [
+        r#""required": ["b"]"#, r#""required": ["[...]"]"#, r#""properties": {"b": false}"#, r#""properties": {"[...]": {"type": "string"}}"#, r#""patternProperties": {"b": false}"#,
+        r#""properties": {"b": true}, "additionalProperties": false"#, r#""patternProperties": {"b": true}, "additionalProperties": {"type": "string"}"#, r#""properties": {"b": true}, "unevaluatedProperties": false"#, r#""propertyNames": {"maxLength": 3}"#,
+        r#""dependentRequired": {"b": ["c"]}"#, r#""dependentSchemas": {"b": false}"#, r#""const": {"[...]": 1}"#, r#""enum": [5, {"b": 1}]"#, r#""not": {"required": ["[...]"]}"#, r#""if": {"required": ["b"]}, "then": false"#,
+    ] {
+        let said = says_in("yaml", "{$rule}", "? [a]\n: 1")
+        assert "$rule: ${if said.starts_with(open) { open } else { said }}" == "$rule: $open"
+    }
+    // Two of them can have different names
+    assert says_in("yaml", r#"{"uniqueItems": true}"#, "- ? [a]\n  : 1\n- ? [b]\n  : 1").starts_with("not checked\n? ")
+    // What is wrong beside it is still found
+    let rule = r#"{"properties": {"image": {"type": "string"}}}"#
+    assert says_in("yaml", rule, "image: 5\n{{ key }}: 1") == "${open.replace("not checked", "invalid\nLine 1: .image is 5, and the schema takes a string.")}"
+}
+
+test "what is so whatever the name of a key is stays decided" {
+    for (rule, data, want) in [
+        (r#""type": "object", "maxProperties": 1"#, "{{ key }}: 1", "valid"),
+        (r#""required": ["b"], "propertyNames": true"#, "b: 1\n{{ key }}: 1", "valid"),
+        (r#""type": "string""#, "{{ key }}: 1", "invalid\nThe file is an object, and the schema takes a string."),
+        (r#""const": 5"#, "{{ key }}: 1", "invalid\nThe file is an object, and the schema takes 5."),
+        (r#""minProperties": 2"#, "{{ key }}: 1", "invalid\nThe file is an object with 1 name, and the schema takes an object with at least 2 names."),
+        (r#""properties": {"image": {"type": "string"}}"#, "image: {{ name }}", "invalid\nLine 1: .image is an object, and the schema takes a string."),
+        // No rule is about one name only
+        (r#""additionalProperties": {"type": "string"}"#, "{{ key }}: 1", "invalid\n.[\"{...}\"] is 1, and the schema takes a string."),
+        // A name that only looks like such a key
+        (r#""properties": {"[...]": {"type": "string"}}, "required": ["[...]"]"#, "'[...]': 1", "invalid\nLine 1: .[\"[...]\"] is 1, and the schema takes a string."),
+    ] { assert says_in("yaml", "{$rule}", data) == want }
+}
+
 test "a value with a date or tag in it is equal to nothing for sure, and different from some" {
     let open = "not checked\n? Line 1: .v[1] was not fully checked: it is a date or time without quotes, and JSON has no type for that."
     assert says_in("toml", r#"{"const": [1, "a"]}"#, "[1, 2020-01-01]") == open
