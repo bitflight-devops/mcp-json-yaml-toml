@@ -149,7 +149,7 @@ We also let the program read all 23,492 YAML files that we had. `yq` reads 9 of 
 
 Then we broke the program in 16 places on purpose. Its tests noticed each one.
 
-On 2 January 2027 we moved from Blood 0.0.29 to 0.0.30 and did not compare the files again, because both versions make the same program from our code. On Linux on x86_64, the two programs are the same byte for byte. For Linux on ARM, for both kinds of Mac, and for Windows, we compared the LLVM IR that Blood makes before Clang compiles it. It is the same too, except that the Windows one names the version of Blood.
+On 2 January 2027 we moved from Blood 0.0.29 to 0.0.30 and did not compare the files again, because the new compiler makes the same code from ours. The two programs for Linux on x86_64 are the same byte for byte. For Linux on ARM, for both kinds of Mac, and for Windows, we compared the LLVM IR, from which LLVM makes the program, and it is the same. The program for Windows also names the version of Blood.
 
 ### What differs from the Python outline
 
@@ -197,7 +197,7 @@ We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh
 
 ## What we do not know
 
-- **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, [the comparison with other readers](#how-we-know-that-the-outlines-are-right) found no line that is wrong. Nothing takes over from a program that fails, so each part needs such a proof, and a new version of Blood needs it again.
+- **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, [the comparison with other readers](#how-we-know-that-the-outlines-are-right) found no line that is wrong. Nothing takes over from a program that fails, so each part needs such a proof. A new version of Blood needs it again if it makes another program from our code.
 - **Whether we write the validator or take one.** All of them are too new to trust without our own tests.
-- **How much each release of Blood breaks.** It promises no compatibility before 1.0. We pin the compiler by its SHA-256 and choose when to move. The move from 0.0.29 to 0.0.30 needed no change to our code.
+- **How much each release of Blood breaks.** It promises no compatibility before 1.0. We pin the compiler by its SHA-256 and choose when to move.
 - **How the outline does on other data.** The times come from one kind of record.
