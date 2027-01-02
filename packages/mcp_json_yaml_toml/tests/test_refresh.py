@@ -608,6 +608,58 @@ def test_refresh_when_it_follows_another_then_a_tag_that_moved_since_is_new(
     assert refresh()["unchanged"] == 1
 
 
+def by_a_shared_catalog(shop: Path) -> None:
+    extend(shop, V2)
+
+
+def by_its_address(shop: Path) -> None:
+    in_the_file(shop, ORDER)
+
+
+def by_an_added_catalog(_: Path) -> None:
+    add_catalog()
+
+
+@pytest.mark.parametrize(
+    "choose", [by_a_shared_catalog, by_its_address, by_an_added_catalog]
+)
+def test_refresh_when_a_check_came_before_the_release_then_the_next_check_uses_it(
+    host: GitHost, shop: Path, web: Web, choose: Callable[[Path], None]
+) -> None:
+    choose(shop)
+    too_early = validate(shop)
+    host.publish("orders", ORDERS, "v2")
+    web.texts |= {
+        CATALOG: catalog(entry("Order", ORDER, "a.json")),
+        ORDER: id_is("string"),
+    }
+
+    refresh()
+
+    assert too_early["schema_check"] == "not checked"
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+def test_refresh_when_an_earlier_check_hears_of_its_failure_meanwhile_then_the_next_one_asks(
+    shop: Path, web: Web
+) -> None:
+    web.texts[RETURN] = id_is("string")
+    in_the_call(shop, RETURN)
+    asked, released = threading.Event(), threading.Event()
+    web.first[ORDER] = lambda: (asked.set(), released.wait(20))
+    with ThreadPoolExecutor() as executor:
+        too_early = executor.submit(in_the_call, shop, ORDER)
+        asked.wait(20)
+        del web.first[ORDER]
+        web.texts[ORDER] = id_is("boolean")
+        web.first[RETURN] = lambda: (released.set(), too_early.result(20))
+
+        refresh()
+
+    assert too_early.result()["schema_check"] == "not checked"
+    assert in_the_call(shop, ORDER)["schema_message"] == breaks("boolean")
+
+
 def test_refresh_when_a_repository_failed_a_moment_ago_then_it_is_asked_again(
     host: GitHost, shop: Path, web: Web
 ) -> None:
