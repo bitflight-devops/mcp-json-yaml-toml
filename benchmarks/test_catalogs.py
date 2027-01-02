@@ -53,17 +53,17 @@ def build_shop_catalog(order: str) -> dict[str, Any]:
     return {"schemas": [*others, entry("Order", order, "data/orders/*")]}
 
 
-class Catalog(Protocol):
-    """A catalog that the shop uses. Its host does not have it at first.
+class ShopCatalog(Protocol):
+    """A catalog that the shop uses. At first, its host does not have what the shop asks for.
 
     Attributes:
-        refusal: The part of the host's answer that a check repeats then.
+        refusal: What the message of a check contains then.
     """
 
     refusal: str
 
     def publish(self) -> str:
-        """Let the host have the catalog, and return the address of the shop's schema."""
+        """Let the host have it, and return the address of the shop's schema."""
 
     def times_asked(self) -> int:
         """Count the requests that the host got."""
@@ -92,7 +92,7 @@ class AddedCatalog:
 
 
 class SharedCatalog:
-    """A catalog in Git that the shop extends. What its host does not have is the tag."""
+    """A catalog in Git that the shop extends. At first, its host does not have the tag."""
 
     refusal = "couldn't find remote ref v9"
 
@@ -118,7 +118,8 @@ class SharedCatalog:
 def nothing_saved(
     tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Start a server that has nothing saved, and whose time limits keep the numbers stable."""
+    """Start a server with nothing saved, and change the settings that a result could depend on."""
+    # A Git hook names its repository in these, and a benchmark could write into that one
     for name in REPOSITORY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     start_manager(tmp_path, mocker)
@@ -149,7 +150,7 @@ def catalog(
     tmp_path: Path,
     mocker: MockerFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> Generator[Catalog]:
+) -> Generator[ShopCatalog]:
     """Let the shop use a catalog, and start a host for it.
 
     Yields:
@@ -167,7 +168,7 @@ def catalog(
 
 
 def test_check_with_saved_catalog(
-    benchmark: BenchmarkFixture, shop: Path, catalog: Catalog
+    benchmark: BenchmarkFixture, shop: Path, catalog: ShopCatalog
 ) -> None:
     """Check a file when the catalog and the schema that it names are saved."""
     schema = catalog.publish()
@@ -182,7 +183,7 @@ def test_check_with_saved_catalog(
 
 
 def test_check_after_catalog_failed(
-    benchmark: BenchmarkFixture, shop: Path, catalog: Catalog
+    benchmark: BenchmarkFixture, shop: Path, catalog: ShopCatalog
 ) -> None:
     """Check a file less than a minute after its catalog failed, without a new request."""
     validate(shop)
@@ -195,7 +196,7 @@ def test_check_after_catalog_failed(
 
 
 def test_first_check_after_refresh_when_catalog_fails_again(
-    benchmark: BenchmarkFixture, shop: Path, catalog: Catalog
+    benchmark: BenchmarkFixture, shop: Path, catalog: ShopCatalog
 ) -> None:
     """Check a file when a refresh lets the server ask for its failed catalog again.
 
