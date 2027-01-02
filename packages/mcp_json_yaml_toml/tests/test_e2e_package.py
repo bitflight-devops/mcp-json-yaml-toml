@@ -6,6 +6,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -31,6 +33,15 @@ STARTS = {
     "macosx_15_0_arm64": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
     "win_amd64": b"MZ" + bytes(58) + b"\x40\x00\x00\x00PE\0\0\x64\x86",
 }
+
+
+class LoginNeeded(BaseHTTPRequestHandler):
+    """Answers each request like a private repository."""
+
+    def do_GET(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="Git"')
+        self.end_headers()
 
 
 def git(folder: Path, *arguments: str, given: bytes = b"") -> str:
@@ -206,6 +217,52 @@ def test_package_when_a_fork_has_the_commit_of_a_release_then_has_its_program(
     git(tmp_path, "clone", "-q", project.as_uri(), str(fork))
 
     assert built_program(project, clone(fork, "v7.9.0")) == STARTS[system]
+
+
+def test_package_when_only_a_full_copy_answers_then_has_its_program(
+    project: Path, system: str, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    copy = tmp_path / "copy"
+    git(tmp_path, "clone", "-q", "--mirror", project.as_uri(), str(copy))
+    project.rename(project.with_name("moved"))
+
+    assert built_program(project, clone(copy, "v7.9.0")) == STARTS[system]
+
+
+def test_package_when_a_copy_no_longer_answers_then_has_the_program_of_the_project(
+    project: Path, system: str, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    copy = tmp_path / "copy"
+    git(tmp_path, "clone", "-q", "--mirror", project.as_uri(), str(copy))
+    source = clone(copy, "v7.9.0")
+    copy.rename(tmp_path / "moved")
+
+    assert built_program(project, source) == STARTS[system]
+
+
+def test_package_when_a_copy_needs_a_login_then_asks_nobody_for_it(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = tmp_path / "window.sh"
+    window.write_text(f"#!/bin/sh\ntouch '{tmp_path.as_posix()}/asked'\n")
+    window.chmod(0o755)
+    monkeypatch.delenv("GIT_ASKPASS", raising=False)
+    monkeypatch.delenv("GIT_TERMINAL_PROMPT", raising=False)
+    source = clone(project, "v7.9.0")
+    with ThreadingHTTPServer(("127.0.0.1", 0), LoginNeeded) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        copy = f"http://127.0.0.1:{server.server_port}/copy"
+        git(source, "remote", "set-url", "origin", copy)
+
+        settings = {"SSH_ASKPASS": str(window), "no_proxy": "127.0.0.1", "LC_ALL": "C"}
+        result = build(project, source, **settings)
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert "terminal prompts disabled" in result.stderr
+    assert not (tmp_path / "asked").exists()
 
 
 def test_package_when_a_fork_has_a_release_of_the_same_number_then_has_no_program(

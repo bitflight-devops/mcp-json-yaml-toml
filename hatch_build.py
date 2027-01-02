@@ -72,6 +72,8 @@ def find_kept(root: Path) -> list[Path]:
         # Without --git-dir, Git could answer for the repository that a commit hook runs in
         answer = subprocess.run(
             [git, f"--git-dir={repository}", *question],
+            # Nobody expects a build to ask for a login
+            env={"GIT_ASKPASS": ""} | os.environ | {"GIT_TERMINAL_PROMPT": "0"},
             stdout=subprocess.PIPE,
             check=check,
         )
@@ -81,16 +83,20 @@ def find_kept(root: Path) -> list[Path]:
     if ask("symbolic-ref", "--quiet", "HEAD", check=False):
         return []
     commit = ask("rev-parse", "HEAD").decode().strip()
-    kept = ask("ls-remote", PROJECT, f"refs/jyt-core/{commit}/*").decode()
-    for ref in kept.split()[1::2]:
-        if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
-            ask("fetch", "--quiet", PROJECT, ref)
-            folder = mkdtemp()
-            atexit.register(shutil.rmtree, folder)
-            program = Path(folder, "jyt-core.exe" if os.name == "nt" else "jyt-core")
-            program.write_bytes(ask("cat-file", "blob", f"FETCH_HEAD:{program.name}"))
-            program.chmod(0o755)
-            return [program]
+    # A company can have a copy of the repository, and block GitHub
+    for remote in ("origin", PROJECT):
+        question = ("ls-remote", remote, f"refs/jyt-core/{commit}/*")
+        kept = ask(*question, check=remote == PROJECT).decode()
+        for ref in kept.split()[1::2]:
+            if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
+                ask("fetch", "--quiet", remote, ref)
+                folder = mkdtemp()
+                atexit.register(shutil.rmtree, folder)
+                name = "jyt-core.exe" if os.name == "nt" else "jyt-core"
+                program = Path(folder, name)
+                program.write_bytes(ask("cat-file", "blob", f"FETCH_HEAD:{name}"))
+                program.chmod(0o755)
+                return [program]
     return []
 
 
