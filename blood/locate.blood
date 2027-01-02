@@ -129,7 +129,7 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
 /// so there the name counts, apart from `schema`, which says nothing.
 priv fn beside(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
     let folder = jyt.place.above(known.at(catalog)?.real) ?? ""
-    let beside = match known.beside(folder)? { .Err(why) => { return .Some(.Unclear("$why, and could have this schema")) }, .Ok(beside) => beside.clone() }
+    let beside = match known.beside(folder)? { .Err(why) => { return .Some(.Unclear("$why, and it could have this schema beside $catalog")) }, .Ok(beside) => beside.clone() }
     let identity = place.identity()
     let whole = place.address().split("?")[0].replace(":", "/").split("/")
     let name = jyt.place.decoded(whole[whole.len() - 1])

@@ -97,6 +97,17 @@ test "a file that cannot be read counts for the addresses that it is named like"
     }
 }
 
+test "nobody looks for an address further away than a folder that cannot be listed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        beside([("s.json", r#"{"$id": "https://h/s.json"}"#)])?
+        put("/p/a/x.json", r#"{"$schema": "https://h/s.json"}"#)?
+        put("/p/a/.schemas/config.json", "{}")?
+        assert file_of(search(["/p/a/x.json"])?.first) == "/p/.schemas/s.json"
+        std.sys.Fs.symlink("/gone/list.json", "/p/a/.schemas/catalog.json")?
+        assert search(["/p/a/x.json"])?.answers == "https://h/s.json by /p/a/x.json: the folder /gone cannot be listed, and it could have this schema beside /p/a/.schemas/catalog.json"
+    }
+}
+
 test "the nearest file with an address counts, and two at one distance do not" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         let same = r#"{"$id": "https://h/s.json"}"#
