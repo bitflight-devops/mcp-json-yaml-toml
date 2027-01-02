@@ -57,6 +57,18 @@ pub fn Place.address(p: Place) -> str {
     }
 }
 
+/// One text for all addresses of one schema. A project can write `http` where the schema says `https`, and
+/// SchemaStore.org serves the same files from two hosts, with and without `.json`.
+pub fn Place.identity(p: Place) -> str {
+    let address = secure(p.address())
+    for host in ["https://www.schemastore.org/", "https://json.schemastore.org/"] {
+        if !address.starts_with(host) { continue }
+        let name = address[host.len()..address.len()]
+        return "https://json.schemastore.org/${std.text.strip_suffix(name, ".json") ?? name.clone()}"
+    }
+    address
+}
+
 /// A web address as `https`, also if it is written with `http`
 pub fn secure(address: str) -> str { if address.starts_with("http://") { "https://${address[7..address.len()]}" } else { address.clone() } }
 

@@ -10,6 +10,8 @@ pub enum Fact {
     Catalog(str)
     /// The side file with this path
     Side(str)
+    /// The schema files beside the catalog with this path
+    Beside(str)
     /// The file with the text of a web address
     Text(str)
 }
@@ -46,10 +48,11 @@ pub struct Facts {
     priv folders: Map<str, Folder>
     priv catalogs: Map<str, Result<Option<jyt.catalog.Catalog>, str>>
     priv sides: Map<str, Result<Option<jyt.side.Side>, str>>
+    priv beside: Map<str, Result<jyt.beside.Beside, str>>
     priv texts: Map<str, Result<str, str>>
 }
 
-pub fn Facts.new(home: Option<str>) -> Facts { Facts { home: home.clone(), at: Map.new(), folders: Map.new(), catalogs: Map.new(), sides: Map.new(), texts: Map.new() } }
+pub fn Facts.new(home: Option<str>) -> Facts { Facts { home: home.clone(), at: Map.new(), folders: Map.new(), catalogs: Map.new(), sides: Map.new(), beside: Map.new(), texts: Map.new() } }
 
 pub fn Facts.give_at(mut f: Facts, path: str, move there: There) { f.at.insert(path.clone(), move there) }
 
@@ -60,6 +63,9 @@ pub fn Facts.give_catalog(mut f: Facts, path: str, move catalog: Result<Option<j
 
 /// Nothing if there is no such file, or why it cannot be read
 pub fn Facts.give_side(mut f: Facts, path: str, move side: Result<Option<jyt.side.Side>, str>) { f.sides.insert(path.clone(), move side) }
+
+/// Or why nobody knows the files
+pub fn Facts.give_beside(mut f: Facts, catalog: str, move files: Result<jyt.beside.Beside, str>) { f.beside.insert(catalog.clone(), move files) }
 
 /// The file that holds the text, or why there is none
 pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) { f.texts.insert(address.clone(), move file) }
@@ -76,6 +82,7 @@ priv fn Facts.has(f: Facts, fact: Fact) -> bool {
         .Folder(path) => f.folders.contains(path),
         .Catalog(path) => f.catalogs.contains(path),
         .Side(path) => f.sides.contains(path),
+        .Beside(path) => f.beside.contains(path),
         .Text(address) => f.texts.contains(address),
     }
 }
@@ -97,6 +104,11 @@ pub fn Facts.catalog(f: Facts, path: str) -> view Result<Option<jyt.catalog.Cata
 
 pub fn Facts.side(f: Facts, path: str) -> view Result<Option<jyt.side.Side>, str> from { f } fails { Wants } {
     let .Some(found) = f.sides.get_view(path) else { fail Wants { facts: [.Side(path.clone())] } }
+    found
+}
+
+pub fn Facts.beside(f: Facts, catalog: str) -> view Result<jyt.beside.Beside, str> from { f } fails { Wants } {
+    let .Some(found) = f.beside.get_view(catalog) else { fail Wants { facts: [.Beside(catalog.clone())] } }
     found
 }
 

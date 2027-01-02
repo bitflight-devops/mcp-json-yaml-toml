@@ -1,0 +1,154 @@
+/// Schemas that a project finds by the address in them.
+namespace jyt.search
+
+/// A project with a catalog, and with these files beside it
+priv fn beside(files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("/p/.git/HEAD", "")?
+    put("/p/x.json", "{}")?
+    put("/p/.schemas/catalog.json", "{\"schemas\": []}")?
+    for (name, text) in files { put("/p/.schemas/$name", text)? }
+}
+
+/// Where the text of an address is: the name of a file beside the catalog, or the web. Or why it is not known
+priv fn found(address: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault } {
+    match search(["/p/x.json"], given: address.clone(), upto: .Choice)?.first.outcome {
+        .One { schema } => if schema.file.is_empty() { "web" } else { schema.file.replace("/p/.schemas/", "") },
+        .Unusable { why, .. } => why.clone(),
+        _ => "",
+    }
+}
+
+test "a file beside the catalog counts for the address in it, whoever names the address" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        beside([("a.json", r#"{"$id": "https://h/s.json"}"#), ("b.json", r#"{"$id": "urn:acme:port"}"#)])?
+        put("/p/.schemas/catalog.json", catalog([("https://h/s.json", "x.json")]))?
+        put("/p/y.json", r#"{"$schema": "urn:acme:port"}"#)?
+        let seen = search(["/p/x.json", "/p/y.json"])?
+        assert seen.answers == "https://h/s.json by /p/.schemas/catalog.json\nurn:acme:port by /p/y.json" && seen.asked == ""
+        assert file_of(seen.first) == "/p/.schemas/a.json"
+        assert found("https://h/s.json")? == "a.json" && found("urn:acme:port")? == "b.json"
+    }
+}
+
+test "two ways to write an address are equal" {
+    for (one, other, equal) in [
+        ("http://h/s.json", "https://h/s.json", true), ("https://H/s.json", "https://h/s.json#", true), ("https://h/S.json", "https://h/s.json", false),
+        ("https://h/s.json", "https://h/s", false), ("https://h/s.json?v=1", "https://h/s.json", false),
+        ("https://www.schemastore.org/s", "http://json.schemastore.org/s.json", true), ("https://www.schemastore.org/s.json", "https://json.schemastore.org/s", true),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+            beside([("a.json", "{\"$$id\": \"$one\"}")])?
+            assert "$one $other ${found(other)?}" == "$one $other ${if equal { "a.json" } else { "web" }}"
+            // Two entries with one address do not compete
+            put("/p/.schemas/catalog.json", catalog([(one.clone(), "x.json"), (other.clone(), "*.json")]))?
+            assert search(["/p/x.json"], upto: .Choice)?.first.outcome is .One { .. } == equal
+        }
+    }
+}
+
+test "a file counts by its ending and by its id, also with comments, or with the id of Draft 4" {
+    for (name, text, counts) in [
+        ("a.jsonc", "// A comment\n{\"$$id\": \"https://h/s.json\"}", true), ("a.v1.JSONSchema", r#"{"$id": "https://h/s.json"}"#, true),
+        ("a.txt", r#"{"$id": "https://h/s.json"}"#, false), ("d/a.json", r#"{"$id": "https://h/s.json"}"#, false),
+        ("a.json", r#"{"$schema": "http://json-schema.org/draft-04/schema#", "id": "https://h/s.json"}"#, true),
+        ("a.json", r#"{"$schema": "http://json-schema.org/draft-03/schema#", "$id": null, "id": "https://h/s.json"}"#, true),
+        ("a.json", r#"{"$schema": "http://json-schema.org/draft-07/schema#", "id": "https://h/s.json"}"#, false),
+        ("a.json", r#"{"$schema": "http://json-schema.org/draft-04/schema#", "$id": "https://h/t.json", "id": "https://h/s.json"}"#, false),
+        ("a.json", r#"{"properties": {"$id": "https://h/s.json"}}"#, false), ("a.json", r#"["https://h/s.json"]"#, false), ("a.json", r#"{"$id": "s.json"}"#, false),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+            beside([(name.clone(), text.clone())])?
+            assert "$name $text ${found("https://h/s.json")?}" == "$name $text ${if counts { name } else { "web" }}"
+        }
+    }
+}
+
+test "no catalog, side file, or folder is a schema" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        beside([("catalog.json", r#"{"schemas": [], "$id": "https://h/catalog.json"}"#), ("config.json", r#"{"$id": "https://h/config.json"}"#), ("s.json/t.json", "{}")])?
+        for name in ["catalog", "config", "s"] { assert "$name ${found("https://h/$name.json")?}" == "$name web" }
+    }
+}
+
+test "of several files with one address, the one that is named like it counts, or else the first by name" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        let same = r#"{"$id": "https://h/a%20s.json"}"#
+        beside([("b.json", same.clone()), ("a.json", same.clone()), ("Z.json", same.clone()), ("a s.jsonc", same.clone()), ("a s.json", same.clone())])?
+        for name in ["a s.json", "a s.jsonc", "Z.json", "a.json", "b.json"] {
+            assert found("https://h/a%20s.json")? == name
+            std.sys.Fs.remove("/p/.schemas/$name")?
+        }
+        beside([("s.json", r#"{"$id": "https://h/s.jsonc"}"#), ("s.jsonc", r#"{"$id": "https://h/s.jsonc"}"#)])?
+        assert found("https://h/s.jsonc")? == "s.jsonc"
+        beside([("port.json", r#"{"$id": "urn:acme:port"}"#), ("a.json", r#"{"$id": "urn:acme:port"}"#)])?
+        assert found("urn:acme:port")? == "port.json"
+    }
+}
+
+test "a file that cannot be read counts for the addresses that it is named like" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        beside([("s.v1.json", "{"), ("schema.json", ""), ("s.json", "{"), ("a.json", r#"{"$id": "https://h/s.json"}"#), ("b.json", r#"{"$id": "https://h/t.json"}"#)])?
+        std.sys.Fs.symlink("/p/gone", "/p/.schemas/u.json")?
+        let broken = "cannot be read, and could be this schema: "
+        assert found("https://h/s.json")? == "/p/.schemas/s.json ${broken}Line 1 cannot be read: expected more, because it ends inside an object."
+        assert found("https://h/s")? == found("https://h/s.json")?
+        assert found("https://h/u.json")? == "/p/.schemas/u.json ${broken}it cannot be opened"
+        assert found("https://h/t.json")? == "b.json" && found("https://h/schema.json")? == "web"
+    }
+}
+
+test "the nearest file with an address counts, and two at one distance do not" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        let same = r#"{"$id": "https://h/s.json"}"#
+        beside([("s.json", same.clone())])?
+        for name in ["a", "b", "c"] { holds("/p/$name", [], if name == "a" { r#"{"extends": ["../../b", "../../c", "../../b/.schemas/other.json"]}"# } else { "" })? }
+        put("/p/b/.schemas/other.json", "{\"schemas\": []}")?
+        put("/p/a/x.json", r#"{"$schema": "https://h/s.json"}"#)?
+        assert file_of(search(["/p/a/x.json"])?.first) == "/p/.schemas/s.json"
+        put("/p/b/.schemas/s.json", same)?
+        assert file_of(search(["/p/a/x.json"])?.first) == "/p/b/.schemas/s.json"
+        put("/p/c/.schemas/t.json", same)?
+        assert search(["/p/a/x.json"])?.answers == "https://h/s.json by /p/a/x.json: two catalogs at the same distance have this address: /p/b/.schemas/s.json and /p/c/.schemas/t.json"
+        // Somebody wrote a source for the address, so it counts before each of the two
+        put("/p/c/.schemas/config.json", r#"{"sources": {"https://h": "schemas"}}"#)?
+        put("/p/c/.schemas/schemas/s.json", "{}")?
+        assert file_of(search(["/p/a/x.json"])?.first) == "/p/c/.schemas/schemas/s.json"
+    }
+}
+
+test "nobody looks for an address further away than a side file that cannot be read" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        beside([("a.json", r#"{"$id": "urn:acme:port"}"#)])?
+        put("/p/a/x.json", r#"{"$schema": "urn:acme:port"}"#)?
+        put("/p/a/.schemas/config.json", "{}")?
+        assert file_of(search(["/p/a/x.json"])?.first) == "/p/.schemas/a.json"
+        put("/p/a/.schemas/config.json", "[]")?
+        assert search(["/p/a/x.json"])?.answers.starts_with("urn:acme:port by /p/a/x.json: it is no web address. No source and no readable JSON file has this address in /p/a/.schemas (Topic.NotRead /p/a/.schemas/config.json: ")
+    }
+}
+
+test "in a folder that all users share, a schema file of another user does not count" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        put("/p/.git/HEAD", "")?
+        put("/p/x.json", r#"{"$schema": "https://h/s.json"}"#)?
+        holds("/home/me", [("https://h/s.json", "y.json")], r#"{"extends": ["../../../tmp/list.json"]}"#)?
+        put("/p/y.json", "{}")?
+        put("/tmp/list.json", "{\"schemas\": []}")?
+        put("/tmp/s.json", r#"{"$id": "https://h/s.json"}"#)?
+        assert file_of(search(["/p/y.json"])?.first) == "/tmp/s.json"
+        let seen = search(["/p/y.json"], others: ["/tmp/s.json"])?
+        assert file_of(seen.first) == "" && seen.asked == "https://h/s.json"
+    }
+}
+
+test "without a file, an address leads to the web, or nowhere" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        beside([("t.json", r#"{"$id": "https://h/t.json"}"#)])?
+        put("/p/a/.schemas/config.json", "{}")?
+        put("/p/a/x.json", r#"{"$schema": "urn:acme:port"}"#)?
+        put("/p/a/y.json", r#"{"$schema": "https://h/s.json"}"#)?
+        let nowhere = "No source and no readable JSON file has this address in /p/a/.schemas, /p/.schemas"
+        assert search(["/p/a/x.json", "/p/a/y.json"], web: [("https://h/s.json", .Err("the server answered HTTP 404"))])?.answers == "urn:acme:port by /p/a/x.json: it is no web address. $nowhere
+https://h/s.json by /p/a/y.json: the server answered HTTP 404. $nowhere"
+    }
+}

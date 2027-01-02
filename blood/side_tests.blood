@@ -145,6 +145,9 @@ test "a key that means nothing has no effect, and is named without a login" {
         holds("/p/b", [("s.json", "**")])?
         put("/p/x.json", "{}")?
         assert search(["/p/x.json"])?.answers == "file:///p/b/.schemas/s.json by /p/b/.schemas/catalog.json through /p/.schemas/config.json (Topic.UnknownKeys /p/.schemas/config.json: $$.future, $$...., $$.extends[0].note)"
+        // Also if only the files beside the catalog count
+        put("/p/.schemas/a.json", r#"{"$id": "urn:a"}"#)?
+        assert search(["/p/x.json"], given: "urn:a")?.answers.starts_with("urn:a by  (Topic.UnknownKeys /p/.schemas/config.json: ")
     }
 }
 

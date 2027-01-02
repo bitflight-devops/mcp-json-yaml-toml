@@ -228,7 +228,7 @@ test "a download is asked for once, and a failed one is the answer of the files 
         for name in ["x2", "y", "y2", "z"] { put("/p/$name.json", "{}")? }
         let seen = search(["/p/x.json", "/p/y.json", "/p/x2.json", "/p/y2.json", "/p/z.json"], web: [("http://h/a.json", .Ok("{}")), ("http://h/b.json", .Err("the server answered HTTP 404")), ("http://h/c.json", .Ok("<html>"))])?
         assert seen.asked == "http://h/a.json http://h/b.json http://h/c.json"
-        let nowhere = "No source has this address in /p/.schemas"
+        let nowhere = "No source and no readable JSON file has this address in /p/.schemas"
         assert seen.answers == "http://h/a.json by /p/.schemas/catalog.json
 http://h/b.json by /p/.schemas/catalog.json: the server answered HTTP 404. $nowhere
 http://h/a.json by /p/.schemas/catalog.json
@@ -303,9 +303,9 @@ test "the values of a file do not decide what is asked for" {
             for name in ["beside", "s"] { put("/p/.schemas/$name.json", "{\"$$id\": \"http://h/$name.json\"}")? }
             put("/p/b/.schemas/catalog.json", catalog([("http://h/y.json", "y.json")]))?
             put("/home/me/.schemas/catalog.json", catalog([("http://h/home.json", "home.json")]))?
-            for name in ["y", "source", "home", "none"] { put("/p/$name.json", "{$values}")? }
+            for name in ["y", "beside", "source", "home", "none"] { put("/p/$name.json", "{$values}")? }
             put("/p/z.json", "{$values, \"$$schema\": \"http://h/z.json\"}")?
-            assert search(["/p/$name.json" for name in ["z", "y", "source", "home", "none", "x"]])?.asked == "http://h/z.json http://h/y.json http://h/home.json http://h/x.json"
+            assert search(["/p/$name.json" for name in ["z", "y", "beside", "source", "home", "none", "x"]])?.asked == "http://h/z.json http://h/y.json http://h/home.json http://h/x.json"
         }
     }
 }

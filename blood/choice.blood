@@ -47,6 +47,7 @@ priv fn assigned(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<jyt.s
     while walk.next(known, mut told)? {
         let layer: jyt.search.Layer = if walk.near().outside { .Computer } else { .Project }
         known.all([.Catalog(s.path.clone()) for s in walk.level if s.why.is_empty()])?
+        // By identity, because two entries can name one schema
         let fitting: Map<str, jyt.search.Schema> = Map.new()
         let closer: Map<str, jyt.search.Schema> = Map.new()
         for shelf in walk.level {
@@ -63,7 +64,7 @@ priv fn assigned(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<jyt.s
                 let schema = jyt.search.Schema { address: e.url.clone(), name: e.name.clone(), description: e.description.clone(), pattern: pattern.clone(), ..from.clone() }
                 let identity = e.url.clone()
                 let place: Option<jyt.place.Place> = try jyt.place.read(e.url, catalog.folder)
-                if place is .Some(place) { schema.address = place.address(); identity = place.address() }
+                if place is .Some(place) { schema.address = place.address(); identity = place.identity() }
                 if jyt.patterns.names_folder(pattern) && !closer.contains(identity) { closer.insert(identity.clone(), schema.clone()) }
                 if !fitting.contains(identity) { fitting.insert(identity, schema) }
             }

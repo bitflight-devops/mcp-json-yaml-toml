@@ -22,6 +22,7 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
                         .Folder(path) => known.give_folder(path, folder(path)),
                         .Catalog(path) => known.give_catalog(path, catalog(path)),
                         .Side(path) => known.give_side(path, side(path)),
+                        .Beside(path) => known.give_beside(path, jyt.beside.read(real(path))),
                         .Text(address) => {
                             if !open.contains(address) {
                                 if jyt.store.look(address) is .Some(saved) { known.give_text(address, saved.clone()); continue }

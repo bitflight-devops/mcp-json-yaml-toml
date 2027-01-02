@@ -121,8 +121,9 @@ def test_search_when_side_files_lead_to_schemas_then_they_are_found_on_each_syst
     (tmp_path / "work" / ".schemas" / "config.json").write_text(json.dumps(side))
     (project / ".git").mkdir(parents=True)
     (project / "x.json").write_text("{}")
-    assign(shared, "s.json")
-    (shared / ".schemas" / "s.json").write_text("{}")
+    assign(shared, "https://schemas.test/shared.json")
+    schema = {"$id": "https://schemas.test/shared.json"}
+    (shared / ".schemas" / "s.json").write_text(json.dumps(schema))
     (project / "a" / ".schemas").mkdir(parents=True)
     side = {"extends": ["../../b"]}
     (project / "a" / ".schemas" / "config.json").write_text(json.dumps(side))
@@ -135,3 +136,16 @@ def test_search_when_side_files_lead_to_schemas_then_they_are_found_on_each_syst
     assert files == [shared / ".schemas" / "s.json", tmp_path / "work" / "work.json"]
     assert "Nothing" in left_out["answer"]["outcome"]
     assert [note["topic"] for note in left_out["answer"]["notes"]] == ["LeftOut"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="the system has no such files")
+def test_search_when_a_pipe_is_beside_the_catalog_then_nothing_waits_for_it(
+    tmp_path: Path,
+) -> None:
+    assign(tmp_path, "urn:acme:pipe")
+    (tmp_path / "x.json").write_text("{}")
+    os.mkfifo(tmp_path / ".schemas" / "pipe.json")
+
+    [found] = search(tmp_path / "x.json")
+
+    assert found["Unusable"]["why"].endswith("could be this schema: it is no file")
