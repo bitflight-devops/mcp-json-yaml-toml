@@ -71,7 +71,7 @@ pub struct Fault {
 pub fn Fault.guessed(f: Fault) -> Option<u32> { if f.chosen is .Some(c) && (!c.only || c.typed == .Some(f.at)) { .Some(c.of) } else { .None } }
 
 /// A rule that cannot be decided for a value
-pub struct Doubt { pub at: u64, pub place: jyt.rules.Place, pub why: jyt.rules.Why, pub times: u64 }
+pub struct Doubt { pub at: u64, pub place: jyt.rules.Place, pub why: jyt.rules.Why }
 
 /// Values that are kept for one rule. The others are counted
 priv const SAME: u32 = 3
@@ -224,8 +224,8 @@ priv fn add_doubt(mut f: Found, t: jyt.tape.Tape, move doubt: Doubt) {
             f.doubts.push(move doubt)
             if kind != exact { f.kinds.insert(kind, Kind { count: SAME, last: f.doubts.len() - 1 }) }
         },
-        .Counted(i) => { f.doubts[i].times += 1 },
-        // Another link that failed for a reason that is there already
-        .Full => { if f.kinds.lookup(kind) is .Some(k) { f.doubts[k.last].times += 1 } else { f.more_doubts += 1 } },
+        .Counted(_) => {},
+        // Another link can have failed for a reason that is there already
+        .Full => { if !f.kinds.contains(kind) { f.more_doubts += 1 } },
     }
 }

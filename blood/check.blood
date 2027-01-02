@@ -168,7 +168,7 @@ priv fn fault(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, place:
 
 /// The only way to the answer `Unsure`
 priv fn doubt(mut r: Run, t: jyt.tape.Tape, at: u64, place: jyt.rules.Place, move why: jyt.rules.Why) -> Answer {
-    if r.mode is .Doubt | .Tell { work(mut r, FAULT); add_doubt(mut r.found, t, Doubt { at, place, why: move why, times: 1 }) }
+    if r.mode is .Doubt | .Tell { work(mut r, FAULT); add_doubt(mut r.found, t, Doubt { at, place, why: move why }) }
     .Unsure
 }
 
