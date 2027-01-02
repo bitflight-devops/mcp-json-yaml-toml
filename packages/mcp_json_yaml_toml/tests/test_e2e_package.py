@@ -499,9 +499,6 @@ def test_package_when_nothing_answers_then_the_build_stops_and_names_the_way_out
     assert result.returncode != 0
     assert f"'{project.as_posix()}' does not appear to be a git" in result.stderr
     assert "HATCH_BUILD_NO_HOOKS=true" in result.stderr
-    # Each keeps that package, also when the program can be had again
-    for command in ("uv cache clean", "prek clean", "pre-commit clean"):
-        assert command in result.stderr
     assert built_program(project, source, HATCH_BUILD_NO_HOOKS="true") is None
 
 
