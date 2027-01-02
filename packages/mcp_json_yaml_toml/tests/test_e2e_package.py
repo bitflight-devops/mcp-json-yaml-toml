@@ -351,7 +351,7 @@ def test_package_when_a_copy_no_longer_answers_then_has_the_program_of_the_proje
     assert built_program(project, source) == STARTS[system]
 
 
-def test_package_when_it_is_built_then_leaves_no_folder_that_names_the_repository(
+def test_package_when_it_is_built_then_leaves_no_folder_that_can_hold_a_login(
     project: Path, tmp_path: Path
 ) -> None:
     publish(project, *STARTS)
@@ -361,7 +361,6 @@ def test_package_when_it_is_built_then_leaves_no_folder_that_names_the_repositor
     places = dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary))
     assert build(project, clone(project, "v7.9.0"), **places).returncode == 0
 
-    # The address of a repository can hold a login
     assert not any(temporary.iterdir())
 
 
