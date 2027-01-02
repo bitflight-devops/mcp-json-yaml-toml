@@ -707,6 +707,7 @@ def write_when_read(pipe: Path, check: Future[dict[str, Any]]) -> IO[bytes]:
     pytest.fail(f"The check ended without a look at the saved copy: {check.result()}")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no named pipes")
 def test_refresh_when_a_check_just_heard_of_a_failure_then_it_still_says_why(
     shop: Path, manager: SchemaManager
 ) -> None:
