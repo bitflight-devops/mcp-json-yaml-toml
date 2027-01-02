@@ -1,9 +1,3 @@
 {
-  "prettier.requireConfig": true,
-  "prettier.configPath": ".prettierrc.json",
-  "prettier.proseWrap": "preserve",
-  "editor.formatOnSave": true,
-  "[markdown]": {
-    "editor.defaultFormatter": "esbenp.prettier-vscode"
-  }
+  "editor.formatOnSave": true
 }
