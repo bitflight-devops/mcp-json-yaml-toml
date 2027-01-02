@@ -128,8 +128,7 @@ function startServer(command) {
       return server.late ? TOO_SLOW : undefined;
     }
     if (!result || result.isError) return undefined;
-    return JSON.parse(result.content[0].text).hookSpecificOutput
-      ?.additionalContext;
+    return JSON.parse(result.content[0].text).hookSpecificOutput?.additionalContext;
   };
   return server;
 }
@@ -142,9 +141,7 @@ function getServer() {
     shared.server = command && startServer(command);
     return shared.server;
   }
-  return server.running && (server.answered || !server.late)
-    ? server
-    : undefined;
+  return server.running && (server.answered || !server.late) ? server : undefined;
 }
 
 export default function (agent) {
@@ -179,11 +176,7 @@ export default function (agent) {
 
     const server = getServer();
     if (!server) return undefined;
-    const report = await server.check(
-      { cwd: context.cwd, command },
-      start,
-      context.signal,
-    );
+    const report = await server.check({ cwd: context.cwd, command }, start, context.signal);
     if (!report) return undefined;
     return { content: [...event.content, { type: "text", text: report }] };
   });

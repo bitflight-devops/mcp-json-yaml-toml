@@ -103,7 +103,7 @@ Jobs run on push to main and on every pull request, also one that is stacked on 
 | `format`           | `ruff format --check`                                                                                                             |
 | `lint`             | `ruff check`, and no new private Python names                                                                                     |
 | `typecheck`        | `ty check packages/`, and for Windows and macOS `systems/`, `openssl.py`, and `certificates.py`                                   |
-| `lint-extra`       | markdownlint, prettier, shellcheck, shfmt                                                                                         |
+| `lint-extra`       | markdownlint, oxfmt, shellcheck, shfmt, and the syntax of JSON and YAML                                                           |
 | `bundle`           | The server starts from the MCPB bundle, with the package of this commit                                                           |
 | `blood`            | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, `test_outline.py`, and `test_e2e_package.py` |
 | `intel-mac`        | On an Intel Mac: end-to-end tests of the wheel that `intel-mac-wheel` built on another Mac                                        |

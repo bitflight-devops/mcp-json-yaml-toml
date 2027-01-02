@@ -2,7 +2,7 @@
 Package {
     name: "jyt"
     entry: "jyt.main"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     caps: [.Env, .Fs, .Stdio]
     test_caps: [.Clock, .Process, .Scheduler]
     deps: [Dep { name: "yaml", source: .Blood }, Dep { name: "toml", source: .Blood }, Dep { name: "regex", source: .Blood }]
