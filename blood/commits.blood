@@ -128,7 +128,7 @@ priv fn Commits.list(c: Commits, top: str) -> str { "${c.repository(top)}/${jyt.
 priv fn Commits.content(c: Commits, top: str, id: str, path: str) -> str {
     let ending = std.path.extension_in(.Posix, path) ?? ""
     if !std.bytes.of_str(ending).all({ b => std.text.is_ascii_alnum(b) }) { ending = "" }
-    "${c.repository(top)}/$id.$ending"
+    "${c.repository(top)}/${if ending.is_empty() { id } else { "$id.$ending" }}"
 }
 
 /// A file system can be unable to tell capital letters from small ones, and a name on it has to be short
