@@ -443,6 +443,8 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 
 The call ends after 50 seconds at most. `not_fetched` then also names each address whose server did not answer in that time, or was not asked yet. The next `refresh` starts with the oldest copies.
 
+After a failure, the server waits a minute before a check asks for that address again. `refresh` ends this wait, also for an address of which nothing is saved. The command `mcp-json-yaml-toml refresh` does not end it for a server that is running.
+
 ### `list`
 
 ```json
