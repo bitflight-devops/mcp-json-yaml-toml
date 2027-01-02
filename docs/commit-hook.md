@@ -28,7 +28,9 @@ prek update --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
 pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
 ```
 
-Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build takes it from the package of the same release. It asks the package index that your `uv` or `pip` uses, which is PyPI unless you set another one. If the index does not have the release, the runner shows that as an error, and builds the hook again at the next commit.
+Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build gets it with Git from this repository on GitHub. If GitHub does not answer, the runner shows the error of Git, and builds the hook again at the next commit.
+
+The build asks the package index of your `uv` or `pip` only for other packages. So a setting that holds back new packages, such as `exclude-newer` of uv, does not hold back a new release of the hook. For that, prek has the setting [`update.cooldown_days`](https://github.com/j178/prek/blob/v0.6.2/docs/reference/configuration.md).
 
 ## Set up the hook with husky
 

@@ -55,8 +55,7 @@ Repository = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatch_build"
-backend-path = ["."]
+build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [

@@ -38,6 +38,8 @@ push to main
                write_notes.py writes the notes from the commits, with git-cliff
                uv build, for the wheel that runs everywhere but has no jyt-core
       → wheels: a wheel with jyt-core for each system that has one
+      → keep: pushes the jyt-core of each wheel to refs/jyt-core/<commit>/<system>, for the commit hook
+      → hook: builds the commit hook of this commit as prek and pre-commit do, and checks a file with it
       → bundle: scripts/pack_bundle.sh, in its own job, so that no npm package can change what goes to PyPI
       → publish: compares the names of all wheels with a list, then uv publish (PyPI)
       → release: creates the tag, and the GitHub release with the notes and the MCPB bundle
@@ -62,7 +64,11 @@ The bundle has no code of the server. The app that installs it gets the package 
 
 The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails before PyPI has a file, no tag exists, and the next release lists those changes too.
 
-`hatch_build.py` needs this order too. Without `jyt-core` in the source, it asks the repository on GitHub whether the commit has a release tag, and then takes the program from the package of that release on PyPI. prek and pre-commit build the commit hook from `.pre-commit-hooks.yaml` in this way. With the tag first, `build` and every new hook would fail until PyPI has the package.
+prek and pre-commit build the commit hook from the source of a release, which has no `jyt-core`. `hatch_build.py` gets it with Git from the refs that `keep` pushed. Never delete a ref in `refs/jyt-core`. Without it, a new install of the hook of that release stops every commit that has a data file. A normal clone does not get these refs. `git ls-remote origin 'refs/jyt-core/*'` lists them.
+
+`keep` and `hook` run before `publish`. So a hook that cannot check a file stops the release with nothing on PyPI and without a tag. If they ran after it, PyPI would have a version without a tag, and each later release that picks this version would stop in `build`. Correct the cause in a new commit, or re-run the failed jobs if the cause was outside this repository. The refs of a commit that gets no release do no harm, and another run for the same commit replaces them.
+
+`hook` builds with the newest packages from PyPI, so it has no permission. `keep` can write to this repository, so it runs nothing from a package.
 
 When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
 
@@ -118,4 +124,4 @@ A pull request skips `platform`, so a fault of the server on macOS or Windows ca
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
-Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build`, `wheels`, and `bundle` read the code, `publish` gets the PyPI identity, and `release` writes to the repository.
+Triggers: `workflow_dispatch` only, with the commit to release. The release job of `test.yml` starts it. Each job has only the permission that it needs: `build`, `wheels`, and `bundle` read the code, `keep` and `release` write to the repository, `hook` has none, and `publish` gets the PyPI identity.
