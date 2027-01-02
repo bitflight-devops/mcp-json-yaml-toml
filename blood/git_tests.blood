@@ -308,7 +308,7 @@ pub fn Bed.goes_on_after_git(b: Bed, address: str) -> bool needs { std.sys.Fs, s
     b.serve(leaves)?
     provide { std.sys.Env.Fixed(b.variables([("GIT_ALLOW_PROTOCOL", "file:ssh"), ("GIT_SSH_COMMAND", "cd ${b.top}; $leaves")])) } {
         let said = b.check()?.answers
-        dbg(said)
+        std.sys.Fs.write("said.txt", std.bytes.of_str(said))?
         assert said.contains("fatal: ")
         b.server_goes_on()?
     }

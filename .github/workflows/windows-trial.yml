@@ -17,5 +17,11 @@ jobs:
       - timeout-minutes: 8
         working-directory: blood
         run: |
-          for i in 1 2 3; do blood test -k "server for logins" --show-output 2>&1 | grep -v advice || true; done
-          for i in 1 2 3; do blood test -k "its SSH ends too" --show-output 2>&1 | grep -v advice || true; done
+          for k in "server for logins" "its SSH ends too"; do
+            for i in 1 2 3; do
+              rm -f said.txt
+              blood test -k "$k" 2>&1 | grep "fail \|listed" || true
+              cat said.txt || true
+              echo
+            done
+          done
