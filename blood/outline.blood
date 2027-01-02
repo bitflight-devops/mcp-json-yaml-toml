@@ -92,7 +92,7 @@ pub fn of(mut s: jyt.source.Source, ask: Ask) -> Answer needs { std.sys.Fs } fai
     let _ = tried.insert(plan.show())
     let check = FIRST_CHECK
     loop {
-        if read(mut s, parts, ask, mut steps, mut lengths, by, mut plan, mut tried, mut check)? is .Some(d) { return answer(d, s, ask)? }
+        if read(mut s, parts, ask, mut steps, mut lengths, by, mut plan, mut tried, mut check)? is .Some(d) { return answer(mut d, s, ask)? }
         s.restart()
     }
 }
@@ -116,7 +116,7 @@ priv fn notes(d: jyt.describe.Describe) -> Vec<str> {
     out
 }
 
-priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answer fails { jyt.source.Fault, Refused } {
+priv fn answer(mut d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answer fails { jyt.source.Fault, Refused } {
     let whole = jyt.path.write(jyt.path.read(ask.key_path, s.format) ?? []).is_empty()
     if d.nodes[0].seen == 0 {
         let late = if d.unclear > 0 { " $LATE: ${d.unclear}." } else { "" }
@@ -127,7 +127,7 @@ priv fn answer(d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> Answ
     }
     // A key path of `.` names the file itself as the object whose names the caller wants
     let asked = !ask.key_path.is_empty()
-    let all = jyt.lines.of(d, asked)
+    let all = jyt.lines.of(mut d, asked)
     let before: u64 = 0
     let text = ""
     // The names of an object that was asked for have pages of their own if they are data, and many
