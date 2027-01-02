@@ -163,7 +163,7 @@ test "what a path in a commit leads to" {
 test "what the side file of another repository says stays in its commit" {
     let side = "$TOP.schemas/config.json"
     for (other, expected) in [
-        (Other { side: .{ folder: "", extends: [.{ catalog: .File(written("$TOP../w/list.json")), files: ["**"] }] } }, ", follows , by $side: extends[0] does not lead to a file inside the repository"),
+        (Other { side: .{ folder: "", extends: [.{ catalog: .File(written("$TOP../w/list.json")), files: ["**"] }] } }, ", follows v1, by $side: extends[0] does not lead to a file inside the repository"),
         (Other { side: .{ folder: "", extends: [.{ catalog: .Folder(written("${TOP}gone")), files: ["**"] }] } }, ", follows v1, by ${TOP}gone/.schemas/catalog.json: there is no such file"),
         (Other { side: .{ folder: "", extends: [.{ catalog: .Folder(written("${TOP}only")), files: ["**"] }] } }, "${HOME}s.json in /home/me/.schemas/s.json of , follows , by /home/me/.schemas/catalog.json"),
         (Other { side: .{ folder: "", extends: [.{ catalog: .Folder(written("${TOP}gone")), files: ["d/other/**"] }], explicit_only: ["d/*"] } }, "${HOME}s.json in /home/me/.schemas/s.json of , follows , by /home/me/.schemas/catalog.json"),
@@ -173,6 +173,15 @@ test "what the side file of another repository says stays in its commit" {
     ] { assert about("path", known_of(other)) == expected }
     let known = known_of(.{ side: .{ folder: "", explicit_only: ["d/*"] } })
     assert said(choose(.{ path: "/p/d/path.json" }, .Everyone, .Text, known)?) == "nothing explicitOnly in $side has the pattern d/*, so no schema from a public list or an editor extension counts (Topic.LeftOut ${HOME}s.json: /home/me/.schemas/catalog.json)"
+}
+
+test "if a side file in another repository is at fault, the answer has the file that led to it" {
+    let side = "$TOP.schemas/config.json"
+    let broken = known_of(.{})
+    broken.give_side(side, .Broken("it has another form"))
+    for known in [broken, known_of(.{ side: .{ folder: "", extends: [.{ catalog: .File(written("$TOP../w/list.json")), files: ["**"] }] } })] {
+        assert choose(.{ path: "/p/d/path.json" }, .Computer, .Text, known)?.outcome is .Unusable { schema, .. } && schema.named_by == side && schema.extended_by == "/p/.schemas/config.json" && schema.follows == "v1"
+    }
 }
 
 priv const HOME: str = "file:///home/me/.schemas/"

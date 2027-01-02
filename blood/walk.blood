@@ -101,11 +101,11 @@ priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> f
         told.unknown_keys(at, known)?
         match known.side(at)? {
             .Absent => {},
-            .Broken(why) => found.push(Shelf { file: at.clone(), lost: why.clone() }),
+            .Broken(why) => found.push(Shelf { file: at.clone(), lost: why.clone(), ..from.clone() }),
             .Holds(side) => {
                 for i in 0..side.extends.len() {
                     if best(side.extends[i].files, w.near().path) is .None { continue }
-                    let shelf = named(side, i, at, from.follows, known)?
+                    let shelf = named(side, i, Shelf { file: at.clone(), ..from.clone() }, known)?
                     if shelf.lost.is_empty() && !w.seen.insert(shelf.file.clone()) { continue }
                     found.push(shelf)
                 }
@@ -126,7 +126,9 @@ priv fn tips_for(side: view jyt.side.Side, path: Option<str>) -> Vec<Fact> {
 }
 
 /// What an entry of `extends` brings in. A path leads to the commit of the side file, and so follows what it follows.
-priv fn named(side: view jyt.side.Side, i: u64, at: str, follows: str, known: Facts) -> Shelf fails { Wants } {
+/// `by` is the side file, and what led to it.
+priv fn named(side: view jyt.side.Side, i: u64, by: Shelf, known: Facts) -> Shelf fails { Wants } {
+    let at = by.file.clone()
     let path = match side.extends[i].catalog {
         .Shared(shared) => {
             return match known.tip(shared)? {
@@ -138,8 +140,8 @@ priv fn named(side: view jyt.side.Side, i: u64, at: str, follows: str, known: Fa
         .File(path) => known.meant(path)?,
         .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
     }
-    if outside(side, path, known)? is .Some(where) { return Shelf { file: at.clone(), lost: "extends[$i] $where" } }
-    Shelf { file: path, extended_by: at.clone(), follows: follows.clone() }
+    if outside(side, path, known)? is .Some(where) { return Shelf { lost: "extends[$i] $where", ..by.clone() } }
+    Shelf { file: path, extended_by: at, follows: by.follows.clone() }
 }
 
 /// The side file that says which other catalogs count, and for which files no public schema does. Another

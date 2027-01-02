@@ -114,7 +114,7 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
     let side = match known.side(at)? { .Holds(side) => side.clone(), _ => { return } }
     known.all(tips_for(side, .None))?
     for i in 0..side.extends.len() {
-        let shelf = named(side, i, at, "", known)?
+        let shelf = named(side, i, Shelf { file: at.clone() }, known)?
         if shelf.missing(known)? is .Some(why) { told.note(.NotRead, shelf.file, why) }
     }
     for source in side.sources {
