@@ -16,6 +16,7 @@ import queue
 import sys
 import threading
 import time
+from http.cookiejar import CookieJar
 from typing import TYPE_CHECKING
 
 import httpx2
@@ -43,6 +44,10 @@ QUOTES_NOTHING = ("peer closed connection", "Server disconnected")
 
 class ProxySettingsError(Exception):
     """Raised when this computer names a proxy that httpx2 cannot use."""
+
+
+class CookiesOfThread(threading.local, CookieJar):
+    """The cookies of the download that a thread makes, which no other download sends."""
 
 
 class Downloads:
@@ -112,6 +117,7 @@ def make_client(context: ssl.SSLContext) -> httpx2.Client:
             verify=context,
             timeout=SECONDS,
             limits=limits,
+            cookies=CookiesOfThread(),
             follow_redirects=True,
             mounts={
                 addresses: httpx2.HTTPTransport(
@@ -133,6 +139,7 @@ def fetch_once(client: httpx2.Client, address: str, end: float) -> tuple[int, by
         RefusedError: If a certificate on the way is refused.
         httpx2.RequestError: If there is no whole answer for another reason.
     """
+    client.cookies.clear()
     try:
         with client.stream("GET", address) as answer:
             status = answer.status_code

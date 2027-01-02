@@ -649,6 +649,37 @@ def test_login_when_the_host_redirects_to_its_address_with_tls_then_still_gets_i
     assert host.requests[0][1]["Authorization"] == basic("user:secret")
 
 
+def test_cookie_when_a_redirect_sets_it_then_no_other_download_sends_it(
+    server: Server, start_helper: Callable[[], Helper]
+) -> None:
+    others_are_done = threading.Event()
+
+    def wait(visit: Visit) -> None:
+        others_are_done.wait(PATIENCE)
+        give(status=302, Location="/last")(visit)
+
+    server.acts["/first"] = give(status=302, Location="/wait", Set_Cookie="a=b")
+    server.acts["/wait"] = wait
+    # More than can run at once, so that one download comes after another in its place
+    others = [f"/{number}" for number in range(MOST_CONNECTIONS)]
+    for path in others:
+        server.acts[path] = give(status=302, Location="/file", Set_Cookie="a=c")
+    helper = start_helper()
+    helper.ask(f"{server.url}/first")
+
+    helper.get(*[f"{server.url}{path}" for path in others])
+    others_are_done.set()
+    helper.next()
+
+    assert {path: headers["Cookie"] for path, headers in server.requests} == {
+        "/first": None,
+        "/wait": "a=b",
+        "/last": "a=b",
+        **dict.fromkeys(others),
+        "/file": "a=c",
+    }
+
+
 def test_connection_when_the_host_keeps_it_then_serves_the_next_address(
     server: Server, start_helper: Callable[[], Helper]
 ) -> None:
