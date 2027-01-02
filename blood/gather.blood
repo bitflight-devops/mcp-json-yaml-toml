@@ -1,0 +1,70 @@
+/// Gets the facts that the choices lack, for all files at once. Only this waits, and only this asks `Web`.
+namespace jyt.gather
+
+pub fn answers(subjects: Vec<jyt.search.Subject>, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let files = [jyt.search.Subject { path: real(s.path), given: s.given.clone(), names: s.names.clone() } for s in subjects]
+    let home = std.sys.home_dir()
+    if home is .Some(path) { home = .Some(real(path)) }
+    let known = jyt.choice.Facts.new()
+    let found: Vec<Option<jyt.search.Answer>> = [.None for _ in files]
+    // The files whose choice can go on. The first one is the last here
+    let ready = [files.len() - 1 - i for i in 0..files.len()]
+    // The files that wait for an address
+    let open: Map<str, Vec<u64>> = Map.new()
+    loop {
+        let asked: Vec<str> = []
+        loop {
+            let i = ready.pop() catch { std.NotFound { .. } => { break } }
+            try { found[i] = .Some(jyt.choice.choose(files[i], upto, known)?) } catch { jyt.choice.Wants { facts } => {
+                let waits = false
+                for fact in facts {
+                    match fact {
+                        .Folder(path) => known.give_folder(path, folder(path, home)),
+                        .Catalog(path) => known.give_catalog(path, catalog(path)),
+                        .Text(.File(path)) => known.give_text(.File(path.clone()), file(path)),
+                        .Text(.Web(address)) => {
+                            if !open.contains(address) {
+                                if jyt.store.look(address) is .Some(saved) { known.give_text(.Web(address.clone()), saved.clone()); continue }
+                                asked.push(address.clone())
+                            }
+                            open.push_entry(address.clone(), i)
+                            waits = true
+                        },
+                    }
+                }
+                if !waits { ready.push(i) }
+            } }
+        }
+        if open.is_empty() { return [f.clone() for f in found if f is .Some(f)] }
+        if !asked.is_empty() { jyt.web.Web.ask(asked) }
+        let came: Vec<jyt.web.Answer> = []
+        match jyt.web.Web.next(until) {
+            .Some(answer) => came.push(answer),
+            .None => for address in open.keys() { came.push(.{ address: address.clone(), body: .Err("it took too long") }) },
+        }
+        for c in came {
+            known.give_text(.Web(c.address.clone()), jyt.store.keep(c.address, c.body.clone()))
+            ready.append_move(open.take_or(c.address, []))
+        }
+    }
+}
+
+/// Where a file really is. A path in it starts there, and the folders above it are those of its project.
+priv fn real(path: str) -> str needs { std.sys.Fs } { jyt.place.plain(std.sys.Fs.resolve(path) ?? path) }
+
+priv fn folder(path: str, home: Option<str>) -> jyt.choice.Folder needs { std.sys.Fs } {
+    .{ has_catalog: kind(std.path.join(path, jyt.catalog.PATH)) is .Some(.File), is_top: kind(std.path.join(path, ".git")).is_some(), is_home: home is .Some(h) && h == path }
+}
+
+priv fn catalog(path: str) -> Result<jyt.catalog.Catalog, str> needs { std.sys.Fs } {
+    try { .Ok(jyt.catalog.read(real(path))?) } catch { jyt.source.Fault { text } => .Err(text) }
+}
+
+priv fn file(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    if kind(path) is .Some(.File) { .Ok(path.clone()) } else { .Err("there is no such file") }
+}
+
+/// What is there, also behind a link
+priv fn kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind) } catch { std.sys.IoError { .. } => .None }
+}

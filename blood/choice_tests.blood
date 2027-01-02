@@ -1,0 +1,44 @@
+namespace jyt.choice
+
+priv const KINDS: u64 = 8
+
+/// One fact after the other, of each kind. Further up is a schema for each file, which must never take the
+/// place of a nearer one that is not known yet.
+priv fn give(mut f: Facts, which: u64) {
+    match which {
+        0 => f.give_folder("/p/a", .{ has_catalog: true, is_top: false, is_home: false }),
+        1 => f.give_folder("/p", .{ has_catalog: true, is_top: true, is_home: false }),
+        2 => f.give_folder("/", .{ has_catalog: true, is_top: false, is_home: false }),
+        3 => f.give_catalog("/p/a/.schemas/catalog.json", catalog("http://h/near.json", "x.json")),
+        4 => f.give_catalog("/p/.schemas/catalog.json", catalog("far.json", "**")),
+        5 => f.give_catalog("/.schemas/catalog.json", .Err("outside the project")),
+        6 => f.give_text(.Web("http://h/near.json"), .Err("gone")),
+        _ => f.give_text(.File("/p/far.json"), .Ok("/p/far.json")),
+    }
+}
+
+priv fn catalog(url: str, pattern: str) -> Result<jyt.catalog.Catalog, str> {
+    .Ok(.{ folder: "/p", entries: [.{ url: url.clone(), name: "", description: "", patterns: [pattern.clone()] }] })
+}
+
+priv fn chosen(known: Facts) -> Vec<str> {
+    [try { std.json.encode(choose(.{ path: path.clone() }, .Text, known)?) } catch { Wants { .. } => "waits" } for path in ["/p/a/x.json", "/p/a/y.json"]]
+}
+
+test "the order in which the facts arrive does not change a choice" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let answers = [
+        r#"{"outcome":{"Unusable":{"schema":{"address":"http://h/near.json","layer":"Project","named_by":"/p/a/.schemas/catalog.json","name":"","description":"","pattern":"x.json","file":""},"why":"gone"}},"fitting":1}"#,
+        r#"{"outcome":{"One":{"schema":{"address":"file:///p/far.json","layer":"Project","named_by":"/p/.schemas/catalog.json","name":"","description":"","pattern":"**","file":"/p/far.json"}}},"fitting":1}"#,
+    ]
+    for _ in 0..100 {
+        let left = [i for i in 0..KINDS]
+        let known = Facts.new()
+        while !left.is_empty() {
+            give(mut known, left.remove(t.pick(left.len()))?)
+            let now = chosen(known)
+            assert (now[0] == "waits" || now[0] == answers[0]) && (now[1] == "waits" || now[1] == answers[1])
+        }
+        assert chosen(known) == answers
+    }
+}

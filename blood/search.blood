@@ -1,0 +1,58 @@
+/// Which schema applies to a data file, for all files of a call at once.
+namespace jyt.search
+
+/// All that a search knows of a data file, which need not exist
+pub struct Subject {
+    pub path: str
+    /// The schema that the caller wants for this call, or empty
+    pub given: str = ""
+    pub names: Option<jyt.source.Named> = .None
+}
+
+/// How far to go: which schema, or also its text
+@derive(Copy)
+pub enum Upto { Choice, Text }
+
+/// What links a file to its schema
+@derive(Copy, std.Json)
+pub enum Layer { Call, File, Project }
+
+@derive(std.Json)
+pub struct Schema {
+    /// The URL of a file or a web address, or the text as it was written if it is neither. Empty if the
+    /// catalog in `named_by` cannot be read
+    pub address: str = ""
+    pub layer: Layer
+    /// The file that links to the schema, unless it is the call
+    pub named_by: str = ""
+    /// What the catalog says about it
+    pub name: str = ""
+    pub description: str = ""
+    pub pattern: str = ""
+    /// The file that holds its text. Empty if that is on the web and nobody asked for it
+    pub file: str = ""
+}
+
+@derive(std.Json)
+pub enum Outcome {
+    One { schema: Schema }
+    /// They fit equally, so none counts
+    Several { schemas: Vec<Schema> }
+    /// It counts and cannot be used, and nothing takes its place
+    Unusable { schema: Schema, why: str }
+    /// `stop` is what ended the search, or empty if nothing fits
+    Nothing { stop: str }
+}
+
+/// `fitting` counts the schemas that fit in the step that decided, also those that fit less well
+@derive(std.Json)
+pub struct Answer { pub outcome: Outcome, pub fitting: u64 = 0 }
+
+pub struct Found { pub answers: Vec<Answer> }
+
+/// The answers stand in the order of the subjects. What goes wrong is the answer of the files that need
+/// it, and of no other. Each file and address is read at most once in a call, and no address is open any
+/// more when it returns.
+pub fn find(subjects: Vec<Subject>, upto: Upto, until: std.time.Timestamp) -> Found needs { jyt.web.Web, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    Found { answers: jyt.gather.answers(subjects, upto, until) }
+}
