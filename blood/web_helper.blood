@@ -50,8 +50,8 @@ priv fn Helper.ask(mut h: Helper, command: Vec<str>, addresses: Vec<str>) needs 
     h.fail_unanswered_if_ended()
 }
 
-/// More than a full pipe holds: 64 KB on Linux, and on Windows 64 KB and what its last read already took.
-/// No more can have come in time and still be there to read.
+/// The most that a call reads after `until`, so that a program that writes without end holds nobody. It is more
+/// than a full pipe holds on Linux. If more came in time, a later call gives it.
 priv const MOST_IN_A_PIPE: u64 = 131_072
 
 priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> needs { std.sys.Process, std.sys.Clock } {
