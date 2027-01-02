@@ -109,6 +109,12 @@ An address leads to a file if the schema in it has the address as its `$id`, or 
 - If several folders above the data file have a catalog, the closest one with the address counts.
 - If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct. Only the name `schema.json` says nothing, because many schemas have it. In another repository, a symbolic link cannot be read either.
 
+#### Mistakes in a schema
+
+If the server cannot use the schema of a file, such as one with `"type": "objekt"`, the file is `not checked`, and `schema_message` says why. To check a schema itself, call `validate` with the path of the schema file. If its `$schema` key names a draft of JSON Schema, the server checks it against the metaschema of that draft, which is a schema for schemas. A schema can be `valid` there and still be of no use, such as with a `$ref` that leads nowhere. `validate` can say so only when it checks a file that has a value for that `$ref`.
+
+How to write a schema is up to its author. [Getting started step by step](https://json-schema.org/learn/getting-started-step-by-step) of the JSON Schema project shows people and agents how to do it.
+
 ### Schemas in other repositories
 
 `.schemas/config.json` is the side file of the catalog. Its key `extends` names the catalogs of other repositories, the shared catalogs. A schema and the patterns of its files are then written once, and a change reaches every project that names the catalog. The other repository needs no setup of its own, only a `.schemas/catalog.json` like any other project.
@@ -225,7 +231,7 @@ If such a file has no explicit schema, it is `not checked`, and `schema_message`
 
 #### Versions
 
-A project follows the tag or branch that it names. The server saves the commit that it finds there. If a check needs it more than an hour later, the server looks for a new one.
+A project follows the tag or branch that it names. The server saves the commit that it finds there. If a check needs it more than an hour later, the server looks for a new one. To get a release from the last minutes, [ask for it](#get-new-versions-now).
 
 - **To get changes that keep old data valid**, name a tag that the owner moves with each release, such as `v2`, or a branch.
 - **To get no changes**, name a tag that never moves, such as `v2.1.0`, or a full commit ID.
@@ -366,7 +372,7 @@ The server uses the first of these that there is:
 1. A copy in a directory that you named. The directories from `add_dir` go before those from `MCP_SCHEMA_CACHE_DIRS`, and the first one with a copy counts.
 2. The schema as the server downloaded it, if that was less than 24 hours ago.
 3. Of all other copies, the one that changed last. A copy of an old version can therefore win if you cloned or restored it recently. To choose the copy yourself, add its directory with `add_dir`.
-4. A new download. If it fails, the last one, however old it is.
+4. A new download. If it fails, the last one, however old it is. To download without the wait for the 24 hours, [ask for new versions](#get-new-versions-now).
 
 The server looks for copies at every check. A copy that you add, edit, or delete counts at once, unless something before it in this order counts.
 
@@ -383,4 +389,38 @@ The server skips a copy that is not JSON, for example one that is half saved, an
 
 To use a copy that has another `$id` or none, `associate` the file with the `file://` URL of the copy. That has no effect while the file or the project names a schema for the file.
 
-A schema can link to other schemas with `http` or `https`. The server does not look for a local copy of those. It downloads them, and keeps them for 24 hours.
+A schema can link to other schemas with `http` or `https`. The server does not look for a local copy of those. It downloads them, and keeps them for 24 hours. [A refresh](#get-new-versions-now) fetches new versions of them too.
+
+## Get new versions now
+
+If somebody released a schema a minute ago, you do not have to wait until the server looks for it. Run this command:
+
+```bash
+mcp-json-yaml-toml refresh
+```
+
+It asks for each copy that this computer has saved with its address, from the web and from other Git repositories, for all your projects:
+
+```text
+New: git+https://git.example.com/orders.git#v2: commit ff3ee540ceb0195ef9377d9b60243f9b37b862ac, before commit 042524b570263fbf51f5eb74faa8384c46f2708d
+New: https://schemas.example.com/order.json: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json
+3 saved addresses: 2 new, 1 unchanged.
+```
+
+If you have no such command, because your client starts the server with `uvx`, put `uvx mcp-json-yaml-toml@latest` in place of `mcp-json-yaml-toml`. An agent can do the same with the action [`refresh`](tools.md#refresh). A running server uses the new versions from its next check on.
+
+An address counts as new if the server there sends another schema, catalog, or commit than the saved one. If an address cannot be fetched, the saved copy stays, and the command ends with exit code 1. That is also so if the server sends JSON that can be no schema, such as a text or `null`. The other addresses are fetched all the same:
+
+```text
+Could not be fetched: https://schemas.example.com/order.json: the server answered HTTP 404. This one stays: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json
+To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one. Files that need it can then stay unchecked until it can be fetched.
+3 saved addresses: 2 unchanged, 1 not fetched.
+```
+
+The line for a Git repository ends with the saved commit and one file. Deleting that file is enough.
+
+A refresh does not ask for these:
+
+- A schema, a schema catalog, or a shared catalog that this computer never used. The first check that needs it fetches it.
+- A Git address with a full commit ID, because it always leads to the same files.
+- The copies in the directories from `add_dir`, `scan`, and `MCP_SCHEMA_CACHE_DIRS`, and in extensions. A copy in a directory that you named still counts before what the server downloads, as [the order above](#local-copies-of-schemas) says.

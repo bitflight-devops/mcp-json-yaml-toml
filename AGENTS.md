@@ -12,6 +12,7 @@
 - Agents edit files with their own tools, and this server checks the result. It has no tool for edits.
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
+- The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` links to a guide.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
 - In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
@@ -25,6 +26,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Before you settle the design of a hard part, compare how other projects solve it. `docs/agents/compare-projects.md` says how to find them, and a pull request with the type `feat` names them.
+- Before you build on a library or a tool, also one that is installed already, look up who maintains it now and whether it has a successor. Then run it against the others on the real task, and name them with the results in the pull request.
 - Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle. In the question, say who meets the problem, what happens to them, and why the goals do not settle it.
 
 ## Code
