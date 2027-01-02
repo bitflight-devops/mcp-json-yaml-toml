@@ -86,7 +86,7 @@ Issues and specs live in this repo's GitHub Issues. See `docs/agents/issue-track
 
 ### Triage labels
 
-The issue tracker has `needs-triage`, `ready-for-agent`, and `wontfix`. The skills also name `needs-info` and `ready-for-human`, which the tracker does not have: create the label before you first use it. See `docs/agents/triage-labels.md`.
+The issue tracker has `needs-triage`, `ready-for-agent`, and `wontfix`. The skills also name `needs-info` and `ready-for-human`, which the tracker does not have: create the label before you first use it.
 
 ### Domain docs
 
