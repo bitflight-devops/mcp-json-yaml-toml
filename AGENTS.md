@@ -10,9 +10,10 @@
 
 - Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs.
 - Agents edit files with their own tools, and this server checks the result. It has no tool for edits.
+- A schema, public or the project's own, checks a data file in place of tests that an agent would write for it. An agent knows how to write one, and the server shows it how to connect one.
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
-- The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` links to a guide.
+- The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` and the prompt `convert_to_schema` link to a guide.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
 - In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
