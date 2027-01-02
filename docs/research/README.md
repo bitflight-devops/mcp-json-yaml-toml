@@ -23,6 +23,7 @@ All measurements date from December 2026. Other tools change, so check a claim a
 | [How do several repositories share their schemas?](ecosystem.md#how-tools-use-files-from-another-repository) | A catalog entry leads into another Git repository, and says for which files. No copies.                  | Medium. Four designs were compared, with a product that we made up.                                               |
 | [Do other projects solve the hard parts better?](other-projects.md)                                          | Read JSON with Python for plain lookups, and use `jsonschema-rs` as a fast first check.                  | Medium. Most tools were run, but nobody froze rules or read a second time.                                        |
 | [Should the server be a program in Blood?](blood.md)                                                         | Yes, all of it, one part at a time on a branch of its own. The Python package only delivers the program. | High for the speed of the outline. The rest is not built yet, and the language is young.                          |
+| [How does the program in Blood find the schema of a file?](schema-search.md)                                 | The rules read nothing, and name the facts that they lack. A commit is a list of names.                  | Built for `.schemas` and Git, not used by the package yet                                                         |
 
 ## What is still open
 
