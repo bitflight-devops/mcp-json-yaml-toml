@@ -107,7 +107,8 @@ priv fn holds(d: jyt.describe.Describe, n: jyt.describe.Node) -> str {
         if p.entries {
             let many = number(n.keys.count())
             let some = if n.first_names.is_empty() { "" } else { ", such as${n.first_names}" }
-            out.push(if p.fields.is_empty() { "; its names are data: $many different$some" } else { "; holds: ${names_of(n, NAMES)}, and $many names that are data$some, described as ${jyt.path.below(n.path, .Items)}" })
+            let items = if n.items == jyt.describe.NONE { jyt.path.below(n.path, .Items) } else { d.nodes[n.items.to_u64()].path.clone() }
+            out.push(if p.fields.is_empty() { "; its names are data: $many different$some" } else { "; holds: ${names_of(n, NAMES)}, and $many names that are data$some, described as $items" })
             return out
         }
     }
@@ -129,7 +130,7 @@ priv fn add(mut o: Out, move line: str) {
 priv fn emit(d: jyt.describe.Describe, at: u32, of: u64, beside: str, mut o: Out) {
     let n = d.nodes[at.to_u64()]
     let share = if of > 0 && n.seen < of { " (of $of)" } else { "" }
-    add(mut o, "${jyt.path.shown(n.path)}  ${types(n)}, ${n.seen}x$share${values(n)}${holds(d, n)}${if beside.is_empty() { "" } else { ". In jq, this path also gives the named fields of $beside, which are not counted here" }}")
+    add(mut o, "${jyt.path.shown(n.path)}  ${types(n)}, ${n.seen}x$share${values(n)}${holds(d, n)}${if beside.is_empty() { "" } else { ". In jq and yq, this path also gives the named fields of $beside, which are not counted here" }}")
     if at == 0 && o.asked && d.page.count > 0 && d.page.line() is .Some(names) { o.lines.push(names) }
     if at == 0 && o.asked && n.kinds.is_empty() && !n.names.is_empty() {
         // The caller asked for this object, so all its names come first
@@ -165,7 +166,92 @@ priv fn below(d: jyt.describe.Describe, at: u32, mut o: Out) {
     if n.items != jyt.describe.NONE { emit(d, n.items, 0, if n.names.is_empty() && n.kinds.is_empty() { "" } else { jyt.path.shown(n.path) }, mut o) }
 }
 
-pub fn of(d: jyt.describe.Describe, asked: bool) -> Vec<str> {
+/// Whether a step needs a `?` where both tools give values of these types, or values that the outline
+/// does not count there, so that nobody knows their types
+priv fn needs(step: jyt.path.Step, given: Option<[u64; 6]>) -> bool {
+    match given { .Some(types) => jyt.path.needs_mark(step, types), .None => true }
+}
+
+/// Whether yq reads a name as the place of an item when the name goes into a list: `["2"]`, `["-1"]`, and
+/// `["0x1"]` all do
+priv fn names_item(name: str) -> bool {
+    !name.is_empty() && (std.text.is_ascii_digit(name.byte(0)) || name.starts_with("-") || name.starts_with("+"))
+}
+
+/// Whether yq reads a name or a text as a pattern, which also fits others
+priv fn pattern(text: str) -> bool { text.contains("*") || text.contains("?") }
+
+/// What both tools give behind a step into `given`, where the outline counts `types`. `fewer` says that
+/// the step found fewer values than holders, or that nobody knows, because one object has a name twice.
+/// Both tools give a null for a name that an object has not, for an item behind the end of a list, and
+/// for either of them in a null.
+priv fn behind(step: jyt.path.Step, given: Option<[u64; 6]>, types: [u64; 6], fewer: bool) -> Option<[u64; 6]> {
+    let into = match given { .Some(t) => t, .None => { return .None } }
+    let null = match step {
+        .Name(name) | .Number(name) => {
+            if (into[1] > 0 && names_item(name)) || pattern(name) { return .None }
+            fewer || into[5] > 0
+        },
+        .Item(_) => {
+            // yq reads the number as a name there
+            if into[0] > 0 { return .None }
+            fewer || into[5] > 0
+        },
+        .Items => false,
+        .Kind { by, text } => {
+            if pattern(text) || by.any({ (name: str) -> bool => pattern(name) }) { return .None }
+            // Where the field of a list is asked for, yq compares null, or the item at that place
+            if into[1] > 0 && (text == "null" || by.any({ (name: str) -> bool => names_item(name) })) { return .None }
+            text == "null" && into[5] > 0
+        },
+    }
+    .Some([types[0], types[1], types[2], types[3], types[4], types[5] + if null { 1 } else { 0 }])
+}
+
+/// Writes the paths below `at` again, with the `?` that each step needs. `given` is what both tools give
+/// at `at`, which the outline knows only once the file is read, and each path holds the path of what is
+/// above it, so they are written here, from above downwards.
+priv fn mark(mut d: jyt.describe.Describe, at: u32, given: Option<[u64; 6]>) {
+    let node = at.to_u64()
+    let path = d.nodes[node].path.clone()
+    let place = d.nodes[node].place
+    let by: Vec<str> = if place == jyt.describe.NONE { [] } else { d.plan.places[place.to_u64()].by.clone() }
+    let objects = d.nodes[node].types[0]
+    let below: Vec<(jyt.path.Step, u32)> = []
+    for text in d.nodes[node].kinds.keys_view().to_vec() { below.push((.Kind { by: by.clone(), text: text.clone() }, d.nodes[node].kinds.lookup_str(text) ?? jyt.describe.NONE)) }
+    for name in d.nodes[node].names.keys_view().to_vec() { below.push((.Name(name.clone()), d.nodes[node].names.lookup_str(name) ?? jyt.describe.NONE)) }
+    let kinds = d.nodes[node].kinds.keys_view().to_vec()
+    // Beside a list, `[]` also gives the named fields of the objects, which are counted at their names
+    let fields = !below.is_empty()
+    below.push((.Items, d.nodes[node].items))
+    let twice = !d.odd.twice().is_empty()
+    for (step, to) in below {
+        if to == jyt.describe.NONE { continue }
+        let part = to.to_u64()
+        d.nodes[part].path = jyt.path.below(path, step, needs(step, given))
+        let others = match step { .Items => fields, .Kind { text, .. } => d.nodes[node].more_kinds > 0 || kinds.any({ (kind: str) -> bool => jyt.path.alike(text, kind) }), _ => false }
+        mark(mut d, to, if others { .None } else { behind(step, given, d.nodes[part].types, d.nodes[part].seen < objects || twice) })
+    }
+}
+
+/// Which steps of the key path need a `?`, and what both tools give at its end
+priv fn asked_marks(d: jyt.describe.Describe) -> (Vec<bool>, Option<[u64; 6]>) {
+    let marks: Vec<bool> = []
+    let given: Option<[u64; 6]> = if d.steps.is_empty() { .Some(d.nodes[0].types) } else { .Some(d.types_at[0]) }
+    for i in 0..d.steps.len() {
+        marks.push(needs(d.steps[i], given))
+        let types = if i + 1 < d.steps.len() { d.types_at[i + 1] } else { d.nodes[0].types }
+        let found = types[0] + types[1] + types[2] + types[3] + types[4] + types[5]
+        let holders = match d.steps[i] { .Name(_) | .Number(_) => d.types_at[i][0], .Item(_) => d.types_at[i][1], .Items | .Kind { .. } => 0 }
+        given = if d.others_at[i] { .None } else { behind(d.steps[i], given, types, found < holders) }
+    }
+    (move marks, given)
+}
+
+pub fn of(mut d: jyt.describe.Describe, asked: bool) -> Vec<str> {
+    let (marks, given) = asked_marks(d)
+    d.nodes[0].path = jyt.path.write(d.steps, marks)
+    mark(mut d, 0, given)
     let o = Out { lines: [], next: [], asked }
     emit(d, 0, 0, "", mut o)
     while !o.next.is_empty() {

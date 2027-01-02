@@ -34,23 +34,26 @@ pub fn quoted(text: [u8]) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-/// The names of a path below an object, such as `.meter.out`.
-pub fn names(path: Vec<str>) -> str {
+/// The names of a path below an object, such as `.meter.out`. `mark` is for the first step: see `below`.
+pub fn names(path: Vec<str>, mark: bool = false) -> str {
     let out = ""
-    for name in path { out = below(out, .Name(name.clone())) }
+    for name in path { out = below(out, .Name(name.clone()), mark && out.is_empty()) }
     out
 }
 
-/// The path of a part of what `parent` names. The path of the whole file is the empty text.
-pub fn below(parent: str, step: Step) -> str {
+/// The path of a part of what `parent` names. The path of the whole file is the empty text. `mark` writes
+/// the `?` that a step needs where it goes into values of several types: see `needs_mark`.
+pub fn below(parent: str, step: Step, mark: bool = false) -> str {
     let joint = if parent.is_empty() { "." } else if parent.ends_with(")") { " | ." } else { "" }
+    let sign = if mark { "?" } else { "" }
     match step {
-        .Name(name) => if plain(name) { "$parent.$name" } else { "$parent$joint[${quoted(name)}]" },
-        .Items => "$parent$joint[]",
-        .Item(n) => "$parent$joint[$n]",
-        .Number(name) => below(parent, .Name(name.clone())),
+        .Name(name) => if plain(name) { "$parent.$name$sign" } else { "$parent$joint[${quoted(name)}]$sign" },
+        .Items => "$parent$joint[]$sign",
+        .Item(n) => "$parent$joint[$n]$sign",
+        .Number(name) => below(parent, .Name(name.clone()), mark),
         .Kind { by, text } => {
-            let fits = if text == "object" || text == "array" { "${names(by)} | type == \"$text\"" } else { "${names(by)} == $text" }
+            // yq reads no `?` behind select(...), and both tools read one behind the field
+            let fits = if text == "object" || text == "array" { "${names(by, mark)} | type == \"$text\"" } else { "${names(by, mark)} == $text" }
             "$parent${if parent.is_empty() { "" } else { " | " }}select($fits)"
         },
     }
@@ -64,6 +67,22 @@ pub fn short(path: str) -> str {
     "${path[0..path.floor_char_boundary(LONG / 2)]} ... ${path[path.floor_char_boundary(path.len() - LONG / 2)..]}"
 }
 
+/// Whether a step needs a `?` where the values it goes into have these types, counted as object, list,
+/// string, number, boolean, and null, the order of `jyt.describe.index`.
+///
+/// `jq` 1.7 ends with an error wherever a step does not fit the type: a name or select(...) in anything
+/// but an object or a null, `[]` in anything but an object or a list, and a number in brackets in
+/// anything but a list or a null. `yq` 4.55.1 ends only where a name or select(...) goes into a list, and
+/// gives null or nothing elsewhere. Behind the step, a `?` makes both give nothing there instead. No `?`
+/// helps in yq where an item is counted from the end of a list that is too short.
+pub fn needs_mark(step: Step, types: [u64; 6]) -> bool {
+    match step {
+        .Name(_) | .Number(_) | .Kind { .. } => types[1] + types[2] + types[3] + types[4] > 0,
+        .Items => types[2] + types[3] + types[4] + types[5] > 0,
+        .Item(_) => types[0] + types[2] + types[3] + types[4] > 0,
+    }
+}
+
 /// The path of a field of what `parent` names.
 pub fn under(parent: str, names: Vec<str>) -> str {
     let out = parent.clone()
@@ -74,9 +93,10 @@ pub fn under(parent: str, names: Vec<str>) -> str {
 /// How a path is written in the outline.
 pub fn shown(path: str) -> str { if path.is_empty() { "." } else { path.clone() } }
 
-pub fn write(steps: Vec<Step>) -> str {
+/// `marks` says for each step whether it needs a `?`: see `needs_mark`.
+pub fn write(steps: Vec<Step>, marks: Vec<bool> = []) -> str {
     let out = ""
-    for step in steps { out = below(out, step) }
+    for i in 0..steps.len() { out = below(out, steps[i], i < marks.len() && marks[i]) }
     out
 }
 
@@ -100,17 +120,24 @@ priv const SIGNS: [u8] = ".[]{}()|,;=!*?\"'\\"
 
 priv fn bare(c: u8) -> bool { c > ' ' && std.bytes.find_byte(SIGNS, 0, SIGNS.len, c) == SIGNS.len }
 
+/// A step of the outline may carry the `?` of `below`. It says nothing about which values fit, so it is
+/// read and left out here.
+priv fn mark(t: [u8], mut at: u64) {
+    if at < t.len && t[at] == '?' { at += 1 }
+}
+
 /// One step. `fresh` says that it is the first of a path, which needs no point.
 priv fn step(t: [u8], mut at: u64, fresh: bool) -> Step fails { Unclear } {
     if t[at] == '.' || (fresh && t[at] != '[') {
         if t[at] == '.' { at += 1 }
-        if at < t.len && (t[at] == '"' || t[at] == '\'') { return .Name(text_at(t, mut at)?) }
+        if at < t.len && (t[at] == '"' || t[at] == '\'') { let name = text_at(t, mut at)?; mark(t, mut at); return .Name(move name) }
         if at < t.len && t[at] != '[' {
             let start = at
             while at < t.len && bare(t[at]) { at += 1 }
             if at == start { fail Unclear { at, what: "a name. A name with a space or a sign such as * needs [\"...\"]" } }
             let name = std.text.from_utf8_lossy(t[start..at])
             let number = std.text.is_ascii_digit(t[start]) && (std.num.parse_i64(name) ?? -1) >= 0
+            mark(t, mut at)
             return if number { .Number(move name) } else { .Name(move name) }
         }
     }
@@ -129,6 +156,7 @@ priv fn step(t: [u8], mut at: u64, fresh: bool) -> Step fails { Unclear } {
     spaces(t, mut at)
     if at >= t.len || t[at] != ']' { fail Unclear { at, what: "]" } }
     at += 1
+    mark(t, mut at)
     found
 }
 
@@ -209,6 +237,16 @@ pub fn same(a: [u8], b: [u8]) -> bool {
     if a[0] != '"' || b[0] != '"' { return false }
     if std.bytes.find_byte(a, 0, a.len, '\\') == a.len && std.bytes.find_byte(b, 0, b.len, '\\') == b.len { return false }
     (std.json.key_str(a[1..a.len - 1]) ?? "") == (std.json.key_str(b[1..b.len - 1]) ?? "")
+}
+
+/// Whether yq finds `value` too where a select(...) asks for `asked`, because it compares how a value is
+/// written: the text `"1"` for 1, and 1 for the text. It finds a null only for null, and `object` and
+/// `array` stand for a type here.
+pub fn alike(asked: [u8], value: [u8]) -> bool {
+    let (long, short) = if asked.len > value.len { (asked, value) } else { (value, asked) }
+    if long.len != short.len + 2 || long[0] != '"' || !std.bytes.eq(long[1..long.len - 1], short) { return false }
+    if std.bytes.eq(short, std.bytes.of_str("null")) { return asked.len < value.len }
+    !std.bytes.eq(short, std.bytes.of_str("object")) && !std.bytes.eq(short, std.bytes.of_str("array"))
 }
 
 /// The names of a field, such as `.type` or `.meta["the type"]`.

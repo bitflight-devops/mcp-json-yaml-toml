@@ -103,16 +103,24 @@ pub struct Describe {
     pub lengths: Map<u64, u64>
     /// Whether this reading had to count one, so that only the next one finds its item
     pub counts: bool
+    /// The types of the values that each step of the key path goes into, so that the path of the whole
+    /// outline can carry the `?` that both tools need there
+    pub types_at: Vec<[u64; 6]>
+    /// Which steps of the key path are a select(...) that yq lets a left out object through, see
+    /// `jyt.path.alike`
+    pub others_at: Vec<bool>
 }
 
 pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, page: u64, parts: jyt.sample.Parts, by: Vec<str> = []) -> Describe {
     let places: Map<str, u32> = Map.new()
     for i in 0..plan.places.len() { places.insert(plan.places[i].path.clone(), i.to_u32()) }
     let root = jyt.path.write(steps)
+    let types_at: Vec<[u64; 6]> = Vec.filled(steps.len(), [0, 0, 0, 0, 0, 0])
     let d = Describe {
         nodes: [], plan, places, claims: [], steps, holder: .List, spine: [], serial: 0, spare: SPARE, odd: jyt.remark.Odd.new()
         sample: jyt.sample.Sample.new(), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
         field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
+        types_at, others_at: Vec.filled(steps.len(), false)
     }
     let _ = d.new_node(move root, NONE)
     d.nodes[0].keys = jyt.distinct.Distinct.new(MOST_KEYS)
@@ -338,10 +346,13 @@ priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64, ho
     let row = tape.rows[at]
     let step = from
     while step < d.steps.len() && d.steps[step] is .Kind { by, text } {
+        d.types_at[step][index(row.type)] += 1
         if !(row.type is .Object) { return d.pass(row) }
         let late = row.next == jyt.tape.OPEN && tape.find(at, by) is .None
-        if !jyt.path.same(jyt.plan.value_of(tape, at, by), text) {
+        let value = jyt.plan.value_of(tape, at, by)
+        if !jyt.path.same(value, text) {
             if late { d.unclear += 1 }
+            if jyt.path.alike(text, value) { d.others_at[step] = true }
             return d.pass(row)
         }
         if late { d.unsure += 1 }
@@ -351,6 +362,7 @@ priv fn Describe.go(mut d: Describe, tape: jyt.tape.Tape, at: u64, from: u64, ho
         d.holder = holder
         return d.arrive(tape, 0, at)
     }
+    d.types_at[step][index(row.type)] += 1
     if !row.type.holds() { return false }
     if row.next == jyt.tape.OPEN {
         let level = Level { node: NONE, step, object: row.type is .Object, serial: 0, index: 0, keys: Set.new() }

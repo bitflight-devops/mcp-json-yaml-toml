@@ -61,8 +61,8 @@ test "thousands of lines that are not indented enough are read, and counted" {
     let keys = ["k$i: [\n]\n" for i in 0..2000]
     let numbers = ["$i,\n" for i in 0..1000]
     let a = told("/a.yaml", "w: ${"long ".repeat(1000)}\nx:\n${std.text.join(items, "")}${std.text.join(keys, "")}y: [\n${std.text.join(numbers, "")}]\n", Ask { file: "" })?
-    assert line(a.text, ".[][].b") == "string, 2000x: \"one # two three\""
-    assert line(a.text, ".[][]").starts_with("object 2000x or number 1000x, 3000x")
+    assert line(a.text, ".[][]?.b?") == "string, 2000x: \"one # two three\""
+    assert line(a.text, ".[][]?").starts_with("object 2000x or number 1000x, 3000x")
     assert a.notes.len() == 1 && a.notes[0].contains(": line 6, 8, 9, 14, 16, 17, 22, 24, 25, 30 and 8991 more.")
 }
 
@@ -91,6 +91,18 @@ test "two keys of YAML are only the same if what they hold is the same" {
     }
     for (one, other) in [("1", "'1'"), ("1", "1.0"), ("true", "'true'"), ("[1]", "[2]"), ("[1]", "['1']"), ("{a: 1}", "{a: 2}"), ("[1, 2]", "[2, 1]"), ("{{ a }}", "{{ b }}"), ("99999999999999999999", "'99999999999999999999'"), ("!a 1", "!b 1"), ("<<", "'<<'")] {
         assert !told("/a.yaml", "? $one\n: {}\n? $other\n: 2\n", Ask { file: "" })?.notes.any({ (note: str) -> bool => note.contains("twice") })
+    }
+}
+
+test "a step into values of several types carries a ? in every format" {
+    let files = [
+        ("/a.json", "{\"jobs\": [{\"needs\": {\"pipeline\": 3}}, {\"needs\": [\"x\", \"y\"]}]}")
+        ("/a.yaml", "jobs:\n  - needs: {pipeline: 3}\n  - needs: [x, y]\n")
+        ("/a.toml", "[[jobs]]\nneeds = {pipeline = 3}\n[[jobs]]\nneeds = [\"x\", \"y\"]\n")
+    ]
+    for (name, text) in files {
+        assert line(text_of(name, text)?, ".jobs[].needs.pipeline?") == "number, 1x: 3"
+        assert text_of(name, text, ".jobs[].needs.pipeline?")? == ".jobs[].needs.pipeline?  number, 1x: 3\n"
     }
 }
 
@@ -197,10 +209,10 @@ test "a number behind a point can be an item in one step and a name in the next"
 
 test "a number in a key path that fits items and names is about the first kind, and says so" {
     let found = told("/a.json", "[[\"b\", \"c\"], {\"0\": \"a\"}, {\"0\": \"d\"}]", Ask { file: "", key_path: ".[].0" })?
-    assert found.text == ".[][0]  string, 1x: \"b\"\n"
+    assert found.text == ".[][0]?  string, 1x: \"b\"\n"
     assert found.notes == ["A number behind a point in this key path fits items of lists and names of objects. This outline is about the items. For the names, write [\"0\"] there."]
     let names = told("/a.json", "[{\"0\": \"a\"}, [\"b\", \"c\"], {\"0\": \"d\"}]", Ask { file: "", key_path: ".[].0" })?
-    assert names.text == ".[][\"0\"]  string, 2x: \"a\" 1x, \"d\" 1x\n"
+    assert names.text == ".[][\"0\"]?  string, 2x: \"a\" 1x, \"d\" 1x\n"
     assert names.notes[0].ends_with("This outline is about the names. For the items, write [0] there.")
     assert told("/a.json", "[[1], [2]]", Ask { file: "", key_path: ".[].0" })?.notes == []
 }
@@ -401,7 +413,8 @@ test "a file named .json is read as lines also if its first line is longer than 
     // The second value comes after pieces of the first one were counted, and none of them may count twice
     let a = told("/a.json", "${long_list("{\"a\": ", "0")}}\n{\"b\": 1}\n{\"b\": 2}\n", Ask { file: "" })?
     assert line(a.text, ".") == "object, 3x; holds: .a .b"
-    assert line(a.text, ".a[].id").starts_with("number, 60000x")
+    // Two records have no .a, and a number stands at the end of that list, so both steps need a mark
+    assert line(a.text, ".a[]?.id?").starts_with("number, 60000x")
     assert line(a.text, ".b") == "number, 2x (of 3): 1 1x, 2 1x"
     assert a.notes.len() == 1 && a.notes[0].contains("read as JSON Lines")
 }

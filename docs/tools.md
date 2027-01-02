@@ -122,14 +122,17 @@ The outline covers the whole file and not a sample. A log of 1 GB takes about 7 
 
 Numbers stand as they are in the file, also an ID with 19 digits or `1e-7`. A text stands as JSON, so `"\u00e9"` in the file is `"é"` in the outline.
 
-The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Six things differ there:
+The paths are in the language of `jq` and yq. `[]` stands for all items of a list. Nine things differ there:
 
-- In `jq`, a step into values of several types needs a `?`, as in `.items[]?.name?`.
-- yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there.
-- yq compares the value in `select(...)` with how a value is written, whatever its type, and reads `*` and `?` in it as wildcards too. So `select(.t == 1)` also finds the text `"1"` there, and `select(.t == true)` does not find `True`.
+- A step into values of several types carries a `?`, as in `.items[]?.name?`. Without it, `jq` 1.7 ends with an error wherever the step does not fit the type, and yq 4.55.1 where a name or a `select(...)` goes into a list. A step into a null carries none, because both give null there, and a `select(...)` carries it on its field, as in `select(.type? == "user")`, because yq reads none behind `select(...)`. If the field has several names and one before the last holds a list, the path still ends with an error, in `jq` also if it holds a plain value.
+- `[]` carries a `?` as well where both tools give a null of their own, which they do for a name that an object has not, and for an item behind the end of a list. `jq` iterates no null. If one object has a key twice and another lacks it, a `[]` behind that key carries no `?` where the key is part of the `key_path`. An item counted from the end, such as `.a[-2]`, ends with an error in yq 4.55.1 if the list is too short, also with a `?`. So does a name such as `.a["-1"]`, which yq reads as such an item.
+- yq reads a number in quotes, as in `.a["2"]`, also as the place of an item if `.a` is a list. Every step behind it carries a `?` if lists stand there.
+- yq reads `*` and `?` in a key as wildcards, also in quotes, so such a path can give more than one value there. Every step behind it carries a `?`.
+- yq compares the value in `select(...)` with how a value is written, whatever its type, and reads `*` and `?` in it as wildcards too. So `select(.t == 1)` also finds the text `"1"` there, and every step behind it carries a `?` if the file has both. `select(.t == true)` does not find `True`, but `select(.t == "True")` does, and no step behind that carries a `?` for it. Only `null` finds a null.
 - In yq 4.55.1, `select(.t == 17)` does not find a record whose `t` is an alias of 17, such as `*v`. The outline counts it.
+- In yq, `select(.type? == null)` also finds the lists and plain values beside the objects. The outline counts only the objects.
 - yq names other types than `jq`: `select(.type | type == "object")` needs `"!!map"` there, and `"array"` is `"!!seq"`.
-- If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so.
+- If a list and an object stand at the same path, or an object has both fields and names that are data, `[]` gives more in `jq` and yq than the outline counts. The line then says so, and every step behind that `[]` carries a `?`, because the outline does not count there what the fields hold.
 
 #### Kinds
 
@@ -166,6 +169,7 @@ The same rules apply to all formats:
 - Quote a key that has spaces, dots, or other special characters. In quotes, `*` and `?` match only themselves.
 - A path that matches nothing gives an error.
 - A key path is not a yq or `jq` expression. Only the forms in this table work.
+- A `?` behind a step, as the outline writes it, is read and says nothing about which values fit, so every path of an outline is a key path.
 
 ### Faults in a file
 
