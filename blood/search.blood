@@ -90,8 +90,8 @@ pub struct Answer { pub outcome: Outcome, pub fitting: u64 = 0, pub notes: Vec<N
 pub struct Found { pub answers: Vec<Answer> }
 
 /// The answers stand in the order of the subjects. What goes wrong is the answer of the files that need
-/// it, and of no other. Each file and address is read at most once in a call, and no address is open any
-/// more when it returns.
+/// it, and of no other. In a call, each address is asked for at most once, and each file is read at most once as
+/// what it can be: a data file, a catalog, a side file, or a schema. No address is open any more when it returns.
 pub fn find(subjects: Vec<Subject>, reach: Reach, upto: Upto, until: std.time.Timestamp) -> Found needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     Found { answers: jyt.gather.answers(subjects, reach, upto, until) }
 }

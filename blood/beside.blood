@@ -1,4 +1,4 @@
-/// The schema files beside a catalog, with the address in each.
+/// The schema files in the folder of a catalog, with the address in each.
 namespace jyt.beside
 
 /// A file that can hold a schema
@@ -11,8 +11,6 @@ pub struct Own {
 }
 
 pub struct Beside {
-    /// Where the catalog really is
-    pub folder: str
     /// Whether all users can add files to it, but not change those of others
     pub shared: bool
     pub files: Vec<Own>
@@ -28,20 +26,19 @@ pub fn stem_of(name: str) -> Option<str> {
     .None
 }
 
-/// The files in the folder of a catalog, but not those in folders below it. The path leads through no link.
-pub fn read(catalog: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Users } {
-    let folder = jyt.place.above(catalog) ?? ""
+/// The two files that a project keeps under fixed names hold no schema, and folders further down do not count.
+pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Users } {
     let found = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return .Err("the folder $folder cannot be listed") } }
     let files: Vec<Own> = []
     for f in found {
         let path = jyt.place.under(folder, f.name)
-        if stem_of(f.name) is .None || path == catalog || path.ends_with("/${jyt.side.PATH}") { continue }
+        if stem_of(f.name) is .None || path.ends_with("/${jyt.catalog.PATH}") || path.ends_with("/${jyt.side.PATH}") { continue }
         let thing = jyt.disk.at(path)
         if thing is .Absent | .Folder { continue }
         let says: Result<str, str> = if thing.no_file() is .Some(why) { .Err(why) } else { said(path) }
         files.push(Own { name: f.name.clone(), says, owner: jyt.users.Users.other(path) })
     }
-    .Ok(Beside { folder, shared: jyt.users.Users.share(folder), files })
+    .Ok(Beside { shared: jyt.users.Users.share(folder), files })
 }
 
 priv fn said(path: str) -> Result<str, str> needs { std.sys.Fs } {

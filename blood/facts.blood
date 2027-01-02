@@ -2,6 +2,7 @@
 namespace jyt.choice
 
 /// Something outside that a choice can depend on
+@derive(std.Eq)
 pub enum Fact {
     /// What is at a path
     At(str)
@@ -10,7 +11,7 @@ pub enum Fact {
     Catalog(str)
     /// The side file with this path
     Side(str)
-    /// The schema files beside the catalog with this path
+    /// The schema files in this folder, whose path leads through no link
     Beside(str)
     /// The file with the text of a web address
     Text(str)
@@ -63,14 +64,15 @@ pub fn Facts.give_catalog(mut f: Facts, path: str, move catalog: jyt.disk.Read<j
 pub fn Facts.give_side(mut f: Facts, path: str, move side: jyt.disk.Read<jyt.side.Side>) { f.sides.insert(path.clone(), move side) }
 
 /// Or why nobody knows the files
-pub fn Facts.give_beside(mut f: Facts, catalog: str, move files: Result<jyt.beside.Beside, str>) { f.beside.insert(catalog.clone(), move files) }
+pub fn Facts.give_beside(mut f: Facts, folder: str, move files: Result<jyt.beside.Beside, str>) { f.beside.insert(folder.clone(), move files) }
 
 /// The file that holds the text, or why there is none
 pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) { f.texts.insert(address.clone(), move file) }
 
 /// Goes on only if all of these are known, so that they are fetched side by side
 pub fn Facts.all(f: Facts, move facts: Vec<Fact>) fails { Wants } {
-    let missing = facts.filter() { fact => !f.has(fact) }
+    let missing: Vec<Fact> = []
+    for fact in facts { if !f.has(fact) && !missing.contains(fact) { missing.push(fact.clone()) } }
     if !missing.is_empty() { fail Wants { facts: move missing } }
 }
 
@@ -110,8 +112,8 @@ pub fn Facts.side(f: Facts, path: str) -> view jyt.disk.Read<jyt.side.Side> from
     found
 }
 
-pub fn Facts.beside(f: Facts, catalog: str) -> view Result<jyt.beside.Beside, str> from { f } fails { Wants } {
-    let .Some(found) = f.beside.get_view(catalog) else { fail Wants { facts: [.Beside(catalog.clone())] } }
+pub fn Facts.beside(f: Facts, folder: str) -> view Result<jyt.beside.Beside, str> from { f } fails { Wants } {
+    let .Some(found) = f.beside.get_view(folder) else { fail Wants { facts: [.Beside(folder.clone())] } }
     found
 }
 

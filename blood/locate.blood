@@ -63,7 +63,9 @@ priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: 
     for at in sides { told.unknown_keys(at, known)? }
     let by_source = [in_source(path, place, known)? for path in there]
     if by_source.any({ h => h is .Some(.File(_)) }) { return [h.clone() for h in by_source if h is .Some(h)] }
-    known.all([.Beside(there[i].clone()) for i in 0..there.len() if by_source[i] is .None])?
+    let asked = [there[i].clone() for i in 0..there.len() if by_source[i] is .None]
+    known.all([.At(path.clone()) for path in asked])?
+    known.all([.Beside(jyt.place.above(known.at(path)?.real) ?? "") for path in asked])?
     let out: Vec<Held> = []
     for i in 0..there.len() {
         let folder = jyt.place.above(there[i]) ?? ""
@@ -127,7 +129,8 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
 /// file that is named like the address goes first. Nobody knows the address of a file that cannot be read,
 /// so there the name counts, apart from `schema`, which says nothing.
 priv fn beside(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
-    let beside = match known.beside(catalog)? { .Err(why) => { return .Some(.Unclear("$why, and could have this schema")) }, .Ok(beside) => beside.clone() }
+    let folder = jyt.place.above(known.at(catalog)?.real) ?? ""
+    let beside = match known.beside(folder)? { .Err(why) => { return .Some(.Unclear("$why, and could have this schema")) }, .Ok(beside) => beside.clone() }
     let identity = place.identity()
     let whole = place.address().split("?")[0].replace(":", "/").split("/")
     let name = jyt.place.decoded(whole[whole.len() - 1])
@@ -135,14 +138,14 @@ priv fn beside(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Hel
     let found: Option<jyt.beside.Own> = .None
     let first: (u64, str) = (3, "")
     for own in beside.files {
-        if !distrust(own.owner, beside.shared, beside.folder).is_empty() { continue }
+        if !distrust(own.owner, beside.shared, folder).is_empty() { continue }
         let same = (jyt.beside.stem_of(own.name) ?? "") == stem
         if !(match own.says { .Ok(says) => says == identity, .Err(_) => same && stem != "schema" }) { continue }
         let rank: (u64, str) = (if own.name == name { 0 } else if same { 1 } else { 2 }, own.name.clone())
         if rank < first { found = .Some(own.clone()); first = rank }
     }
     let .Some(own) = found else { return .None }
-    let path = jyt.place.under(beside.folder, own.name)
+    let path = jyt.place.under(folder, own.name)
     .Some(if own.says is .Err(why) { .Unclear("$path cannot be read, and could be this schema: $why") } else { .File(path) })
 }
 

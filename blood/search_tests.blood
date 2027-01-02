@@ -303,6 +303,34 @@ file:///p/$url/.schemas/s.json by /p/$folder/.schemas/catalog.json through /p/.s
     }
 }
 
+/// Writes down each file that somebody opens and each folder that somebody lists.
+priv layer Read(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(heard) { mut h => h.push(path.clone()) }
+        std.sys.Fs.open(path, how)?
+    }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(heard) { mut h => h.push(dir.clone()) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+test "the schema files of a folder are read once for all catalogs in it and all data files" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [("urn:gone", "x.json")])?
+        put("/p/y.json", r#"{"$schema": "urn:none"}"#)?
+        put("/p/.schemas/config.json", r#"{"extends": ["one.json", "other.json"]}"#)?
+        for name in ["one", "other"] { put("/p/.schemas/$name.json", catalog([]))? }
+        put("/p/.schemas/s.json", r#"{"$id": "urn:s"}"#)?
+        let heard = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move heard)
+        provide { Read(heard) } { let _ = search(["/p/x.json", "/p/y.json"])? }
+        let read = std.sync.Shared.with_mutex(heard) { mut h => h.clone() }
+        for path in ["/p/.schemas", "/p/.schemas/s.json", "/p/.schemas/catalog.json", "/p/.schemas/config.json"] { assert read.filter({ r => r == path }).len() == 1 }
+    }
+}
+
 test "a download is asked for once, and a failed one is the answer of the files that need it" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("http://h/a.json", "x*.json"), ("http://h/b.json", "y*.json"), ("http://h/c.json", "z.json")])?
