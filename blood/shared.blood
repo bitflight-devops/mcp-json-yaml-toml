@@ -14,7 +14,7 @@ pub struct Shared {
 priv const FORM: str = "it is not an address in the form git+https://host/team/repository.git#version:path or git+ssh://git@host/team/repository.git#version:path"
 priv const SCHEME: str = "only https:// and ssh:// addresses can be used after git+. An address such as git@host:team/repository.git is written as ssh://git@host/team/repository.git"
 priv const LOGIN: str = "the address holds a login. Leave it out: Git uses the one that this computer has for the host"
-priv const QUERY: str = "the address has a part that starts with a question mark, which Git cannot use. A login belongs in the settings of Git"
+priv const QUERY: str = "the address has a question mark, and Git takes no query. In the name of a file, write it as %3F. A login belongs in the settings of Git"
 pub const NOT_INSIDE: str = "does not lead to a file inside the repository"
 
 /// Whether a text is meant as an address in another Git repository, also if it cannot be used
@@ -28,18 +28,21 @@ pub fn shared(text: str) -> Shared fails { Unclear } {
 priv fn read_shared(text: str) -> Result<Shared, str> {
     let (repository, place) = halves(text[4..text.len()].clone(), "#")
     place = std.text.strip_suffix(place, "#") ?? place
+    if text.contains("?") { return .Err(QUERY.clone()) }
     if place.contains("#") { return .Err(PART.clone()) }
     // A line break, also an escaped one, could change what Git asks the program that knows the logins
     let whole = ""
     std.url.decode_segment(text, mut whole) catch { std.Malformed { .. } => { return .Err(FORM.clone()) } }
     for c in std.bytes.of_str(whole) { if c < 32 || c == 127 { return .Err(FORM.clone()) } }
-    let start = std.text.ascii_lower_str(repository)
-    if !(start.starts_with("https://") || start.starts_with("ssh://")) { return .Err(SCHEME.clone()) }
+    let (scheme, rest) = halves(repository, "://")
+    let ssh = std.text.ascii_lower_str(scheme) == "ssh"
+    if !ssh && std.text.ascii_lower_str(scheme) != "https" { return .Err(SCHEME.clone()) }
+    // What is behind a login is the host. A URL parser ends the host at a `\` or a `/` before it looks for the login
+    if (try std.text.rfind(rest, "@")) is .Ok(at) && !(ssh && is_user(rest[0..at].clone())) { return .Err(LOGIN.clone()) }
+    if rest.contains("\\") { return .Err(FORM.clone()) }
     let url = std.url.parse(repository) catch { std.Malformed { .. } => { return .Err(FORM.clone()) } }
-    // A token can be the name of the user. For SSH, the name is no secret
-    if url.userinfo.contains(":") || !url.userinfo.is_empty() && url.scheme == "https" { return .Err(LOGIN.clone()) }
-    if url.query is .Some(_) { return .Err(QUERY.clone()) }
-    if url.host.is_empty() || url.path.len() < 2 { return .Err(FORM.clone()) }
+    // SSH reads a host that starts with `-` as an option
+    if url.host.is_empty() || decoded(url.host).starts_with("-") || url.path.len() < 2 { return .Err(FORM.clone()) }
     let (version, inside) = halves(place, ":")
     let ref = if version.is_empty() { "HEAD" } else { decoded(version) }
     // Git reads each of these as something else than the name of a tag or a branch, which can have none of them
@@ -80,20 +83,21 @@ priv fn escaped(name: str) -> str {
     out
 }
 
-/// An address that must not be used, without what can be a login in it, and without its query
+/// Whether a text is only the name of a user, which is no secret in an SSH address. Behind each of these marks, a
+/// password can start or go on
+priv fn is_user(text: str) -> bool {
+    let whole = decoded(text)
+    !["@", ":", "/", "?", "#"].any({ mark => whole.contains(mark) })
+}
+
+/// An address that must not be used, without all that can be a login in it. That is a query, and everything up to the
+/// last `@`, because a password can hold the marks that end a host
 priv fn without_login(text: str) -> str {
-    let shown = text.clone()
-    if (try std.text.rfind(text, "@")) is .Ok(at) {
-        let before = text[0..at].clone()
-        let (scheme, login) = if before.contains("://") { halves(before, "://") } else { ("", before.clone()) }
-        let (_, rest) = halves(text, "://")
-        let (host, _) = halves(rest, "/")
-        // A password can hold the marks that end a host, so all before the last `@` goes. That one can be in a
-        // query, and then what follows it is a part of the query too
-        if login.contains(":") || host.contains("@") && !scheme.ends_with("ssh") {
-            shown = "$scheme${if scheme.is_empty() { "" } else { "://" }}...@${if before.contains("?") { "..." } else { text[at + 1..text.len()].clone() }}"
-        }
-    }
-    let (start, _) = halves(shown, "?")
-    if start.len() == shown.len() { shown } else { "$start?..." }
+    let small = std.text.ascii_lower_str(text)
+    let from: u64 = if small.starts_with("git+https://") { 12 } else if small.starts_with("git+ssh://") { 10 } else { 4 }
+    if from == 10 && (try text.find_from("@", from)) is .Ok(at) && is_user(text[from..at].clone()) { from = at + 1 }
+    let behind = from
+    for mark in ["@", "%40"] { if (try std.text.rfind(text, mark)) is .Ok(at) { behind = std.num.max(behind, at + mark.len()) } }
+    let query = text.find("?") catch { NotFound { .. } => text.len() }
+    "${text[0..from]}${if behind > from { "...@" } else { "" }}${text[behind..std.num.max(behind, query)]}${if query < text.len() { "?..." } else { "" }}"
 }

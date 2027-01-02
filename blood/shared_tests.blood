@@ -1,14 +1,6 @@
 /// Addresses in other Git repositories, as a person writes them and as an answer shows them.
 namespace jyt.search
 
-priv const NONE_YET: str = "it is in another Git repository, and this program reads none yet"
-priv const NO_ADDRESS: str = "it is not an address in the form git+https://host/team/repository.git#version:path or git+ssh://git@host/team/repository.git#version:path"
-priv const OTHER_SCHEME: str = "only https:// and ssh:// addresses can be used after git+. An address such as git@host:team/repository.git is written as ssh://git@host/team/repository.git"
-priv const A_PART: str = "it names a part of a schema, and only a whole schema can be used"
-priv const OUTSIDE: str = "its path does not lead to a file inside the repository"
-priv const A_LOGIN: str = "the address holds a login. Leave it out: Git uses the one that this computer has for the host"
-priv const A_QUERY: str = "the address has a part that starts with a question mark, which Git cannot use. A login belongs in the settings of Git"
-
 test "an address in another repository is shown in one spelling" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         put("/p/x.json", "{}")?
@@ -17,59 +9,97 @@ test "an address in another repository is shown in one spelling" {
             ("GIT+HTTPS://H:443/r.git#V1:./c/../a%20b.json#", "https://h/r.git#V1:a%20b.json"),
             ("git+https://h:8443/r.git#:a.json", "https://h:8443/r.git#HEAD:a.json"),
             ("git+ssh://git@h/r.git#schemas@1.2.0:a+b,c=d.json", "ssh://git@h/r.git#schemas@1.2.0:a+b,c=d.json"),
+            ("git+ssh://h/r.git#:what%3F.json", "ssh://h/r.git#HEAD:what%3F.json"),
             ("git+https://h/r.git#fix/%2312:gr%C3%B6%C3%9Fe %231%25.json", "https://h/r.git#fix/%2312:gr%C3%B6%C3%9Fe%20%231%25.json"),
-        ] { assert search(["/p/x.json"], given: given.clone())?.answers == "git+$shown by : $NONE_YET" }
+        ] {
+            let answer = search(["/p/x.json"], given: given.clone())?.answers
+            assert answer.starts_with("git+$shown by : ") && told(answer) == "none yet"
+         }
     }
+}
+
+/// What is wrong with an address, in the words that somebody needs to correct it
+priv fn told(answer: str) -> str {
+    for (words, what) in [("in the form", "form"), ("only https:// and ssh://", "scheme"), ("holds a login", "login"), ("as %3F", "query"), ("a part of a schema", "part"), ("inside the repository", "outside"), ("reads none yet", "none yet")] { if answer.contains(words) { return what.clone() } }
+    answer.clone()
 }
 
 test "an address that no repository can have is refused, and no answer repeats a login" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         for (given, shown, why) in [
-            ("https://h/r.git", "", NO_ADDRESS),
-            ("https://h/r.git#v2", "", NO_ADDRESS),
-            ("https://h/r.git#v2:", "", NO_ADDRESS),
-            ("https://h/r.git#v2:a/..", "", NO_ADDRESS),
-            ("https://h#v2:a.json", "", NO_ADDRESS),
-            ("ssh:///r.git#v2:a.json", "", NO_ADDRESS),
-            ("https://h:port/r.git#v2:a.json", "", NO_ADDRESS),
-            ("https://h/r.git#v1:a%0Ab.json", "", NO_ADDRESS),
-            ("https://h/r%0A.git#v1:a.json", "", NO_ADDRESS),
-            ("https://h/r.git#v\n1:a.json", "", NO_ADDRESS),
-            ("https://h/r.git#v%zz%0A1:a.json", "", NO_ADDRESS),
+            ("https://h/r.git", "", "form"),
+            ("https://h/r.git#v2", "", "form"),
+            ("https://h/r.git#v2:", "", "form"),
+            ("https://h/r.git#v2:a/..", "", "form"),
+            ("https://h#v2:a.json", "", "form"),
+            ("ssh:///r.git#v2:a.json", "", "form"),
+            ("https://h:port/r.git#v2:a.json", "", "form"),
+            ("https://h/r.git#v1:a%0Ab.json", "", "form"),
+            ("https://h/r%0A.git#v1:a.json", "", "form"),
+            ("https://h/r.git#v\n1:a.json", "", "form"),
+            ("https://h/r.git#v%zz%0A1:a.json", "", "form"),
+            // A catalog is JSON, so a `\` is written twice
+            ("https://h/a\\\\r.git#v1:a.json", "https://h/a\\r.git#v1:a.json", "form"),
             // Git reads these as an option, as a wish to overwrite, and as two names
-            ("https://h/r.git#--upload-pack=x:a.json", "", NO_ADDRESS),
-            ("https://h/r.git#%2Bv1:a.json", "", NO_ADDRESS),
-            ("https://h/r.git#v1%3Av2:a.json", "", NO_ADDRESS),
-            ("https://h/r.git#v*:a.json", "", NO_ADDRESS),
-            ("http://h/r.git#v1:a.json", "", OTHER_SCHEME),
-            ("git@h:team/r.git", "", OTHER_SCHEME),
-            ("file:///r.git#v1:a.json", "", OTHER_SCHEME),
-            ("orders.git", "", OTHER_SCHEME),
-            ("https://h/r.git#v1:a.json#/$$defs/id", "", A_PART),
-            ("https://h/r.git#v1:../a.json", "", OUTSIDE),
-            ("https://h/r.git#v1:..", "", OUTSIDE),
-            ("https://h/r.git#v1:a/../../b.json", "", OUTSIDE),
-            ("https://h/r.git#v1:%2E%2E/a.json", "", OUTSIDE),
-            ("https://h/r.git#v1:/etc/a.json", "", OUTSIDE),
-            ("https://dev:SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", A_LOGIN),
-            ("https://:SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", A_LOGIN),
-            ("https://SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", A_LOGIN),
-            ("https://SECRET@h/r.git#schemas@1.2.0:a.json", "https://...@1.2.0:a.json", A_LOGIN),
-            ("ssh://git:SECRET@h/r.git#v1:a.json", "ssh://...@h/r.git#v1:a.json", A_LOGIN),
-            ("https://[:SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", A_LOGIN),
-            // These two marks end the host, so the rest of the password looks like a path or a version
-            ("https://dev:SECRET/SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", NO_ADDRESS),
-            ("https://dev:SECRET#SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", A_PART),
-            ("https://h/r.git?token=SECRET#v1:a.json", "https://h/r.git?...", A_QUERY),
-            ("https://h/r.git?token=a@SECRET#v1:a.json", "https://h/r.git?...", A_QUERY),
-            ("https://h:8443/r.git?token=a@SECRET#v1:a.json", "https://...@...", A_QUERY),
-            ("https://h/r.git?token=a:b@SECRET#v1:a.json", "https://...@...", A_QUERY),
-            ("https://h/r.git?token=a#SECRET#v1:a.json", "https://h/r.git?...", A_PART),
+            ("https://h/r.git#--upload-pack=x:a.json", "", "form"),
+            ("https://h/r.git#%2Bv1:a.json", "", "form"),
+            ("https://h/r.git#v1%3Av2:a.json", "", "form"),
+            ("https://h/r.git#v*:a.json", "", "form"),
+            // SSH reads these as an option
+            ("ssh://-oProxyCommand=x/r.git#v1:a.json", "", "form"),
+            ("ssh://git@%2DoProxyCommand=x/r.git#v1:a.json", "", "form"),
+            ("http://h/r.git#v1:a.json", "", "scheme"),
+            ("file:///r.git#v1:a.json", "", "scheme"),
+            ("orders.git", "", "scheme"),
+            ("https://h/r.git#v1:a.json#/$$defs/id", "", "part"),
+            ("https://h/r.git#v1:../a.json", "", "outside"),
+            ("https://h/r.git#v1:..", "", "outside"),
+            ("https://h/r.git#v1:a/../../b.json", "", "outside"),
+            ("https://h/r.git#v1:%2E%2E/a.json", "", "outside"),
+            ("https://h/r.git#v1:/etc/a.json", "", "outside"),
+            ("https://dev:SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("https://:SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("HTTPS://SECRET@h/r.git#v1:a.json", "HTTPS://...@h/r.git#v1:a.json", "login"),
+            ("https://SECRET@h/r.git#schemas@1.2.0:a.json", "https://...@1.2.0:a.json", "login"),
+            ("https://SEC@RET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("https://[:SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("https://dev:SECRET%40h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "form"),
+            // Each of these marks ends the host, so the rest of the password looks like a path, a query, or a version
+            (r"https://CORP\\dev:SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            (r"ssh://CORP\\dev:SECRET@h/r.git#v1:a.json", "ssh://...@h/r.git#v1:a.json", "login"),
+            (r"https://SEC\\RET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("https://SEC/RET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("https://dev:/SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("https://dev:443/SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
+            ("https://dev:SEC?RET@h/r.git#v1:a.json", "https://...@?...", "query"),
+            ("https://dev:SEC#RET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "part"),
+            // The name of a user is no secret for SSH, but what follows it can be
+            ("ssh://git@h/r.git#v1:../a.json", "", "outside"),
+            ("ssh://git@h/r.git#schemas@1.2.0:../a.json", "ssh://git@...@1.2.0:../a.json", "outside"),
+            ("ssh://git:SECRET@h/r.git#v1:a.json", "ssh://...@h/r.git#v1:a.json", "login"),
+            ("ssh://git%3ASECRET@h/r.git#v1:a.json", "ssh://...@h/r.git#v1:a.json", "login"),
+            ("ssh://dev@corp:SECRET@h/r.git#v1:a.json", "ssh://dev@...@h/r.git#v1:a.json", "login"),
+            ("ssh://SEC/RET@h/r.git#v1:a.json", "ssh://...@h/r.git#v1:a.json", "login"),
+            ("ssh://SEC?RET@h/r.git#v1:a.json", "ssh://...@?...", "query"),
+            ("ssh://SEC#RET@h/r.git", "ssh://...@h/r.git", "form"),
+            ("ssh://dev@SECRET@h/r.git", "ssh://dev@...@h/r.git", "login"),
+            ("SECRET@h/r.git", "...@h/r.git", "scheme"),
+            ("dev:SECRET@h:team/r.git", "...@h:team/r.git", "scheme"),
+            ("http://SECRET@h/r.git#v1:a.json", "...@h/r.git#v1:a.json", "scheme"),
+            ("SECRET@h/r.git#ssh://x", "...@h/r.git#ssh://x", "scheme"),
+            ("https://h/r.git?token=SECRET#v1:a.json", "https://h/r.git?...", "query"),
+            ("https://h/r.git#v1?token=SECRET:a.json", "https://h/r.git#v1?...", "query"),
+            ("https://h/r.git#v1:a.json?token=SECRET", "https://h/r.git#v1:a.json?...", "query"),
+            ("https://h/r.git?token=a@SECRET#v1:a.json", "https://...@?...", "query"),
+            ("ssh://git@h/r.git?token=SECRET#v1:a.json", "ssh://git@h/r.git?...", "query"),
         ] {
-            project("/p/x.json", [("git+$given".replace("\n", "\\n"), "**")])?
-            let (before, after) = ("git+${if shown.is_empty() { given } else { shown }} by ", ": $why")
-            assert search(["/p/x.json"])?.answers == "$before/p/.schemas/catalog.json$after"
-            assert search(["/p/x.json"], given: "git+$given")?.answers == "$before$after"
+            let before = "git+${if shown.is_empty() { given } else { shown }} by "
+            let text = given.replace("\n", "\\n")
+            project("/p/x.json", [("git+$text", "**")])?
+            for (answer, by) in [(search(["/p/x.json"])?.answers, "/p/.schemas/catalog.json: "), (search(["/p/x.json"], given: "git+${given.replace("\\\\", "\\")}")?.answers, ": ")] {
+                assert answer.starts_with("$before$by") && !answer.contains("SECRET")
+                assert "$given ${told(answer)}" == "$given $why"
+            }
         }
     }
 }
@@ -88,18 +118,19 @@ test "a login stays hidden where an answer names several schemas, or one that do
 test "a side file names a catalog in another repository by its path, by its folder, or by the repository alone" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         for (named, shown, why) in [
-            ("https://h/r.git", "https://h/r.git#HEAD:.schemas/catalog.json", NONE_YET),
-            ("https://h/r.git#v2:", "https://h/r.git#v2:.schemas/catalog.json", NONE_YET),
-            ("ssh://git@h/r.git#v2:parts/a%20b/", "ssh://git@h/r.git#v2:parts/a%20b/.schemas/catalog.json", NONE_YET),
-            ("https://h/r.git#v2:.schemas/public.json", "https://h/r.git#v2:.schemas/public.json", NONE_YET),
-            ("https://h/r.git#v2:../parts", "https://h/r.git#v2:../parts", OUTSIDE),
-            ("https://SECRET@h/r.git", "https://...@h/r.git", A_LOGIN),
-            ("https://h/r.git?token=SECRET", "https://h/r.git?...", A_QUERY),
+            ("https://h/r.git", "https://h/r.git#HEAD:.schemas/catalog.json", "none yet"),
+            ("https://h/r.git#v2:", "https://h/r.git#v2:.schemas/catalog.json", "none yet"),
+            ("ssh://git@h/r.git#v2:parts/a%20b/", "ssh://git@h/r.git#v2:parts/a%20b/.schemas/catalog.json", "none yet"),
+            ("https://h/r.git#v2:.schemas/public.json", "https://h/r.git#v2:.schemas/public.json", "none yet"),
+            ("https://h/r.git#v2:../parts", "https://h/r.git#v2:../parts", "outside"),
+            ("https://SECRET@h/r.git", "https://...@h/r.git", "login"),
+            ("https://h/r.git?token=SECRET", "https://h/r.git?...", "query"),
         ] {
             project("/p/x.json", [])?
             put("/p/.schemas/config.json", "{\"extends\": [\"git+$named\"]}")?
-            assert search(["/p/x.json"])?.answers == " by git+$shown through /p/.schemas/config.json: $why"
-            assert search(["/p/.schemas/config.json"])?.answers == " by  (Topic.NotRead git+$shown: $why)"
+            let (of_data, of_side) = (search(["/p/x.json"])?.answers, search(["/p/.schemas/config.json"])?.answers)
+            assert of_data.starts_with(" by git+$shown through /p/.schemas/config.json: ") && told(of_data) == why
+            assert of_side.starts_with(" by  (Topic.NotRead git+$shown: ") && told(of_side) == why
         }
     }
 }
