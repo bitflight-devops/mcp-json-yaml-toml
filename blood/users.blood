@@ -10,10 +10,9 @@ pub service Users {
     fn share(folder: str) -> bool
 }
 
-/// On Windows, no file tells its owner, so none belongs to another user.
+/// On Windows, no file tells its owner. There `std` says 0, so none belongs to another user.
 pub layer Users.Disk: Users needs { std.os.Libc, std.sys.Fs } {
     fn other(path: str) -> str {
-        if std.path.host_flavor() is .Windows { return "" }
         let file = std.os.lstat(path) catch { std.os.Errno { .. } => { return "its owner is not known" } }
         let owner = std.sys.stat_uid(file)
         if owner == 0 || std.os.current_euid() is .Some(me) && me == owner { "" } else { "it belongs to user $owner" }

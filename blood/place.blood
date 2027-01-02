@@ -2,7 +2,7 @@
 namespace jyt.place
 
 pub enum Place {
-    /// A whole path, as `plain` writes it, or the path of a file in a commit
+    /// A whole path, with slashes on each system, or the path of a file in a commit
     File(str)
     /// In another Git repository, and nobody has looked up the commit yet
     Shared(Shared)
@@ -55,7 +55,7 @@ pub fn under(folder: str, path: str) -> str {
         return if inside == "." { top.clone() } else { "$top$inside" }
     }
     let flavor = std.path.host_flavor()
-    plain(std.path.normalize_in(flavor, std.path.join_in(flavor, folder, path)))
+    jyt.system.slashes(std.path.normalize_in(flavor, std.path.join_in(flavor, folder, path)))
 }
 
 /// The folder above, or nothing for the top of the disk or of a commit
@@ -100,10 +100,6 @@ pub fn Place.identity(p: Place) -> str {
 /// A web address as `https`, also if it is written with `http`
 pub fn secure(address: str) -> str { if address.starts_with("http://") { "https://${address[7..address.len()]}" } else { address.clone() } }
 
-/// A path with slashes, which Windows takes as well. So each system compares a path with the patterns of a
-/// catalog in the same way.
-pub fn plain(path: str) -> str { if std.path.host_flavor() is .Windows { path.replace("\\", "/") } else { path.clone() } }
-
 /// A single letter is a drive of Windows.
 priv fn has_scheme(text: str) -> bool {
     let end = text.find(":") catch { NotFound { .. } => { return false } }
@@ -131,5 +127,5 @@ pub fn decoded(text: str) -> str {
 priv fn path_of(url: std.url.Url) -> str {
     let path = decoded(url.path)
     if !url.host.is_empty() { return "//${url.host}$path" }
-    if std.path.host_flavor() is .Windows && path.len() > 2 && is_drive(path[1..3]) { path[1..path.len()].clone() } else { path }
+    jyt.system.from_url(path)
 }

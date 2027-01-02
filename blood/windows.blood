@@ -1,0 +1,7 @@
+/// What is only so on Windows. `jyt.system` says when it counts.
+namespace jyt.windows
+
+pub fn slashes(path: str) -> str { path.replace("\\", "/") }
+
+/// In a URL, a slash is in front of the drive.
+pub fn from_url(path: str) -> str { if path.len() > 2 && path.byte(2) == ':' { path[1..path.len()].clone() } else { path.clone() } }

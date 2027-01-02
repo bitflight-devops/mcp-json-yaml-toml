@@ -48,7 +48,7 @@ pub fn read<T>(path: str, use: (str) -> Result<T, jyt.source.Fault>) -> Read<T> 
 
 /// Where a path really leads. A path in a file starts there, and the folders above it are those of its
 /// project.
-pub fn real(path: str) -> str needs { std.sys.Fs } { jyt.place.plain(std.sys.Fs.resolve(path) ?? path) }
+pub fn real(path: str) -> str needs { std.sys.Fs } { jyt.system.slashes(std.sys.Fs.resolve(path) ?? path) }
 
 /// The link that keeps a path from leading anywhere, or nothing if a part of the path is just not there
 priv fn broken_link(path: str) -> Option<str> needs { std.sys.Fs } {

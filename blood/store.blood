@@ -55,7 +55,7 @@ priv fn path_of(address: str) -> Option<str> needs { std.sys.Env } {
     } catch { std.Malformed { .. } | std.NotFound { .. } => { name = "" } }
     if name.ends_with(".json") { name = name[0..name.len() - 5].clone() }
     let hash = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(address)))
-    .Some("${jyt.place.plain(home)}/.cache/mcp-json-yaml-toml/schemas/${if name.is_empty() { "schema" } else { name[0..std.num.min(name.len(), MOST_NAME)] }}-${hash[0..16]}.json")
+    .Some("${jyt.system.slashes(home)}/.cache/mcp-json-yaml-toml/schemas/${if name.is_empty() { "schema" } else { name[0..std.num.min(name.len(), MOST_NAME)] }}-${hash[0..16]}.json")
 }
 
 /// It holds why the last download failed.
