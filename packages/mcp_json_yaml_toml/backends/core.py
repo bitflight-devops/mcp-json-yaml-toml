@@ -121,9 +121,9 @@ def no_program() -> str:
         f"This package has no program that reads files for {platform.system()} on "
         f"{platform.machine()}: {CORE_PATH} does not exist. The releases have the "
         "program for a 64-bit Python on Linux and macOS 15 or newer, both for x86_64 "
-        "and ARM, and on Windows for x86_64. There, a commit hook of prek or pre-commit "
-        "has it if its `rev` is the tag of a release. In a checkout of the repository, "
-        "scripts/build_core.sh builds it."
+        "and ARM, and on Windows for x86_64. A package that was built from the "
+        "repository has it only at the commit of a release. In a checkout of the "
+        "repository, scripts/build_core.sh builds it."
     )
 
 
