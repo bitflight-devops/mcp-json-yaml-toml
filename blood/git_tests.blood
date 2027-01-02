@@ -32,7 +32,9 @@ pub fn Bed.variables(b: Bed, more: Vec<(str, str)> = []) -> std.sys.EnvMap {
 
 priv fn Bed.git(b: Bed, folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let c = std.sys.command("git")
-    c.args = args.clone()
+    // After a commit, Git would clean up in the background, and have a file of its own there for that time
+    c.args = ["-c", "maintenance.auto=false"]
+    c.args.append_cloned(args)
     c.cwd = folder.clone()
     c.env = .Some(["$name=$value" for (name, value) in b.env])
     std.sys.Process.run(c)?.stdout.trim()
@@ -269,10 +271,11 @@ test "how long one server takes does not count for another one that is asked lat
     }
 }
 
-/// Git runs the command with a shell on each system
+/// Git runs the command with a shell on each system. Without the braces, `&` in it takes `cd` along, and then the
+/// shell of macOS keeps open what Git reads until the end
 priv fn Bed.serve(b: Bed, command: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let settings = "${b.top}/settings"
-    put(settings, "${std.sys.Fs.read_text(settings)?}[uploadpack]\n\tpackObjectsHook = \"(cd '${b.top}' && $command) &&\"\n")?
+    put(settings, "${std.sys.Fs.read_text(settings)?}[uploadpack]\n\tpackObjectsHook = \"(cd '${b.top}' && { $command; }) &&\"\n")?
 }
 
 priv const HANGS: str = "for i in `seq 600`; do echo >> alive; sleep 0.05; done"
@@ -307,9 +310,7 @@ pub fn Bed.goes_on_after_git(b: Bed, address: str) -> bool needs { std.sys.Fs, s
     put("${b.top}/p/x.json", "{\"$$schema\": \"$address\"}")?
     b.serve(leaves)?
     provide { std.sys.Env.Fixed(b.variables([("GIT_ALLOW_PROTOCOL", "file:ssh"), ("GIT_SSH_COMMAND", "cd ${b.top}; $leaves")])) } {
-        let said = b.check()?.answers
-        std.sys.Fs.write("said.txt", std.bytes.of_str(said))?
-        assert said.contains("fatal: ")
+        assert b.check()?.answers.contains("fatal: ")
         b.server_goes_on()?
     }
 }

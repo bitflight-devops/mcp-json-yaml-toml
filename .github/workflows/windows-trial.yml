@@ -9,19 +9,19 @@ permissions:
 
 jobs:
   blood:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: "3.15"
     steps:
       - uses: actions/checkout@v7
-      - run: bash trial/mac_git.sh
-      - run: scripts/install_blood.sh
-      - timeout-minutes: 8
-        working-directory: blood
-        run: |
-          for k in "server for logins" "its SSH ends too"; do
-            for i in 1 2 3; do
-              rm -f said.txt
-              blood test -k "$k" 2>&1 | grep "fail \|listed" || true
-              cat said.txt || true
-              echo
-            done
-          done
+      - if: runner.os == 'macOS'
+        run: bash trial/mac_git.sh
+      - uses: astral-sh/setup-uv@v10.4.2
+      - timeout-minutes: 15
+        uses: ./.github/actions/build-wheel
+      - timeout-minutes: 5
+        run: uv run pytest --no-cov -rs packages/mcp_json_yaml_toml/tests/test_search.py packages/mcp_json_yaml_toml/tests/test_outline.py
