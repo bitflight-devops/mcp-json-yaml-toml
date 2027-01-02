@@ -26,7 +26,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Before you settle the design of a hard part, compare how other projects solve it. `docs/agents/compare-projects.md` says how to find them, and a pull request with the type `feat` names them.
-- Before you build on a library or a tool, also one that is installed already, look up who maintains it now and whether it has a successor. Then run it against the others on the real task, and name them with the results in the pull request.
+- Before you choose a library or a tool for new or redesigned code, also one that is installed already, look up who maintains it now, whether it has a successor, and what else does the job. Run the candidates on the real task, and give the results under `## Tradeoffs` in the pull request.
 - Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle. In the question, say who meets the problem, what happens to them, and why the goals do not settle it.
 
 ## Code
