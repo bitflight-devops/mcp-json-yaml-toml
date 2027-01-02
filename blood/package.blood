@@ -4,6 +4,7 @@ Package {
     entry: "jyt.main"
     toolchain: "0.0.30"
     caps: [.Env, .Fs, .Stdio]
+    test_caps: [.Clock, .Process, .Scheduler]
     deps: [Dep { name: "yaml", source: .Blood }, Dep { name: "toml", source: .Blood }, Dep { name: "regex", source: .Blood }]
     // Not every computer with Windows has the C runtime, so the program holds its own copy
     ffi: Ffi { windows: Link { libs: ["libcmt", "libvcruntime", "libucrt"] } }

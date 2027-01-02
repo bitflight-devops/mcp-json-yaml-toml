@@ -5,9 +5,14 @@ paths:
   - "scripts/*.sh"
   - "scripts/update_json_schema_tests.py"
   - "packages/mcp_json_yaml_toml/backends/core.py"
+  - "packages/mcp_json_yaml_toml/certificates.py"
+  - "packages/mcp_json_yaml_toml/fetch.py"
+  - "packages/mcp_json_yaml_toml/openssl.py"
   - "packages/mcp_json_yaml_toml/services/change_check.py"
   - "packages/mcp_json_yaml_toml/services/file_check.py"
   - "packages/mcp_json_yaml_toml/services/findings.py"
+  - "packages/mcp_json_yaml_toml/systems/**"
+  - "packages/mcp_json_yaml_toml/tests/test_fetch.py"
   - "packages/mcp_json_yaml_toml/tests/test_linked_schemas.py"
   - "packages/mcp_json_yaml_toml/tests/test_outline.py"
 ---
@@ -49,6 +54,15 @@ Python passes the path of the file, the key path, and the other parameters as te
 - A sentence says only what somebody with the file and without the schema can use: the line, the key path, what stands there, and what the schema takes there. If it is about the closest of several forms only, it says so. A value or a key that it names as taken has to fit all schemas that hold for the place: `allowed.blood` finds these, and puts it to each of them until the steps for sentences run out. A type is only read from their rules. So one can be named that fits no value, such as if the condition of an `if` asks for more than a type, or if two forms of a `oneOf` take the type.
 
 An outline never compares numbers as floats, and lists a value as it stands in the file. Which numbers are one kind depends on the tool that agents read the format with: `jq` compares their value, and `yq` how they are written. `number` in `path.blood` has both rules, for the paths of the program and of a caller.
+
+## Downloads
+
+Code that needs a file from the web asks the service `Web` in `web.blood`. `Web.Helper` gets it from a program, whose command it is given. `fetch.py` is written to be that program, because the HTTPS of Blood ignores the proxy settings. `Web.Canned` holds the files of a test. The head of `web.blood` says what a caller has to know, and both layers keep to it. How many downloads run at once, and that another program makes them, stays behind `Web`, so that a layer in Blood can take its place.
+
+- The reason for a failed download never quotes the address, because it can hold a login.
+- `fetch.py` imports nothing that it does not need, because a caller waits for its start. `Trust` in `certificates.py` opens its connections, and those of `downloads.py`.
+- What OpenSSL trusts on every system is in `openssl.py`. What only one system has is in its file in `systems/`. `system` in `systems/current.py` is the file of this computer, so that the code for downloads never asks which system it is.
+- `web_tests.blood` tests the pipe to a program of a few lines, and `test_fetch.py` tests `fetch.py` against a server on this computer.
 
 ## Memory
 

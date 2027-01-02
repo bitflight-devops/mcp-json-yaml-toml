@@ -1,0 +1,25 @@
+namespace jyt.web
+
+priv struct Shelf { asked: Set<str>, open: Vec<str> }
+
+/// For tests: the file of each address, or why there is none, which is also the answer for an address that
+/// is not here. The last address is answered first, so that no caller can rely on the order.
+pub layer Web.Canned(answers: Map<str, Result<str, str>>): Web {
+    let shelf: std.sync.Shared<std.sync.Mutex<Shelf>> = std.sync.Shared.new_mutex<Shelf>(Shelf { asked: Set.new(), open: [] })
+    fn ask(addresses: Vec<str>) {
+        std.sync.Shared.with_mutex(shelf) { mut s =>
+            for a in addresses { if s.asked.insert(a.clone()) { s.open.push(a.clone()) } }
+        }
+    }
+    fn next(until: std.time.Timestamp) -> Option<Answer> {
+        if std.tasks.scope_cancelled() { return .None }
+        let address: Option<str> = std.sync.Shared.with_mutex(shelf) { mut s => try s.open.pop() }
+        let .Some(a) = address else { return .None }
+        let body: Result<std.bytes.Bytes, str> = match answers.lookup(a) {
+            .Some(.Ok(text)) => .Ok(std.bytes.Bytes.from_vec(std.bytes.of_str(text))),
+            .Some(.Err(why)) => .Err(why.clone()),
+            .None => .Err("the test has no file for this address"),
+        }
+        .Some(Answer { address: move a, body: move body })
+    }
+}

@@ -13,12 +13,12 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml import __version__
 from mcp_json_yaml_toml.backends import core
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 from mcp_json_yaml_toml.tools.schema import data_schema
+from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
