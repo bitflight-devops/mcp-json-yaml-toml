@@ -3,7 +3,7 @@
 It gets an address on each line, and answers in any order with a line
 ``LENGTH STATUS ADDRESS`` and that many bytes. With a status from 200 to 299 they are the
 file. With any other they say in words why there is none, and the status is 0 if no server
-gave one. The program ends when its input does.
+gave one. The program ends when its input does, or when one of its threads fails.
 
 To import httpx takes longer than httpx2, and a caller waits for that.
 """
@@ -215,12 +215,14 @@ def main() -> None:
             if answer(job, 0, TOO_LONG.encode()):
                 start(work)
 
-    def end(fault: threading.ExceptHookArgs) -> None:
+    def end_program(fault: threading.ExceptHookArgs) -> None:
         # Without this, only the thread ends, and the addresses that need it get no answer
-        threading.__excepthook__(fault)
-        os._exit(1)
+        try:
+            threading.__excepthook__(fault)
+        finally:
+            os._exit(1)
 
-    threading.excepthook = end
+    threading.excepthook = end_program
     start(watch)
     for number, line in enumerate(sys.stdin.buffer):
         if number < DOWNLOADS_AT_ONCE:

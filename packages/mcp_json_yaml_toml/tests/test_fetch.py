@@ -35,18 +35,18 @@ PROGRAM_WITH_ONE_SECOND = [
     "-c",
     "from mcp_json_yaml_toml import fetch; fetch.SECONDS = 1; fetch.main()",
 ]
-PROGRAM_WITH_THREE_THREADS = [
+PROGRAM_WITHOUT_MORE_THREADS = [
     *PROGRAM[:2],
     "-c",
     """
 import threading
 from mcp_json_yaml_toml import fetch
 start = threading.Thread.start
-def start_up_to_three(thread):
-    if threading.active_count() == 3:
+def start_from_the_main_thread(thread):
+    if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("can't start new thread")
     start(thread)
-threading.Thread.start = start_up_to_three
+threading.Thread.start = start_from_the_main_thread
 fetch.SECONDS = 1
 fetch.main()
 """,
@@ -584,7 +584,7 @@ def test_program_when_it_gets_no_thread_for_the_next_download_then_ends(
     server: Server, start_helper: Callable[..., Helper]
 ) -> None:
     server.acts["/slow-head"] = write_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2)
-    helper = start_helper(PROGRAM_WITH_THREE_THREADS)
+    helper = start_helper(PROGRAM_WITHOUT_MORE_THREADS)
     helper.get(f"{server.url}/slow-head")
 
     assert helper.program.wait(SECONDS / 2) != 0
