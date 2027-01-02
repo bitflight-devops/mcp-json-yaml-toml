@@ -55,10 +55,9 @@ def open_download(
             try:
                 return stack.enter_context(request)
             except httpx.ConnectError as error:
-                refusal = find_refusal(error)
-                if refusal is None:
-                    raise
-                raise RefusedError(error.request.url.host, refusal) from error
+                if refusal := find_refusal(error):
+                    raise RefusedError(error.request.url.host, refusal) from error
+                raise
 
         try:
             answer = Trust().open(open_with)

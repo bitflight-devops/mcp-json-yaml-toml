@@ -182,7 +182,6 @@ class Job(NamedTuple):
 
     address: str
     end: float
-    # Whoever gets it gives the answer
     right_to_answer: threading.Lock
 
 

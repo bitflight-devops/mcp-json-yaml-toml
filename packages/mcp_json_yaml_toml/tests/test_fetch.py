@@ -230,8 +230,6 @@ def company(
 
 
 def give(body: bytes = FILE, status: int = 200, **headers: str) -> Act:
-    """Answer with a file."""
-
     def act(visit: Visit) -> None:
         visit.send_response(status)
         for name, value in {"Content_Length": str(len(body)), **headers}.items():
@@ -577,8 +575,8 @@ def test_connection_when_the_limit_has_passed_then_closes(
             b"no whole answer came within 10 seconds",
         )
     with server.changed:
-        # After PATIENCE, the end of the helper closes them
-        # httpx2 has no limit for the whole time of the headers
+        # Not the fourth, because httpx2 has no limit for the whole time of the headers.
+        # Waits less than PATIENCE, after which the helper ends and closes all of them
         assert server.changed.wait_for(lambda: server.closed == 3, PATIENCE / 5)
 
 
