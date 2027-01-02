@@ -973,7 +973,7 @@ def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_is_for_both(
     assert again.startswith(f"{tmp_path / 'app.jsonl'}: still broken")
 
 
-def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_short(
+def test_check_when_the_path_and_the_error_are_long_then_the_reminder_cuts_the_error(
     tmp_path: Path, schema_url: str, edit: Callable[..., str]
 ) -> None:
     name = f"{'a' * 100}/{'b' * 100}/app.yaml"
@@ -983,8 +983,11 @@ def test_check_when_the_path_and_the_error_are_long_then_the_reminder_stays_shor
     edit(name, text)
     again = edit(name, f"{text}more: 1\n")
 
-    assert len(again) <= 300
-    assert "app.yaml: still breaks its schema. The first fault: Line 2: " in again
+    path = str(tmp_path / name)
+    assert again.startswith(
+        f"{path}: still breaks its schema. The first fault: Line 2: "
+    )
+    assert len(again) <= len(path) + 300
 
 
 @pytest.mark.parametrize(

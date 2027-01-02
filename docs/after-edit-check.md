@@ -125,13 +125,13 @@ With this line, the check reports no real mistake in that folder either.
 
 The first report on a file lists the faults as [`validate`](tools.md#validate) does: up to 3 of the same kind, in up to 20 sentences, and how many more there are. After a later edit of the same file, the check compares all faults of the file with those at its last check:
 
-| New result                                                                                       | What the check sends                                     |
-| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| Other faults than before, or the same one with another value, or a broken line with another text | The full report again, without what the last commit had  |
-| The same faults in a broken file or from an explicit schema                                      | A reminder of up to 300 characters, with the first fault |
-| The same errors from an implied schema, also if the number of other schemas changed              | Nothing                                                  |
-| The same reason why the file was not checked                                                     | Nothing                                                  |
-| Nothing is wrong                                                                                 | Nothing                                                  |
+| New result                                                                                       | What the check sends                                    |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| Other faults than before, or the same one with another value, or a broken line with another text | The full report again, without what the last commit had |
+| The same faults in a broken file or from an explicit schema                                      | A reminder of one line, with the first fault            |
+| The same errors from an implied schema, also if the number of other schemas changed              | Nothing                                                 |
+| The same reason why the file was not checked                                                     | Nothing                                                 |
+| Nothing is wrong                                                                                 | Nothing                                                 |
 
 A fault is the same if the rule, the key path, and the value are the same. Its line does not count, and neither does its position in a list, because nobody can tell a moved item from a new mistake there. So `.ports[0]` and `.ports[1]` with the same wrong value are the same fault, but both together are one more than before. The check counts them, and reports again if there are more or fewer. In a broken file, the reason and the text of the line count.
 

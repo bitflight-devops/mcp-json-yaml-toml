@@ -27,9 +27,7 @@ __all__ = ["Told", "shorten", "tell"]
 # The program lists up to 8,000 bytes, and a client shows only so much of a report
 MAX_LIST_CHARS = 3000
 MAX_ABOUT_CHARS = 1700
-MAX_REMINDER_CHARS = 300
-MAX_REMINDER_PATH_CHARS = 120
-CUT_CHARS = len(" [...] ")
+MAX_REMINDED_FAULT_CHARS = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +131,9 @@ def remind(checked: FileCheck, broken: list[str]) -> str:
     left = [*broken, *faults]
     if not left:
         return ""
-    path = cut_middle(str(checked.path), MAX_REMINDER_PATH_CHARS)
     state = "broken" if broken else "breaks its schema"
-    start = f"{path}: still {state}. The first fault: "
-    return f"{start}{cut_middle(left[0], MAX_REMINDER_CHARS - len(start) - CUT_CHARS)}"
+    fault = cut_middle(left[0], MAX_REMINDED_FAULT_CHARS)
+    return f"{checked.path}: still {state}. The first fault: {fault}"
 
 
 def identity(checked: FileCheck) -> int:
