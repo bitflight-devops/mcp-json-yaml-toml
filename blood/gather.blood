@@ -11,7 +11,7 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
     let ready = [subjects.len() - 1 - i for i in 0..subjects.len()]
     let open: Map<jyt.choice.Fact, Vec<u64>> = Map.new()
     let lacks: Vec<u64> = [0 for _ in subjects]
-    let way = Way { addresses: Set.new() }
+    let way = Way { addresses: Set.new(), late: [] }
     let orders: std.sync.Channel<jyt.supply.Order> = std.sync.Channel.unbounded()
     let done: std.sync.Channel<jyt.supply.Came> = std.sync.Channel.unbounded()
     scope {
@@ -25,7 +25,7 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
             }
             if open.is_empty() { break }
             let next = supply.orders()
-            way.ask(next)
+            way.ask(next, until)
             for order in next.git {
                 let _ = orders.try_send(order.clone())
                 tasks.push_linear(fork { if orders.try_recv() is .Ok(order) { let _ = done.try_send(order.get(until)) } })
@@ -46,18 +46,25 @@ priv struct Way {
     addresses: Set<str>
     /// How many orders Git still has
     running: u64 = 0
+    /// The answers for what nobody had time to ask for
+    late: Vec<jyt.supply.Came>
 }
 
 /// Asks the web. Git is started by the caller, because its tasks belong to the scope there
-priv fn Way.ask(mut w: Way, next: jyt.supply.Orders) needs { jyt.web.Web } {
-    if !next.web.is_empty() { jyt.web.Web.ask(next.web) }
-    for address in next.web { w.addresses.insert(address.clone()) }
+priv fn Way.ask(mut w: Way, next: jyt.supply.Orders, until: std.time.Timestamp) needs { jyt.web.Web, std.sys.Clock } {
     w.running += next.git.len()
+    if next.web.is_empty() { return }
+    if std.time.between(std.sys.Clock.wall(), until).ns <= 0 {
+        for address in next.web { w.late.push(.Download(.{ address: address.clone(), body: .Err("no time was left to ask for it") })) }
+        return
+    }
+    jyt.web.Web.ask(next.web)
+    for address in next.web { w.addresses.insert(address.clone()) }
 }
 
 /// What came. It waits for that, or for a turn. Git ends its own wait, and sends what came to `done`
 priv fn Way.next(mut w: Way, done: std.sync.Channel<jyt.supply.Came>, until: std.time.Timestamp) -> Vec<jyt.supply.Came> needs { jyt.web.Web, std.sys.Clock } {
-    let came: Vec<jyt.supply.Came> = []
+    let came = std.mem.replace(mut w.late, [])
     if !w.addresses.is_empty() {
         let turn = if w.running == 0 { until } else { std.time.add(std.sys.Clock.wall(), std.time.millis(TURN)) ?? until }
         if jyt.web.Web.next(turn) is .Some(answer) {
@@ -67,7 +74,7 @@ priv fn Way.next(mut w: Way, done: std.sync.Channel<jyt.supply.Came>, until: std
             for address in std.mem.replace(mut w.addresses, Set.new()).items_view() { came.push(.Download(.{ address: address.clone(), body: .Err("it took too long") })) }
         }
     }
-    if w.running > 0 && done.recv_timeout(if w.addresses.is_empty() { std.u64.MAX } else { 0 }) is .Ok(git) {
+    if w.running > 0 && done.recv_timeout(if came.is_empty() && w.addresses.is_empty() { std.u64.MAX } else { 0 }) is .Ok(git) {
         w.running -= 1
         came.push(git)
     }

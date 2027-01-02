@@ -30,7 +30,7 @@ priv struct With {
     given: str = ""
     reach: Reach = .Computer
     upto: Upto = .Text
-    wait: i64 = 0
+    wait: i64 = 30
     takes: i64 = 0
     /// What belongs to another user
     others: Vec<str> = []
@@ -405,7 +405,7 @@ test "only a search for the text asks the web" {
 priv fn fetched(body: Option<Result<str, str>>, takes: i64 = 0) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
     put("/p/x.json", "{}")?
     let web: Vec<(str, Result<str, str>)> = if body is .Some(b) { [("http://h/a.json", b.clone())] } else { [] }
-    let seen = search(["/p/x.json"], web: web, given: "http://h/a.json", wait: takes, takes: takes)?
+    let seen = search(["/p/x.json"], web: web, given: "http://h/a.json", takes: takes)?
     let text = match seen.first.outcome { .One { schema } => std.sys.Fs.read_text(schema.file)?, .Unusable { why, .. } => why.clone(), _ => "" }
     if seen.asked == "" { text } else { "$text, asked" }
 }

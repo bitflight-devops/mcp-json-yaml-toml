@@ -43,13 +43,20 @@ pub struct Ask { pub version: jyt.place.Version, pub known: Option<jyt.commit.Co
 /// asked for it, and can be before this starts
 pub fn Commits.get(c: Commits, ask: Ask, asked: std.time.Timestamp, until: std.time.Timestamp) -> Result<jyt.commit.Commit, str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let saved: Option<jyt.commit.Commit> = if ask.known is .None { c.saved(ask.version) } else { .None }
+    let now = std.sys.Clock.wall()
+    // What comes after this needs time too
+    let end = std.time.add(now, .{ ns: std.time.between(now, until).ns / 2 }) ?? until
     let sooner = std.time.add(c.began, std.time.seconds(PATIENCE)) ?? until
-    let end = if saved is .Some(_) && std.time.between(sooner, until).ns > 0 { sooner } else { until }
-    try { .Ok(c.fetched(ask, saved, end)?) } catch { jyt.git.Failed { why, moved } => {
-        // In this run, the saved commit still counts. Two files of one run must not have schemas of two commits
-        if moved { jyt.saved.outdate(c.tip(ask.version)) } else { jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.version) } else { c.tip(ask.version) }, why, asked) }
-        if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) }
-    } }
+    if saved is .Some(_) && std.time.between(sooner, end).ns > 0 { end = sooner }
+    let why = "no time was left to ask its server"
+    if std.time.between(now, end).ns > 0 {
+        try { return .Ok(c.fetched(ask, saved, end)?) } catch { jyt.git.Failed { why: said, moved } => {
+            why = said
+            // In this run, the saved commit still counts. Two files of one run must not have schemas of two commits
+            if moved { jyt.saved.outdate(c.tip(ask.version)) } else { jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.version) } else { c.tip(ask.version) }, why, asked) }
+        } }
+    }
+    if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) }
 }
 
 priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, until: std.time.Timestamp) -> jyt.commit.Commit needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { jyt.git.Failed } {
