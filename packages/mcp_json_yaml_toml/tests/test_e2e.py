@@ -139,7 +139,7 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
         ("convert_to_schema", {"file_path": "data/a.yaml"}, ["setup-schemas"]),
     ],
 )
-def test_prompt_when_requested_then_gives_its_file_and_the_steps_of_its_skills(
+def test_prompt_when_requested_then_gives_its_arguments_and_the_steps_of_its_skills(
     mcp_client_module: MCPClient,
     name: str,
     arguments: dict[str, str],
