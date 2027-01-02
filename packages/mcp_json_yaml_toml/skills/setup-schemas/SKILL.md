@@ -18,7 +18,7 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas.
 
 4. **Give** each file its schema.
 
-   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects need it, save it in the repository that holds their schemas, and add its entry to the `.schemas/catalog.json` there. Both have to be pushed to the tag or branch that the projects follow, so ask the user before you push. The server can take an hour to see the push. Until then, check the file with `validate` and a `schema_url` that has the ID of the new commit in place of the tag or branch.
+   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects need it, save it in the repository that holds their schemas, and add its entry to the `.schemas/catalog.json` there. Both have to be pushed to the tag or branch that the projects follow, so ask the user before you push. The server can take an hour to see the push. Until then, check the file with `validate` and a `schema_url` that has the full ID of the new commit in place of the tag or branch.
 
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
