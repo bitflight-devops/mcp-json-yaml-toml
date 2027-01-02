@@ -15,7 +15,7 @@ Store-backed `.blood` language (`--db DIR`/`$BLOOD_DB`). Auto-syncs disk edits o
 
 > **Pre-alpha:** no back-compat pre-1.0. Backends: [Crypto and TLS](#crypto-and-tls).
 
-The `v0.0.28` snapshot matches the syntax below.
+The `v0.0.29` snapshot matches the syntax below.
 
 ## Write this
 
@@ -129,7 +129,10 @@ No default backend. `http`, `grpc`, `pg`, `redis`, `jwt` need `crypto.Crypto`/`t
 
 ## A project
 
-Needs **Clang 16+** (`$BLOOD_CC`; older Linux arm64 CPUs: `BLOOD_CPU=generic`). Start: `blood new app && cd app && blood test` (official deps: `Dep { name: "...", source: .Blood }`). Single-file `std` script: `blood run script.blood -- args` (add `namespace`/`unloaded` in pkg root).
+Needs **Clang 16+** (non-Windows arm64: 18+ or Apple Clang 17+; `$BLOOD_CC`; older Linux arm64
+CPUs: `BLOOD_CPU=generic`). Start: `blood new app && cd app && blood test` (official deps:
+`Dep { name: "...", source: .Blood }`). Single-file `std` script: `blood run script.blood -- args`
+(add `namespace`/`unloaded` in pkg root).
 
 ## Ownership
 
@@ -175,7 +178,7 @@ Global flags: `--db`, `--store-branch` (not `test`), `--json`, `--color`, `--no-
 ```sh
 (
   set -eu
-  ver=0.0.28
+  ver=0.0.29
   platform=$(uname -sm) || exit 1
   case "$platform" in
     "Darwin arm64") host=macos-arm64 ;;

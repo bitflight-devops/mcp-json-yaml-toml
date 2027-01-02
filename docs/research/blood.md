@@ -80,7 +80,7 @@ We ran small programs with Blood 0.0.28 on Linux, except where the table says ot
 | MCP over standard input and output    | Works with `fastmcp` 4.2.11 as the client: tools, output schemas, prompts, resources, and progress                                                                                                        |
 | YAML                                  | Agrees with `yq` on our inputs, and keeps integers that `yq` rounds. We apply merge keys (`<<`) ourselves                                                                                                 |
 | TOML                                  | Works, with the line of an error. It refuses integers of more than 64 bits                                                                                                                                |
-| JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we accept                                                                                                                |
+| JSON                                  | Works, with the line of an error. It refuses comments and trailing commas, which we read and report                                                                                                       |
 | Regular expressions of JSON Schema    | Work with limits: `\d` and `\w` also match characters outside ASCII                                                                                                                                       |
 | A JSON Schema validator               | Exists since December 2026, in [several packages](#validators-in-blood). We wrote [our own](#the-second-part)                                                                                             |
 | Downloads over HTTPS                  | Work with the certificates of the system. They ignore the proxy settings, and the library for encryption has no build for our Linux wheel. Its authors call it early, not audited, and not for production |
@@ -148,6 +148,8 @@ On 1 January 2027, a script read each line of an outline and counted in the same
 | YAML   | 2,100 | 2,034               | 39              | 13 have a list or an object as a key, which JSON cannot name. 2 have a key twice. 8 have only comments. `yq` refuses 2, and the program refuses 2 |
 
 We also let the program read all 23,492 YAML files that we had. `yq` reads 9 of them that the program refuses. Each has one of four things: a `%YAML` line of an odd form, an anchor behind `---` on the line of the first key, a block of text that holds only empty lines, if a comment after it starts further left than one of them but further right than its key, or UTF-16.
+
+On 2 January 2027 we moved from Blood 0.0.29 to 0.0.30 and did not compare the files again, because the new compiler makes the same code from ours. The two programs for Linux on x86_64 are the same byte for byte. For Linux on ARM, for both kinds of Mac, and for Windows, we compared the LLVM IR, from which LLVM makes the program, and it is the same. The program for Windows also names the version of Blood.
 
 ### What differs from the Python outline
 
@@ -225,6 +227,6 @@ On one Linux machine with four cores and a copy of the repository on it, the mid
 
 ## What we do not know
 
-- **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, [the comparison with other readers](#how-we-know-that-the-outlines-are-right) found no line that is wrong. Nothing takes over from a program that fails, so each part needs such a proof, and a new version of Blood needs it again.
+- **How often Blood gives a wrong result.** Its issue tracker has open reports of wrong values without an error. For the outline, [the comparison with other readers](#how-we-know-that-the-outlines-are-right) found no line that is wrong. Nothing takes over from a program that fails, so each part needs such a proof. A new version of Blood needs it again if it makes another program from our code.
 - **How much each release of Blood breaks.** It promises no compatibility before 1.0. We pin the compiler by its SHA-256 and choose when to move.
 - **How the outline does on other data.** The times come from one kind of record.
