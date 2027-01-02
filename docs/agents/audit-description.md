@@ -1,6 +1,6 @@
 # Audit the description of a pull request
 
-Before you ask the maintainer for a merge, give the description to an agent that did not write it, with the instructions below, the branch, the commit before the change, and a folder for its files. Do not say which sentence you doubt. Then correct the text, or close the pull request if it is not worth a merge. If you write a sentence that is not the agent's own, let an agent that did not write it check that sentence too. If you change `## Why`, let a new reader answer the questions in part 2 again.
+Before you ask the maintainer for a merge, give the description to an agent that did not write it, with the instructions below, the branch, the commit before the change, and a folder for its files. Do not say which sentence you doubt. Then correct the text, or close the pull request if it is not worth a merge. If you change a sentence in a way that the agent did not propose, or change `## Why`, let an agent that did not write the change take it through parts 2 and 3.
 
 ## Instructions for the agent
 
