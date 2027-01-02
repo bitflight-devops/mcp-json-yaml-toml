@@ -10,7 +10,7 @@ priv fn beside(files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoEr
 }
 
 /// Where the text of an address is: the name of a file beside the catalog, or the web. Or why it is not known
-priv fn found(address: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } {
+priv fn found(address: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } {
     match search(["/p/x.json"], given: address.clone(), upto: .Choice)?.first.outcome {
         .One { schema } => if schema.file.is_empty() { "web" } else { schema.file.replace("/p/.schemas/", "") },
         .Unusable { why, .. } => why.clone(),

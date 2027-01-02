@@ -18,7 +18,7 @@ layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
     fn share(folder: str) -> bool { folder == "/tmp" }
 }
 
-layer Computer = { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemProcess, std.sys.Random.Live, std.tasks.PoolTasks }
+layer Computer = { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Signals.Live, std.tasks.PoolTasks }
 
 /// One answer on each line, and the addresses in the order of the questions
 priv struct Seen { first: Answer, answers: str, asked: str }
@@ -37,7 +37,7 @@ priv struct With {
 }
 
 /// One call, as of a new process
-priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } {
+priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } {
     let subjects = [Subject { path: p.clone(), given: with.given.clone(), names: jyt.source.named(p)? } for p in paths]
     let canned: Map<str, Result<str, str>> = Map.new()
     for (address, body) in with.web { canned.insert(address.clone(), body.clone()) }
@@ -403,7 +403,7 @@ test "only a search for the text asks the web" {
 
 /// The text that counts for one address, or why there is none, and whether somebody asked for it. Without
 /// a body, the server is silent.
-priv fn fetched(body: Option<Result<str, str>>, takes: i64 = 0) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
+priv fn fetched(body: Option<Result<str, str>>, takes: i64 = 0) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
     put("/p/x.json", "{}")?
     let web: Vec<(str, Result<str, str>)> = if body is .Some(b) { [("http://h/a.json", b.clone())] } else { [] }
     let seen = search(["/p/x.json"], web: web, given: "http://h/a.json", takes: takes)?

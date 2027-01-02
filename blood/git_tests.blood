@@ -56,15 +56,15 @@ priv fn Bed.orders(b: Bed, schema: str = "order.json") -> str needs { std.sys.Pr
     b.publish("orders", [(".schemas/catalog.json", catalog([(schema.clone(), "*.json")])), (".schemas/$schema", "{\"title\": \"one\"}"), ("settings", "{}")])?
 }
 
-priv fn Bed.check(b: Bed, wait: i64 = 30) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } { search(["${b.top}/p/x.json"], .{ wait })? }
+priv fn Bed.check(b: Bed, wait: i64 = 30) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } { search(["${b.top}/p/x.json"], .{ wait })? }
 
-priv fn slowly(paths: Vec<str>) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } {
+priv fn slowly(paths: Vec<str>) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } {
     std.sys.Clock.Test.set_step(std.time.seconds(1))
     defer std.sys.Clock.Test.set_step(std.time.seconds(0))
     search(paths, .{ wait: 1_000 })?
 }
 
-priv fn Bed.check_slowly(b: Bed) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } { slowly(["${b.top}/p/x.json"])? }
+priv fn Bed.check_slowly(b: Bed) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } { slowly(["${b.top}/p/x.json"])? }
 
 priv fn Bed.ran(b: Bed) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists("${b.top}/trace")? { return ([], []) }
@@ -268,6 +268,23 @@ test "a server that hangs costs no more than the time there is, and then nothing
             assert timer.elapsed_ms() < 6_000
             assert !bed.server_goes_on()?
             assert std.sys.Fs.list("${bed.top}/tmp")?.is_empty()
+        }
+    }
+}
+
+test "if Git ends, its SSH ends too, but a server for logins that Git started stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let leaves = "($HANGS) > /dev/null 2>&1 & sleep 0.2; echo no route >&2; false"
+        for (address, stays) in [("git+ssh://git@h/orders.git#v1:a.json", false), ("git+https://h/orders.git#v1:a.json", true)] {
+            let bed = bed()?
+            defer bed.remove()
+            let _ = bed.orders()?
+            put("${bed.top}/p/x.json", "{\"$$schema\": \"$address\"}")?
+            bed.serve(leaves)?
+            provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "file:ssh"), ("GIT_SSH_COMMAND", "cd ${bed.top}; $leaves")])) } {
+                assert bed.check()?.answers.contains("fatal: ")
+                assert bed.server_goes_on()? == stays
+            }
         }
     }
 }

@@ -80,7 +80,7 @@ priv fn searched(args: Vec<str>) -> Option<Search> {
 }
 
 /// No search is made for a file that cannot be read.
-priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } {
     let out: Vec<Searched> = []
     let subjects: Vec<jyt.search.Subject> = []
     for path in ask.files {

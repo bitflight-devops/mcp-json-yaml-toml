@@ -3,3 +3,6 @@ namespace jyt.posix
 
 /// SSH asks for a password on the terminal of its session. A new session has none
 pub fn alone() -> std.sys.SpawnOptions { .{ detached: true, ..std.sys.SpawnOptions.piped() } }
+
+/// These end this program, and never reach what it has started in another session
+pub fn watch() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } { try std.sys.Signals.open([.Int, .Term, .Hup]) }

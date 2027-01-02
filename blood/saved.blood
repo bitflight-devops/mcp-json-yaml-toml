@@ -31,10 +31,10 @@ pub fn write(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Clock }
     } catch { std.sys.IoError { .. } | std.NotFound { .. } => false }
 }
 
-/// From now on, a file counts as very old. Somebody who cannot get a new one still has it
-pub fn outdate(path: str) needs { std.sys.Fs } {
+/// From now on, a file counts as very old. Somebody who cannot get a new one still has it. Says whether it worked
+pub fn outdate(path: str) -> bool needs { std.sys.Fs } {
     let long_ago = std.sys.FileTime.At { value: .{ ns: 0 } }
-    std.sys.Fs.set_times(path, long_ago, long_ago) catch { std.sys.IoError { .. } => {} }
+    (try std.sys.Fs.set_times(path, long_ago, long_ago)) is .Ok(_)
 }
 
 /// Why nobody could get what belongs into this file, if the last slow try was less than a minute ago

@@ -1,10 +1,10 @@
 /// Gets what the choices lack, for all files at once. Only this waits, and only this asks `Web`.
 namespace jyt.gather
 
-/// While downloads and Git are both open, nothing can wait for the two together, so each gets a short turn
+/// Nothing can wait for downloads, for Git, and for a signal together, so each gets a short turn. In milliseconds
 priv const TURN: i64 = 20
 
-pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } {
     let supply = jyt.supply.open()
     let found: Vec<Option<jyt.search.Answer>> = [.None for _ in subjects]
     // The files whose choice can go on. The first one is the last here
@@ -14,6 +14,8 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
     let way = Way { addresses: Set.new(), late: [] }
     let orders: std.sync.Channel<jyt.supply.Order> = std.sync.Channel.unbounded()
     let done: std.sync.Channel<jyt.supply.Came> = std.sync.Channel.unbounded()
+    let watch = Vec.new_linear<std.sys.SignalWatcher>()
+    let signal: Option<std.sys.Signal> = .None
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
@@ -26,6 +28,8 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
             if open.is_empty() { break }
             let next = supply.orders()
             way.ask(next, until)
+            // A signal ends this program in each thread that started before that
+            if !next.git.is_empty() && watch.is_empty_linear() { if jyt.system.watch() is .Some(w) { watch.push_linear(w) } }
             for order in next.git {
                 let _ = orders.try_send(order.clone())
                 tasks.push_linear(fork { if orders.try_recv() is .Ok(order) { let _ = done.try_send(order.get(until)) } })
@@ -33,11 +37,20 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
             for came in way.next(done, until) {
                 for fact in supply.take(came) { for i in open.take_or(fact, []) { lacks[i] -= 1; if lacks[i] == 0 { ready.push(i) } } }
             }
+            for w in watch.view_linear() { if (try std.sys.Signals.try_recv(w)) is .Ok(seen) { signal = seen } }
+            if signal is .Some(_) { std.tasks.scope_token().cancel(); break }
+            if way.running == 0 { close(std.mem.replace(mut watch, Vec.new_linear())) }
         }
         Vec.drain_with(move tasks) { move task => let _ = (move task).join() }
     }
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move done)
+    close(move watch)
+    if signal is .Some(s) {
+        // Git is gone now. If this program is still there after that, it goes on
+        let _ = jyt.system.raise(s)
+        return answers(subjects, reach, upto, until)
+    }
     let out = [f.clone() for f in found if f is .Some(f)]
     if !(reach is .Everyone) { return out }
     supply.stay()
@@ -50,6 +63,8 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
     }
     out
 }
+
+priv fn close(move watch: Vec<std.sys.SignalWatcher>) needs { std.sys.Signals } { Vec.drain_with(move watch) { move w => let _ = jyt.system.unwatch(move w) } }
 
 /// What is on its way
 priv struct Way {
@@ -84,7 +99,7 @@ priv fn Way.next(mut w: Way, done: std.sync.Channel<jyt.supply.Came>, until: std
             for address in std.mem.replace(mut w.addresses, Set.new()).items_view() { came.push(.Download(.{ address: address.clone(), body: .Err("it took too long") })) }
         }
     }
-    if w.running > 0 && done.recv_timeout(if came.is_empty() && w.addresses.is_empty() { std.u64.MAX } else { 0 }) is .Ok(git) {
+    if w.running > 0 && done.recv_timeout(if came.is_empty() && w.addresses.is_empty() { std.time.millis(TURN).ns.to_u64() } else { 0 }) is .Ok(git) {
         w.running -= 1
         came.push(git)
     }

@@ -10,3 +10,11 @@ pub fn from_url(path: str) -> str { if std.os.target() is .Windows { jyt.windows
 
 /// How to start a program that finds nobody to ask, and that `abort` ends with all that it started
 pub fn alone() -> std.sys.SpawnOptions { if std.os.target() is .Windows { jyt.windows.alone() } else { jyt.posix.alone() } }
+
+/// Watches for the signals after which what runs `alone` would stay. On Windows, its job ends with this program
+pub fn watch() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } { if std.os.target() is .Windows { .None } else { jyt.posix.watch() } }
+
+pub fn unwatch(move w: std.sys.SignalWatcher) -> Result<(), std.sys.IoError> needs { std.sys.Signals } { try std.sys.Signals.close(move w) }
+
+/// Lets a signal do what it does to a program that does not watch. That can be nothing, as under `nohup`
+pub fn raise(s: std.sys.Signal) -> Result<(), std.os.Errno> needs { std.sys.Process } { try std.sys.Process.kill(std.sys.Process.pid().to_u64(), s.number()) }

@@ -131,12 +131,21 @@ priv fn Run.git(r: Run, args: Vec<str>, input: str) -> Vec<u8> needs { std.sys.P
     // Who reads no input has a reason, and says it in the end
     let _ = try child.write_all(std.bytes.of_str(input))
     child.close_stdin()
-    let exit = (move child).wait() catch { std.sys.IoError { kind, .. } => { fail Stopped { why: if kind is .TimedOut { TOO_LONG.clone() } else { "Git was lost while it ran" } } } }
+    let exit = r.wait(move child) catch { std.sys.IoError { kind, .. } => { fail Stopped { why: if kind is .TimedOut { TOO_LONG.clone() } else { "Git was lost while it ran" } } } }
     if !(exit is .Code { code: 0 }) {
         let said = std.text.from_utf8_lossy(std.sys.Fs.read(err) ?? std.bytes.of_str("what it wrote cannot be read"))
         fail Stopped { why: reason(said), said }
     }
     std.sys.Fs.read(out) catch { std.sys.IoError { .. } => { fail Stopped { why: "what Git wrote cannot be read" } } }
+}
+
+/// If Git fails, its SSH can still run. What Git leaves behind over HTTP stays, because it can be the server for logins that
+/// `credential-cache` starts.
+priv fn Run.wait(r: Run, move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    if !r.url.starts_with("ssh:") { return (move child).wait()? }
+    let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(std.u64.MAX)
+    (move child).abort()
+    if waited? is .Some(exit) { exit } else { fail std.sys.io(.Other { code: std.os.EINTR }, "wait") }
 }
 
 /// The first line that Git marks as the end, after the one before it, in which SSH or the server can say more

@@ -53,7 +53,9 @@ pub fn Commits.get(c: Commits, ask: Ask, asked: std.time.Timestamp, until: std.t
         try { return .Ok(c.fetched(ask, saved, end)?) } catch { jyt.git.Failed { why: said, moved } => {
             why = said
             // In this run, the saved commit still counts. Two files of one run must not have schemas of two commits
-            if moved { jyt.saved.outdate(c.tip(ask.version)) } else { jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.version) } else { c.tip(ask.version) }, why, asked) }
+            if moved { let _ = jyt.saved.outdate(c.tip(ask.version)) }
+            // After a signal, the server has not failed
+            else if !std.tasks.scope_cancelled() { jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.version) } else { c.tip(ask.version) }, why, asked) }
         } }
     }
     if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) }
