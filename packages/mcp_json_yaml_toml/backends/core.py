@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format, file_to_read
-from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -120,10 +119,10 @@ def no_program() -> str:
     """Say what the caller can do with a package that the program is not in."""
     return (
         f"This package has no program that reads files for {platform.system()} on "
-        f"{platform.machine()}: {CORE_PATH} does not exist. Its version is "
-        f"{__version__}. The releases on PyPI have the program for Linux, Windows, and "
-        "macOS 15 or newer. A commit hook of prek or pre-commit has it too if its `rev` "
-        "is the tag of a release. In a checkout of the repository, "
+        f"{platform.machine()}: {CORE_PATH} does not exist. The releases have the "
+        "program for Linux and macOS 15 or newer on x86_64 and ARM, and for Windows on "
+        "x86_64. On these systems, a commit hook of prek or pre-commit has it if its "
+        "`rev` is the tag of a release. In a checkout of the repository, "
         "scripts/build_core.sh builds it."
     )
 
