@@ -32,6 +32,8 @@ For a symbolic link, the ending of the file that it leads to decides, if it is o
 
 `document_index` picks one document of a YAML file, counted from 0. Without it, `data` describes all documents together.
 
+A document without a value, or with only comments, is empty. If another document of the file has a value, an empty one is not checked against the schema, and the file can still be `valid`. `schema_message` then has a sentence such as `Of 3 documents, 1 is empty and was not checked.`
+
 ### Errors
 
 A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call of `data` can take up to 5 minutes, and one of `data_schema` up to 60 seconds.
@@ -285,7 +287,7 @@ The reply keeps two results apart:
 - If a shared catalog cannot be used, `schema_info` has its address, and `named_by` is the side file that names it.
 - If a side file lets [no implied schema](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count for the file, and the file has no explicit one, `schema_message` names the side file and the pattern.
 - For the [side file](schema-choice.md#schemas-in-other-repositories) itself, `schema_info` has the schema of the server, and `schema_message` lists the catalogs and folders that it names and that could not be read.
-- A file with several documents is `invalid` if one document is.
+- A file with several documents is `invalid` if one document is. An [empty document](#several-yaml-documents) is counted, and not checked.
 - `schema_message` has one sentence for each fault: the line, the key path, what stands there, and what the schema takes there, such as `Line 4: .server.port is "80", and the schema takes a whole number.` It shows up to 3 faults of the same kind and up to 20 sentences, and then says how many more there are. If more than 20 would be needed, each rule that the file breaks has one sentence there before another rule has its second one.
 - Names that an object has and the schema does not allow come in one sentence, such as `Line 2: .server has "prot" and "hots", which the schema does not allow: it takes only "port" and "host".` Names that the schema requires and that are missing do, too.
 - If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message says what is wrong with the form that is closest. `the closest of 3 forms in the schema` marks this as a guess: with a name added, removed, or changed inside the value, another form could fit it. Without these words, each other form asks for the same, or takes no value of this kind, such as a form for another type. If the value itself is wrong, and not a part of it, the message names what the forms for other types take too, such as `.build.jobs is "4", and the schema takes "default" or a whole number.` If all forms ask for the same kind of thing, the message says so once, such as `.steps[0] has none of "uses" and "run", and the schema requires one of them.`
