@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml import __version__
 from mcp_json_yaml_toml.backends import core
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
@@ -183,6 +184,7 @@ def test_check_when_the_program_is_missing_then_says_so_once_and_fails(
     assert check_files(["off.json", "chosen/right.json", "plain.toml"]) == 1
     problem, count = capsys.readouterr().out.splitlines()
     assert problem.startswith("This package has no program that reads files for")
+    assert f"Its version is {__version__}." in problem
     assert count == (
         "3 files: 1 turned off in .gitattributes, 2 not checked without jyt-core."
     )

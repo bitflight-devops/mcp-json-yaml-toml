@@ -62,6 +62,8 @@ The bundle has no code of the server. The app that installs it gets the package 
 
 The tag is created after PyPI has the package. So the newest tag is the last version that people can install, and the notes list everything since then. When a publish fails before PyPI has a file, no tag exists, and the next release lists those changes too.
 
+`hatch_build.py` needs this order too. Without `jyt-core` in the source, it asks the repository on GitHub whether the commit has a release tag, and then takes the program from the package of that release on PyPI. prek and pre-commit build the commit hook from `.pre-commit-hooks.yaml` in this way. With the tag first, `build` and every new hook would fail until PyPI has the package.
+
 When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
 
 A release has no source package. Without Blood, it would give a wheel without `jyt-core` on a system that has one.

@@ -215,6 +215,8 @@ We read the build files of `uv` [at commit 26bb5c7](https://github.com/astral-sh
 | Programs signed for macOS and Windows, a list of what each one contains, and a proof of its origin | Not planned. Signing needs accounts with Apple and Microsoft                                                                              |
 | 32-bit systems, ARM on Windows, and processors such as s390x and riscv64                           | Blood builds for none of them, or does not run what it builds                                                                             |
 
+For its commit hook, `uv` has [another repository](https://github.com/astral-sh/uv-pre-commit/blob/9c045ec19dc98040ec6b39dc18b1939e9640187a/pyproject.toml). Each tag there is a package that only names the release of `uv` to install. Our hook names this repository, so that no second one needs a commit for each release. Its source has no program, so `hatch_build.py` asks for the published package of the release and takes the program out of it. That installs the dependencies twice, once only for the build. On one Linux machine with four cores and a copy of the repository on it, the first install of the hook took 28 to 31 seconds with pre-commit 4.7.0, and 4 to 5 seconds with prek 0.6.2. When the package was pure Python, it took 23 to 27 seconds, and 3 seconds.
+
 `uv` runs on macOS 11 and newer. Ours needs macOS 15, because Blood builds for that by default. It can go down to 14.4, but a wheel cannot ask for 14.4: `packaging`, which names the wheels that fit, looks only at the 14.
 
 ## What we do not know

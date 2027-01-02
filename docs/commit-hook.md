@@ -10,28 +10,25 @@ The command `mcp-json-yaml-toml check` checks JSON, JSON Lines, YAML, and TOML f
 
    ```yaml
    repos:
-     - repo: local
+     - repo: https://github.com/bitflight-devops/mcp-json-yaml-toml
+       rev: v0.0.0 # Replace it with the newest release
        hooks:
          - id: check-data
-           name: Check JSON, YAML and TOML files
-           entry: mcp-json-yaml-toml check --
-           language: python
-           additional_dependencies: ["mcp-json-yaml-toml==0.0.0"]
-           files: (?i)\.(json[cl]?|ndjson|ya?ml|toml)$
-           require_serial: true
-           verbose: true
    ```
 
-   With `require_serial`, one process checks all files, and a process takes much longer to start than to check a file. With `verbose`, the runner also shows the output of a hook that passes, such as an error against an implied schema.
-
-2. Replace `0.0.0` with the number of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest), without the `v`.
+2. Replace `v0.0.0` with the tag of the [newest release](https://github.com/bitflight-devops/mcp-json-yaml-toml/releases/latest). Older releases have no hook, and both runners stop with an error if you name one. With a commit that is no release, the hook stops every commit that has a data file, because the program that reads the files is missing.
 3. If pre-commit itself runs on Python 3.10 or older, add `language_version: python3.11` below `id: check-data`, or name a newer version that you have. The hook needs Python 3.11 or newer.
 4. Run `prek install` or `pre-commit install`.
 5. To check the files that you already have, run `prek run check-data --all-files` or `pre-commit run check-data --all-files`.
 
-To move to a newer release later, write its number there. `prek update` and `pre-commit autoupdate` leave this hook as it is.
+To move to a newer release later, run the command of your runner:
 
-If your configuration names this repository under `repo`, replace that entry with the one above. From such an entry, the runners build the package from its source, and that package does not have [`jyt-core`](research/blood.md), the program that checks the files.
+```bash
+prek update --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
+pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
+```
+
+Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build takes it from the package of the same release. It asks the package index that your `uv` or `pip` uses, which is PyPI unless you set another one. If the index does not have the release, the runner shows that as an error, and builds the hook again at the next commit.
 
 ## Set up the hook with husky
 
@@ -68,7 +65,7 @@ The exit code is `1` if a result in the next table stops a commit, `2` if the co
 | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------------------------------ |
 | The file cannot be parsed, or a YAML file has a key twice in one object                                                            | Yes                                | The reason                     |
 | The file breaks an explicit schema                                                                                                 | Yes                                | The errors                     |
-| The file is missing, is a folder, or has an unknown ending, or the package has no program for this system                          | Yes                                | The reason                     |
+| The file is missing, is a folder, or has an unknown ending, or the package has no program that reads files                         | Yes                                | The reason                     |
 | The file breaks an implied schema                                                                                                  | No                                 | The errors                     |
 | Several schemas fit equally                                                                                                        | No                                 | The list of schemas            |
 | The explicit schema is missing, such as a file in `node_modules`, or cannot be used                                                | No                                 | The reason                     |
