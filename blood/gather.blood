@@ -1,30 +1,30 @@
 /// Gets the facts that the choices lack, for all files at once. Only this waits, and only this asks `Web`.
 namespace jyt.gather
 
-pub fn answers(subjects: Vec<jyt.search.Subject>, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    let files = [jyt.search.Subject { path: real(s.path), given: s.given.clone(), names: s.names.clone() } for s in subjects]
+pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let home = std.sys.home_dir()
     if home is .Some(path) { home = .Some(real(path)) }
-    let known = jyt.choice.Facts.new()
-    let found: Vec<Option<jyt.search.Answer>> = [.None for _ in files]
+    let known = jyt.choice.Facts.new(home)
+    let found: Vec<Option<jyt.search.Answer>> = [.None for _ in subjects]
     // The files whose choice can go on. The first one is the last here
-    let ready = [files.len() - 1 - i for i in 0..files.len()]
+    let ready = [subjects.len() - 1 - i for i in 0..subjects.len()]
     // The files that wait for an address
     let open: Map<str, Vec<u64>> = Map.new()
     loop {
         let asked: Vec<str> = []
         loop {
             let i = ready.pop() catch { std.NotFound { .. } => { break } }
-            try { found[i] = .Some(jyt.choice.choose(files[i], upto, known)?) } catch { jyt.choice.Wants { facts } => {
+            try { found[i] = .Some(jyt.choice.choose(subjects[i], reach, upto, known)?) } catch { jyt.choice.Wants { facts } => {
                 let waits = false
                 for fact in facts {
                     match fact {
-                        .Folder(path) => known.give_folder(path, folder(path, home)),
+                        .At(path) => known.give_at(path, .{ real: real(path), kind: kind(path) }),
+                        .Folder(path) => known.give_folder(path, folder(path)),
                         .Catalog(path) => known.give_catalog(path, catalog(path)),
-                        .Text(.File(path)) => known.give_text(.File(path.clone()), file(path)),
-                        .Text(.Web(address)) => {
+                        .Side(path) => known.give_side(path, side(path)),
+                        .Text(address) => {
                             if !open.contains(address) {
-                                if jyt.store.look(address) is .Some(saved) { known.give_text(.Web(address.clone()), saved.clone()); continue }
+                                if jyt.store.look(address) is .Some(saved) { known.give_text(address, saved.clone()); continue }
                                 asked.push(address.clone())
                             }
                             open.push_entry(address.clone(), i)
@@ -43,30 +43,35 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, upto: jyt.search.Upto, until: 
             .None => for address in open.keys() { came.push(.{ address: address.clone(), body: .Err("it took too long") }) },
         }
         for c in came {
-            known.give_text(.Web(c.address.clone()), jyt.store.keep(c.address, c.body.clone()))
+            known.give_text(c.address, jyt.store.keep(c.address, c.body.clone()))
             ready.append_move(open.take_or(c.address, []))
         }
     }
 }
 
-/// Where a file really is. A path in it starts there, and the folders above it are those of its project.
+/// Where a path really leads. A path in a file starts there, and the folders above it are those of its
+/// project.
 priv fn real(path: str) -> str needs { std.sys.Fs } { jyt.place.plain(std.sys.Fs.resolve(path) ?? path) }
 
-priv fn folder(path: str, home: Option<str>) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.Fs } {
-    let git = std.path.join(path, ".git")
-    let found = jyt.choice.Folder { has_catalog: kind(std.path.join(path, jyt.catalog.PATH)) is .Some(.File), has_git: kind(git).is_some(), is_home: home is .Some(h) && h == path, shared: jyt.users.Users.share(path) }
-    if found.has_catalog { found.schemas_of = jyt.users.Users.other(std.path.join(path, ".schemas")) }
+priv fn folder(path: str) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.Fs } {
+    let git = jyt.place.under(path, ".git")
+    let found = jyt.choice.Folder { has_catalog: is_file(jyt.place.under(path, jyt.catalog.PATH)), has_side: is_file(jyt.place.under(path, jyt.side.PATH)), has_git: kind(git).is_some(), shared: jyt.users.Users.share(path) }
+    if found.has_catalog || found.has_side { found.schemas_of = jyt.users.Users.other(jyt.place.under(path, ".schemas")) }
     if found.has_git { found.git_of = jyt.users.Users.other(git) }
     found
 }
 
-priv fn catalog(path: str) -> Result<jyt.catalog.Catalog, str> needs { std.sys.Fs } {
-    try { .Ok(jyt.catalog.read(real(path))?) } catch { jyt.source.Fault { text } => .Err(text) }
+priv fn catalog(path: str) -> Result<Option<jyt.catalog.Catalog>, str> needs { std.sys.Fs } {
+    if !is_file(path) { return .Ok(.None) }
+    try { .Ok(.Some(jyt.catalog.read(real(path))?)) } catch { jyt.source.Fault { text } => .Err(text) }
 }
 
-priv fn file(path: str) -> Result<str, str> needs { std.sys.Fs } {
-    if kind(path) is .Some(.File) { .Ok(path.clone()) } else { .Err("there is no such file") }
+priv fn side(path: str) -> Result<Option<jyt.side.Side>, str> needs { std.sys.Fs } {
+    if !is_file(path) { return .Ok(.None) }
+    try { .Ok(.Some(jyt.side.read(real(path))?)) } catch { jyt.source.Fault { text } => .Err(text) }
 }
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } { kind(path) is .Some(.File) }
 
 /// What is there, also behind a link
 priv fn kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {

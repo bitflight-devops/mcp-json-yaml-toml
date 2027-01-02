@@ -1,110 +1,118 @@
 /// Every rule about which schema counts. It reads and asks nothing, so it says which facts it lacks.
 namespace jyt.choice
 
-/// Starts at the top each time, and wants only what the first open step needs. The path of the subject has
-/// no links in it, and is as `jyt.place.plain` writes it.
-pub fn choose(s: jyt.search.Subject, upto: jyt.search.Upto, known: Facts) -> jyt.search.Answer fails { Wants } {
-    let notes: Vec<jyt.search.Note> = []
-    let answer = decide(s, upto, known, mut notes)?
-    answer.notes = move notes
+/// Starts at the top each time, and wants only what the first open step needs.
+pub fn choose(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.Upto, known: Facts) -> jyt.search.Answer fails { Wants } {
+    let told = Told { notes: [], read: Set.new() }
+    let answer = decide(s, reach, upto, known, mut told)?
+    // A side file can name a catalog that did not count as a folder above the file
+    answer.notes = told.notes.filter() { n => !(n.topic is .NotTrusted && told.read.contains(n.about)) }
     answer
 }
 
-priv fn decide(s: jyt.search.Subject, upto: jyt.search.Upto, known: Facts, mut notes: Vec<jyt.search.Note>) -> jyt.search.Answer fails { Wants } {
-    let folder = above(s.path) ?? ""
-    if !s.given.is_empty() { return the_one(.{ address: s.given.clone(), layer: .Call }, folder, 1, upto, known)? }
+priv fn decide(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.Upto, known: Facts, mut told: Told) -> jyt.search.Answer fails { Wants } {
+    let path = known.at(s.path)?.real.clone()
+    let folder = jyt.place.above(path) ?? ""
+    let near = nears(path, reach, known)?
+    let is_side = [s.path.clone(), path.clone()].any({ p => p.ends_with("/${jyt.side.PATH}") })
+    if is_side && upto is .Text { name_unusable(path, known, mut told)? }
+    if !s.given.is_empty() { return usable(.{ address: s.given.clone(), layer: .Call }, folder, 1, upto, near, known, mut told)? }
+    if is_side { return .{ outcome: .One { schema: .{ layer: .Program } }, fitting: 1 } }
     if s.names is .Some(named) {
         let text = named.text()
         if std.text.ascii_lower_str(text) == "none" { return .{ outcome: .Nothing { stop: "the file turns its schema off with $$schema=none" } } }
-        return the_one(.{ address: text, layer: .File, named_by: s.path.clone() }, folder, 1, upto, known)?
+        return usable(.{ address: text, layer: .File, named_by: s.path.clone() }, folder, 1, upto, near, known, mut told)?
     }
-    for near in project(s.path, known)? {
-        let path = std.path.join(near.folder, jyt.catalog.PATH)
-        if !near.distrusted.is_empty() {
-            notes.push(.{ topic: .NotTrusted, about: path, text: near.distrusted.clone() })
-            continue
-        }
-        match known.catalog(path)? {
-            .Err(why) => { return .{ outcome: .Unusable { schema: .{ layer: .Project, named_by: path }, why: why.clone() } } },
-            .Ok(catalog) => if by_pattern(catalog, path, s.path[near.folder.len()..s.path.len()], upto, known)? is .Some(answer) { return answer },
+    if assigned(near, known, mut told)? is .Some(answer) {
+        return match answer.outcome {
+            .One { schema } => usable(schema.clone(), folder, answer.fitting, upto, near, known, mut told)?,
+            _ => answer,
         }
     }
-    .{ outcome: .Nothing { stop: "" } }
-}
-
-priv fn above(path: str) -> Option<str> { try std.path.parent_in(std.path.host_flavor(), path) }
-
-/// A folder with a catalog that can count for a file
-priv struct Near {
-    folder: str
-    /// Why it does not count, or empty
-    distrusted: str
-}
-
-/// The folders of the project that have a catalog, with the nearest first. The project ends at the top of
-/// its repository. In no repository, each folder above belongs to it, except the home folder.
-priv fn project(path: str, known: Facts) -> Vec<Near> fails { Wants } {
-    let paths: Vec<str> = []
-    let next = above(path)
-    while next is .Some(folder) {
-        next = above(folder)
-        paths.push(folder.clone())
-    }
-    known.all([.Folder(p.clone()) for p in paths])?
-    let top: Option<u64> = .None
-    for i in 0..paths.len() { if top is .None && is_top(known.folder(paths[i])?, paths[i]) { top = .Some(i) } }
-    let found: Vec<Near> = []
-    for i in 0..paths.len() {
-        let folder = known.folder(paths[i])?
-        if folder.has_catalog && (top is .Some(_) || !folder.is_home) { found.push(Near { folder: paths[i].clone(), distrusted: distrust(folder, folder.schemas_of, paths[i]) }) }
-        if top is .Some(t) && t == i { break }
-    }
-    found
-}
-
-/// Whether a folder is the top of a Git repository
-priv fn is_top(folder: view Folder, path: str) -> bool { folder.has_git && distrust(folder, folder.git_of, path).is_empty() }
-
-/// Why what `owner` put into a folder must not decide about the files of this user, or empty. In a folder
-/// that is not shared, the owner says nothing: whoever can add a file there can also replace each other one.
-priv fn distrust(folder: view Folder, owner: str, path: str) -> str { if folder.shared && !owner.is_empty() { "$owner, and everyone can add files to $path" } else { "" } }
-
-/// What a catalog says about a file, or nothing if no pattern fits. `path` starts in the folder of the
-/// patterns. If several schemas fit, one whose pattern also names the folder wins.
-priv fn by_pattern(catalog: jyt.catalog.Catalog, named_by: str, path: str, upto: jyt.search.Upto, known: Facts) -> Option<jyt.search.Answer> fails { Wants } {
-    // By address, because two entries can name one schema
-    let fitting: Map<str, jyt.search.Schema> = Map.new()
-    let closer: Map<str, jyt.search.Schema> = Map.new()
-    for e in catalog.entries {
-        for p in e.patterns {
-            if !jyt.patterns.fits(p, path) { continue }
-            let address = address_of(e.url, catalog.folder)
-            let schema = jyt.search.Schema { address: address.clone(), layer: .Project, named_by: named_by.clone(), name: e.name.clone(), description: e.description.clone(), pattern: p.clone() }
-            if jyt.patterns.names_folder(p) && !closer.contains(address) { closer.insert(address.clone(), schema.clone()) }
-            if !fitting.contains(address) { fitting.insert(address, schema) }
+    if reach is .Everyone {
+        // What these folders say about other things is of no use to somebody who does not have them
+        let unheard = Told { notes: [], read: Set.new() }
+        if assigned(nears(path, .Computer, known)?, known, mut unheard)? is .Some(answer) {
+            let schemas: Vec<jyt.search.Schema> = match answer.outcome { .One { schema } => [schema.clone()], .Several { schemas } => schemas.clone(), _ => [] }
+            for schema in schemas { told.note(.LeftOut, schema.address, schema.named_by) }
         }
     }
-    let count = fitting.len()
-    let schemas = if closer.is_empty() { fitting.values() } else { closer.values() }
-    if schemas.is_empty() { return .None }
-    if schemas.len() > 1 { return .Some(.{ outcome: .Several { schemas }, fitting: count }) }
-    .Some(the_one(schemas[0].clone(), catalog.folder, count, upto, known)?)
+    let why = [w.clone() for w in [explicit_only(near, known, mut told)?, kept_away(near, known)?] if w is .Some(w)]
+    .{ outcome: .Nothing { stop: std.text.join(why, ". ") } }
 }
 
-/// The text as it was written if it names no place. An address leads to itself.
-priv fn address_of(text: str, folder: str) -> str {
-    let place = jyt.place.read(text, folder) catch { jyt.place.Unclear { .. } => { return text.clone() } }
-    place.address()
+/// What the catalogs of these folders assign to the file, or nothing. The addresses are not looked up yet.
+priv fn assigned(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<jyt.search.Answer> fails { Wants } {
+    let walk = Walk.new(nears)
+    while walk.next(known, mut told)? {
+        let layer: jyt.search.Layer = if walk.near().outside { .Computer } else { .Project }
+        known.all([.Catalog(s.path.clone()) for s in walk.level if s.why.is_empty()])?
+        let fitting: Map<str, jyt.search.Schema> = Map.new()
+        let closer: Map<str, jyt.search.Schema> = Map.new()
+        for shelf in walk.level {
+            let from = jyt.search.Schema { layer, named_by: shelf.path.clone(), extended_by: shelf.extended_by.clone() }
+            let missing = shelf.missing(known)?
+            if !missing.is_empty() { return .Some(.{ outcome: .Unusable { schema: from, why: missing } }) }
+            let catalog = match known.catalog(shelf.path)? {
+                .Err(why) => { return .Some(.{ outcome: .Unusable { schema: from, why: why.clone() } }) },
+                .Ok(.None) => { continue },
+                .Ok(.Some(catalog)) => catalog.clone(),
+            }
+            for e in catalog.entries {
+                let .Some(pattern) = best(e.patterns, walk.near().name) else { continue }
+                let schema = jyt.search.Schema { address: e.url.clone(), name: e.name.clone(), description: e.description.clone(), pattern: pattern.clone(), ..from.clone() }
+                let identity = e.url.clone()
+                let place: Option<jyt.place.Place> = try jyt.place.read(e.url, catalog.folder)
+                if place is .Some(place) { schema.address = place.address(); identity = place.address() }
+                if jyt.patterns.names_folder(pattern) && !closer.contains(identity) { closer.insert(identity.clone(), schema.clone()) }
+                if !fitting.contains(identity) { fitting.insert(identity, schema) }
+            }
+        }
+        let schemas = if closer.is_empty() { fitting.values() } else { closer.values() }
+        if schemas.is_empty() { continue }
+        return .Some(.{ outcome: if schemas.len() == 1 { .One { schema: schemas[0].clone() } } else { .Several { schemas } }, fitting: fitting.len() })
+    }
+    .None
 }
 
 /// The answer if this schema counts, whose address can be as somebody wrote it in this folder. That a file
 /// is there is cheap to know, so it is always looked at.
-priv fn the_one(move schema: jyt.search.Schema, folder: str, fitting: u64, upto: jyt.search.Upto, known: Facts) -> jyt.search.Answer fails { Wants } {
+priv fn usable(move schema: jyt.search.Schema, folder: str, fitting: u64, upto: jyt.search.Upto, nears: Vec<Near>, known: Facts, mut told: Told) -> jyt.search.Answer fails { Wants } {
     let place = jyt.place.read(schema.address, folder) catch { jyt.place.Unclear { why } => { return .{ outcome: .Unusable { schema, why }, fitting } } }
     schema.address = place.address()
-    if place is .Web(_) && upto is .Choice { return .{ outcome: .One { schema }, fitting } }
-    match known.text(place)? {
-        .Ok(file) => { schema.file = file.clone(); .{ outcome: .One { schema }, fitting } },
-        .Err(why) => .{ outcome: .Unusable { schema, why: why.clone() }, fitting },
+    if place is .File(path) {
+        if known.at(path)?.kind is .Some(.File) { schema.file = path.clone(); return .{ outcome: .One { schema }, fitting } }
+        return .{ outcome: .Unusable { schema, why: "there is no such file" }, fitting }
     }
+    // A folder outside the project must not change what an address in the project means
+    let others = if schema.layer is .Computer { nears.clone() } else { nears.filter() { n => !n.outside } }
+    let nowhere = match locate(place, others, known, mut told)? {
+        .File(path) => { schema.file = path.clone(); return .{ outcome: .One { schema }, fitting } },
+        .Unusable(why) => { return .{ outcome: .Unusable { schema, why }, fitting } },
+        .Nowhere(text) => text,
+    }
+    let why = "it is no web address"
+    if place is .Web(address) {
+        if upto is .Choice { return .{ outcome: .One { schema }, fitting } }
+        match known.text(address)? {
+            .Ok(file) => { schema.file = file.clone(); return .{ outcome: .One { schema }, fitting } },
+            .Err(text) => { why = text.clone() },
+        }
+    }
+    .{ outcome: .Unusable { schema, why: if nowhere.is_empty() { why } else { "$why. $nowhere" } }, fitting }
+}
+
+/// Why no public schema counts for a file, or nothing if one can. All lists count, and none replaces another.
+priv fn explicit_only(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<str> fails { Wants } {
+    let walk = Walk.new(nears)
+    while walk.next(known, mut told)? {
+        for shelf in walk.level {
+            if !shelf.is_main() { continue }
+            let at = side_of(shelf.path) ?? ""
+            if known.side(at)? is .Ok(.Some(side)) && best(side.explicit_only, walk.near().name) is .Some(pattern) {
+                return .Some("explicitOnly in $at has the pattern $pattern, so no schema from a public list or an editor extension counts")
+            }
+        }
+    }
+    .None
 }

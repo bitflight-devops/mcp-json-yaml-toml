@@ -13,23 +13,44 @@ pub struct Subject {
 @derive(Copy)
 pub enum Upto { Choice, Text }
 
+/// Whose catalogs count
+@derive(Copy)
+pub enum Reach {
+    /// Only what everyone with the same project has, as for a check in a commit hook
+    Everyone
+    /// Also the folders outside the project
+    Computer
+}
+
 /// What links a file to its schema
 @derive(Copy, std.Json)
-pub enum Layer { Call, File, Project }
+pub enum Layer {
+    Call
+    /// This program reads the file, a side file, so no other schema can say what it may hold. The schema
+    /// has no address here
+    Program
+    File
+    Project
+    /// A folder outside the project
+    Computer
+}
 
 @derive(std.Json)
 pub struct Schema {
-    /// The URL of a file or a web address, or the text as it was written if it is neither. Empty if the
-    /// catalog in `named_by` cannot be read
+    /// The URL of a file, a web address, or a URN, or the text as it was written if it is none of them.
+    /// Empty if the file in `named_by` cannot be read, or if nobody can get to a catalog that it names
     pub address: str = ""
     pub layer: Layer
     /// The file that links to the schema, unless it is the call
     pub named_by: str = ""
+    /// The side file that names this catalog, unless it is that of a folder above the data file
+    pub extended_by: str = ""
     /// What the catalog says about it
     pub name: str = ""
     pub description: str = ""
     pub pattern: str = ""
-    /// The file that holds its text. Empty if that is on the web and nobody asked for it
+    /// The file that holds its text, which can be another one than that of `address`. Empty if it is on the
+    /// web and nobody asked for it
     pub file: str = ""
 }
 
@@ -45,10 +66,17 @@ pub enum Outcome {
 }
 
 /// What a note is about
-@derive(Copy, std.Json, std.Show)
+@derive(Copy, std.Eq, std.Json, std.Show)
 pub enum Topic {
     /// A catalog that does not count, because of its owner
     NotTrusted
+    /// A catalog or a folder that a side file names and nobody can use. For a side file, these are all that
+    /// it names, and for another file, those that could have had the address of its schema
+    NotRead
+    /// A side file, and where it has keys that mean nothing
+    UnknownKeys
+    /// The address of a schema that a folder outside the project assigns, and the catalog that names it
+    LeftOut
 }
 
 /// What a reader has to know about a search, whatever came of it
@@ -64,6 +92,6 @@ pub struct Found { pub answers: Vec<Answer> }
 /// The answers stand in the order of the subjects. What goes wrong is the answer of the files that need
 /// it, and of no other. Each file and address is read at most once in a call, and no address is open any
 /// more when it returns.
-pub fn find(subjects: Vec<Subject>, upto: Upto, until: std.time.Timestamp) -> Found needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    Found { answers: jyt.gather.answers(subjects, upto, until) }
+pub fn find(subjects: Vec<Subject>, reach: Reach, upto: Upto, until: std.time.Timestamp) -> Found needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    Found { answers: jyt.gather.answers(subjects, reach, upto, until) }
 }

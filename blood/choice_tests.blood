@@ -1,44 +1,60 @@
 namespace jyt.choice
 
-priv const KINDS: u64 = 8
+priv const PATHS: [str; 3] = ["/p/a/x.json", "/p/a/y.json", "/p/a/z.json"]
 
-/// One fact after the other, of each kind. Further up is a schema for each file, which must never take the
-/// place of a nearer one that is not known yet.
-priv fn give(mut f: Facts, which: u64) {
+/// One fact after the other, of each kind. Each file has a schema that is further away, or a download,
+/// which must never take the place of a nearer one that is not known yet.
+priv fn give(mut f: Facts, which: u64) -> bool {
     match which {
-        0 => f.give_folder("/p/a", .{ has_catalog: true }),
-        1 => f.give_folder("/p", .{ has_catalog: true, has_git: true }),
-        2 => f.give_folder("/", .{ has_catalog: true }),
-        3 => f.give_catalog("/p/a/.schemas/catalog.json", catalog("http://h/near.json", "x.json")),
-        4 => f.give_catalog("/p/.schemas/catalog.json", catalog("far.json", "**")),
-        5 => f.give_catalog("/.schemas/catalog.json", .Err("outside the project")),
-        6 => f.give_text(.Web("http://h/near.json"), .Err("gone")),
-        _ => f.give_text(.File("/p/far.json"), .Ok("/p/far.json")),
+        0 => f.give_at("/p/a/x.json", .{ real: "/p/a/x.json" }),
+        1 => f.give_at("/p/a/y.json", .{ real: "/p/a/y.json" }),
+        2 => f.give_at("/p/a/z.json", .{ real: "/p/a/z.json" }),
+        3 => f.give_folder("/p/a", .{ has_catalog: true }),
+        4 => f.give_folder("/p", .{ has_side: true, has_git: true, schemas_of: "it belongs to user 7" }),
+        5 => f.give_folder("/", .{ has_catalog: true, schemas_of: "it belongs to user 7" }),
+        6 => f.give_folder("/home/me", .{ has_catalog: true }),
+        7 => f.give_catalog("/p/a/.schemas/catalog.json", catalog("http://h/near.json", "x.json")),
+        8 => f.give_side("/p/a/.schemas/config.json", .Ok(.None)),
+        9 => f.give_catalog("/p/.schemas/catalog.json", .Ok(.None)),
+        10 => f.give_side("/p/.schemas/config.json", .Ok(.Some(.{ folder: "/p/.schemas", extends: [.{ catalog: .Some("/p/b/.schemas/catalog.json"), files: ["a/y.json"] }], sources: [.{ start: "https://h/", folder: "/p/c" }] }))),
+        11 => f.give_catalog("/p/b/.schemas/catalog.json", catalog("b/.schemas/far.json", "**")),
+        12 => f.give_side("/p/b/.schemas/config.json", .Ok(.None)),
+        13 => f.give_at("/p/c/near.json", .{ real: "/p/c/near.json", kind: .Some(.File) }),
+        14 => f.give_text("http://h/near.json", .Err("a source comes first")),
+        15 => f.give_catalog("/home/me/.schemas/catalog.json", catalog("http://h/?all", "a/z.json")),
+        16 => f.give_side("/home/me/.schemas/config.json", .Ok(.None)),
+        17 => f.give_at("/p/b/.schemas/far.json", .{ real: "/p/b/.schemas/far.json", kind: .Some(.File) }),
+        18 => f.give_folder("/p/b", .{}),
+        _ => { return false },
     }
+    true
 }
 
-priv fn catalog(url: str, pattern: str) -> Result<jyt.catalog.Catalog, str> {
-    .Ok(.{ folder: "/p", entries: [.{ url: url.clone(), name: "", description: "", patterns: [pattern.clone()] }] })
+priv fn catalog(url: str, pattern: str) -> Result<Option<jyt.catalog.Catalog>, str> {
+    .Ok(.Some(.{ folder: "/p", entries: [.{ url: url.clone(), name: "", description: "", patterns: [pattern.clone()] }] }))
 }
+
+/// Stands for an answer that needs more facts
+priv const MORE: str = "more"
 
 priv fn chosen(known: Facts) -> Vec<str> {
-    [try { std.json.encode(choose(.{ path: path.clone() }, .Text, known)?) } catch { Wants { .. } => "waits" } for path in ["/p/a/x.json", "/p/a/y.json"]]
+    [try { std.json.encode(choose(.{ path: path.clone() }, .Computer, .Text, known)?) } catch { Wants { .. } => MORE.clone() } for path in PATHS]
 }
 
 test "the order in which the facts arrive does not change a choice" (seed: u64, mut t: std.Tape) {
     let _ = seed
-    let answers = [
-        r#"{"outcome":{"Unusable":{"schema":{"address":"http://h/near.json","layer":"Project","named_by":"/p/a/.schemas/catalog.json","name":"","description":"","pattern":"x.json","file":""},"why":"gone"}},"fitting":1,"notes":[]}"#,
-        r#"{"outcome":{"One":{"schema":{"address":"file:///p/far.json","layer":"Project","named_by":"/p/.schemas/catalog.json","name":"","description":"","pattern":"**","file":"/p/far.json"}}},"fitting":1,"notes":[]}"#,
-    ]
+    let all = Facts.new(.Some("/home/me"))
+    let kinds: u64 = 0
+    while give(mut all, kinds) { kinds += 1 }
+    let answers = chosen(all)
+    assert answers[0].contains("\"file\":\"/p/c/near.json\"") && answers[1].contains("\"file\":\"/p/b/.schemas/far.json\"") && answers[2].contains("a folder has only one")
     for _ in 0..100 {
-        let left = [i for i in 0..KINDS]
-        let known = Facts.new()
+        let left = [i for i in 0..kinds]
+        let known = Facts.new(.Some("/home/me"))
         while !left.is_empty() {
-            give(mut known, left.remove(t.pick(left.len()))?)
+            let _ = give(mut known, left.remove(t.pick(left.len()))?)
             let now = chosen(known)
-            assert (now[0] == "waits" || now[0] == answers[0]) && (now[1] == "waits" || now[1] == answers[1])
+            for i in 0..PATHS.len { assert now[i] == MORE || now[i] == answers[i] }
         }
-        assert chosen(known) == answers
     }
 }

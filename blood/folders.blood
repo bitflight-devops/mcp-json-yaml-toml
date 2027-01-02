@@ -1,0 +1,70 @@
+/// Which folders can count for a file.
+namespace jyt.choice
+
+/// A folder with a `.schemas` that can count for a file
+priv struct Near {
+    /// The path of its catalog, or where that would be
+    catalog: str
+    /// The path of the file, from the folder where the patterns start
+    name: str
+    /// Whether it is outside the project, so that somebody else with the same project need not have it
+    outside: bool
+    /// Why it does not count, or empty
+    distrusted: str
+}
+
+/// The nearest comes first. A project ends at the top of its repository. In no repository, each folder
+/// above belongs to it. The home folder is outside and comes last, wherever it is, unless it is in the
+/// repository itself.
+priv fn nears(path: str, reach: jyt.search.Reach, known: Facts) -> Vec<Near> fails { Wants } {
+    let folders = all_above(path)
+    known.all([.Folder(f.clone()) for f in folders])?
+    let top = top_of(folders, known)?
+    let last: Option<str> = if known.home is .Some(home) && !(top is .Some(t) && jyt.place.is_in(home, t)) { .Some(home.clone()) } else { .None }
+    let out: Vec<Near> = []
+    let outside = false
+    for f in folders {
+        if !(last is .Some(home) && home == f) { out.append_move(near(f, path, f, outside, known)?) }
+        if top is .Some(t) && t == f { outside = true }
+    }
+    if last is .Some(home) {
+        // So one pattern there fits the same file in each repository
+        let start = if top is .Some(t) { t.clone() } else if folders.contains(home) { home.clone() } else { folders[folders.len() - 1].clone() }
+        out.append_move(near(home, path, start, true, known)?)
+    }
+    match reach { .Computer => out, .Everyone => out.filter() { n => !n.outside } }
+}
+
+/// The folder if it can count, or none
+priv fn near(path: str, file: str, start: str, outside: bool, known: Facts) -> Vec<Near> fails { Wants } {
+    let folder = known.folder(path)?
+    if !folder.has_catalog && !folder.has_side { return [] }
+    // Whoever sets the home folder chooses what is in it
+    let above = outside && !(known.home is .Some(home) && home == path)
+    let distrusted = if above && !folder.schemas_of.is_empty() { "${folder.schemas_of}, and it is above the repository" } else { distrust(folder.schemas_of, folder.shared, path) }
+    [Near { catalog: jyt.place.under(path, jyt.catalog.PATH), name: file[start.len()..file.len()].clone(), outside, distrusted }]
+}
+
+priv fn all_above(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let next = jyt.place.above(path)
+    while next is .Some(folder) {
+        next = jyt.place.above(folder)
+        out.push(folder.clone())
+    }
+    out
+}
+
+/// The top of the nearest Git repository. A `.git` can also be a file, as in a submodule.
+priv fn top_of(folders: Vec<str>, known: Facts) -> Option<str> fails { Wants } {
+    known.all([.Folder(f.clone()) for f in folders])?
+    for path in folders {
+        let folder = known.folder(path)?
+        if folder.has_git && distrust(folder.git_of, folder.shared, path).is_empty() { return .Some(path.clone()) }
+    }
+    .None
+}
+
+/// Why what `owner` put into a folder must not decide about the files of this user, or empty. In a folder
+/// that is not shared, the owner says nothing: whoever can add a file there can also replace each other one.
+priv fn distrust(owner: str, shared: bool, folder: str) -> str { if shared && !owner.is_empty() { "$owner, and everyone can add files to $folder" } else { "" } }

@@ -1,0 +1,135 @@
+/// Which file has the address of a schema. Then nobody has to ask the web for it.
+namespace jyt.choice
+
+priv enum Located {
+    File(str)
+    /// No other file and no copy on the web takes its place, because then nobody would see the mistake
+    Unusable(str)
+    /// Where no file has the address, as sentences, or empty
+    Nowhere(str)
+}
+
+/// What a catalog has for an address
+priv enum Held {
+    File(str)
+    /// A source leads to a file that is not there
+    Missing(str)
+    /// Why nobody knows whether a file has the address
+    Unclear(str)
+}
+
+/// The nearest file with the address counts.
+priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told: Told) -> Located fails { Wants } {
+    let missing = ""
+    let folders: Vec<str> = []
+    let walk = Walk.new(nears)
+    while walk.next(known, mut told)? {
+        let files: Vec<str> = []
+        let gone: Vec<str> = []
+        for held in held(walk.level, place, known, mut told, mut folders)? {
+            match held {
+                .File(path) => if !files.contains(path) { files.push(path.clone()) },
+                .Missing(why) => gone.push(why.clone()),
+                .Unclear(why) => if missing.is_empty() { return .Unusable(why.clone()) },
+            }
+        }
+        let names = std.text.join(files, " and ")
+        if !missing.is_empty() {
+            if files.is_empty() { continue }
+            return .Unusable("$missing. Further away, $names ${if files.len() == 1 { "has" } else { "have" }} this address")
+        }
+        if files.len() > 1 { return .Unusable("two catalogs at the same distance have this address: $names") }
+        if files.len() == 1 { return .File(names) }
+        missing = std.text.join(gone, ". ")
+    }
+    if !missing.is_empty() { return .Unusable(missing) }
+    let said: Vec<str> = []
+    if !folders.is_empty() { said.push("No source has this address in ${std.text.join(folders, ", ")}") }
+    if kept_away(nears, known)? is .Some(why) { said.push(why.clone()) }
+    .Nowhere(std.text.join(said, ". "))
+}
+
+/// What the catalogs at one distance have. `folders` gets those of the catalogs that are there.
+priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: Told, mut folders: Vec<str>) -> Vec<Held> fails { Wants } {
+    let there: Vec<str> = []
+    for shelf in level {
+        let why = shelf.missing(known)?
+        if why.is_empty() { there.push(shelf.path.clone()) } else { told.note(.NotRead, shelf.path, why) }
+    }
+    let sides = [at.clone() for at in [side_of(path) for path in there] if at is .Some(at)]
+    known.all([.Side(at.clone()) for at in sides])?
+    for at in sides { told.unknown_keys(at, known)? }
+    for path in there {
+        let folder = jyt.place.above(path) ?? ""
+        if !folders.contains(folder) { folders.push(folder) }
+    }
+    [h.clone() for h in [in_source(path, place, known)? for path in there] if h is .Some(h)]
+}
+
+/// What the source with the longest start leads to, or nothing if none is for the address
+priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
+    let .Web(address) = place else { return .None }
+    let .Some(at) = side_of(catalog) else { return .None }
+    let side = match known.side(at)? {
+        .Err(why) => { return .Some(.Unclear("$at cannot be read, and its key sources could say where this schema is: $why")) },
+        .Ok(.None) => { return .None },
+        .Ok(.Some(side)) => side.clone(),
+    }
+    let parts = jyt.place.secure(address).split("?")
+    let longest = jyt.side.Source { start: "", folder: "" }
+    for s in side.sources { if s.start.len() > longest.start.len() && parts[0].starts_with(s.start) { longest = s.clone() } }
+    if longest.start.is_empty() { return .None }
+    let about = "sources in $at"
+    if parts.len() > 1 { return .Some(.Unclear("$about cannot be used for it, because what follows the ? can name a version, and a folder has only one")) }
+    // The address has no `..` any more, and each of its names must stay one on each system
+    let rest = parts[0][longest.start.len()..parts[0].len()].clone()
+    let names = [jyt.place.decoded(name) for name in rest.split("/")]
+    for n in names {
+        if !(n.contains("/") || n.contains("\\") || n.contains("\0") || n.len() > 1 && n.byte(1) == ':') { continue }
+        return .Some(.Unclear("$about cannot be used for it, because behind ${longest.start}, the address can lead out of the folder ${longest.folder}"))
+    }
+    // The first name can be empty, and a path that starts with a slash would leave the folder
+    let file = jyt.place.under(longest.folder, "./${std.text.join(names, "/")}")
+    if outside(side, file, known)? is .Some(where) { return .Some(.Unclear("$about $where")) }
+    .Some(if known.at(file)?.kind is .Some(.File) { .File(file) } else { .Missing("$about leads to $file, and there is no such file") })
+}
+
+/// Where a source leads if that is not in the repository of its side file, or nothing. Git follows no link,
+/// so a file behind one would count only on this computer.
+priv fn outside(side: view jyt.side.Side, path: str, known: Facts) -> Option<str> fails { Wants } {
+    if leaves(side.folder, path, known)? is .Some(top) { return .Some("leads out of the repository $top, to $path") }
+    let real = known.at(path)?.real.clone()
+    if leaves(side.folder, real, known)? is .Some(top) { .Some("leads out of the repository $top through a link, to $real") } else { .None }
+}
+
+/// Names each catalog and folder of a side file that nobody can use. What is wrong with its form is for the
+/// check of the file to say.
+priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
+    let side = match known.side(at)? { .Ok(.Some(side)) => side.clone(), _ => { return } }
+    for i in 0..side.extends.len() {
+        let shelf = named(side, i, at, known)?
+        let why = shelf.missing(known)?
+        if why.is_empty() && known.catalog(shelf.path)? is .Err(text) { why = text.clone() }
+        if !why.is_empty() { told.note(.NotRead, shelf.path, why) }
+    }
+    for source in side.sources {
+        if outside(side, source.folder, known)? is .Some(where) {
+            told.note(.NotRead, at, "sources $where")
+        } else if !(known.at(source.folder)?.kind is .Some(.Dir)) {
+            told.note(.NotRead, source.folder, "there is no such folder")
+        }
+    }
+}
+
+/// The folders that would count without a root, as a sentence, or nothing if there are none
+priv fn kept_away(nears: Vec<Near>, known: Facts) -> Option<str> fails { Wants } {
+    for i in 0..nears.len() {
+        if !nears[i].distrusted.is_empty() { continue }
+        let at = side_of(nears[i].catalog) ?? ""
+        let .Ok(side) = known.side(at)? else { return .None }
+        if !(side is .Some(s) && s.root) { continue }
+        let away = [jyt.place.above(n.catalog) ?? "" for n in nears[i + 1..nears.len()] if n.distrusted.is_empty()]
+        return if away.is_empty() { .None } else { .Some("root in $at ends the search there, so what is further away does not count: ${std.text.join(away, ", ")}") }
+    }
+    .None
+}

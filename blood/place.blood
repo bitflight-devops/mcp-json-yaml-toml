@@ -1,12 +1,13 @@
 /// Where a schema is, as somebody wrote it down in a call, a data file, or a catalog.
 namespace jyt.place
 
-@derive(std.Eq, std.Hash)
 pub enum Place {
     /// A whole path, as `plain` writes it
     File(str)
     /// A web address in its one spelling
     Web(str)
+    /// A URN, or another address that leads nowhere by itself
+    Name(str)
 }
 
 /// Why a text is no place of a schema
@@ -16,19 +17,34 @@ pub struct Unclear { pub why: str }
 pub fn read(text: str, folder: str) -> Place fails { Unclear } {
     if has_scheme(text) {
         let url = std.url.parse(text) catch { std.Malformed { .. } => { fail Unclear { why: "the address is not valid" } } }
+        if url.scheme.starts_with("git+") { fail Unclear { why: "it is in another Git repository, and this program reads none yet" } }
         let whole = without_part(url.text)?
         if url.scheme == "http" || url.scheme == "https" { return .Web(whole.clone()) }
         if url.scheme == "file" { return .File(path_of(url)) }
-        fail Unclear { why: "it is neither a path nor a web address" }
+        return .Name(whole.clone())
     }
-    let flavor = std.path.host_flavor()
-    .File(plain(std.path.normalize_in(flavor, std.path.join_in(flavor, folder, decoded(without_part(text)?)))))
+    .File(meant(folder, without_part(text)?))
 }
 
-/// The URL of a file, or the web address
+/// The whole path that a text means. It starts in `folder`, and can have escapes
+pub fn meant(folder: str, text: str) -> str { under(folder, decoded(text)) }
+
+/// The whole path of something below a folder, or beside it with `..`
+pub fn under(folder: str, path: str) -> str {
+    let flavor = std.path.host_flavor()
+    plain(std.path.normalize_in(flavor, std.path.join_in(flavor, folder, path)))
+}
+
+/// The folder above, or nothing for the top of the disk
+pub fn above(path: str) -> Option<str> { try std.path.parent_in(std.path.host_flavor(), path) }
+
+/// Whether a path is this folder or below it. Both are whole.
+pub fn is_in(path: str, folder: str) -> bool { path == folder || std.path.is_under_in(std.path.host_flavor(), path, folder) }
+
+/// The URL of a file, or the other address
 pub fn Place.address(p: Place) -> str {
     match p {
-        .Web(address) => address.clone(),
+        .Web(address) | .Name(address) => address.clone(),
         .File(path) => {
             let url = if path.starts_with("//") { "file:" } else if path.starts_with("/") { "file://" } else { "file:///" }
             let names = path.split("/")
@@ -40,6 +56,9 @@ pub fn Place.address(p: Place) -> str {
         },
     }
 }
+
+/// A web address as `https`, also if it is written with `http`
+pub fn secure(address: str) -> str { if address.starts_with("http://") { "https://${address[7..address.len()]}" } else { address.clone() } }
 
 /// A path with slashes, which Windows takes as well. So each system compares a path with the patterns of a
 /// catalog in the same way.
@@ -63,7 +82,7 @@ priv fn without_part(text: str) -> str fails { Unclear } {
 }
 
 /// A text that only looks like one with escapes stays as it is.
-priv fn decoded(text: str) -> str {
+pub fn decoded(text: str) -> str {
     let out = ""
     std.url.decode_segment(text, mut out) catch { std.Malformed { .. } => { return text.clone() } }
     out

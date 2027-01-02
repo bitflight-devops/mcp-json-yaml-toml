@@ -4,47 +4,35 @@ namespace jyt.catalog
 /// Where a project keeps its own, and where its patterns start one folder above
 pub const PATH: str = ".schemas/catalog.json"
 
-/// The list of SchemaStore.org has half a megabyte
-priv const MOST: u64 = 33_554_432
-
 pub struct Entry { pub url: str, pub name: str, pub description: str, pub patterns: Vec<str> }
 
 /// A path in an entry starts in `folder`. An entry without a pattern fits no file, and is left out
 pub struct Catalog { pub folder: str, pub entries: Vec<Entry> }
 
 pub fn read(path: str) -> Catalog needs { std.sys.Fs } fails { jyt.source.Fault } {
-    jyt.source.read(jyt.source.File { path: path.clone() }) { mut s =>
-        try {
-            if s.format is .Lines { fail other() }
-            if !s.next(MOST)? { s.found_nothing()? }
-            if !s.at_end() { fail jyt.source.Fault { text: "The catalog has more than $MOST bytes." } }
-            .Ok(Catalog { folder: std.path.parent_in(std.path.host_flavor(), path) ?? "", entries: entries(s.tape)? })
-        } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }) }
+    jyt.source.whole(.{ path: path.clone() }) { t =>
+        let .Some(found) = entries(t) else { return .Err(jyt.source.Fault { text: "This file is not a catalog in the format of SchemaStore.org." }) }
+        .Ok(Catalog { folder: std.path.parent_in(std.path.host_flavor(), path) ?? "", entries: found })
     }?
 }
 
-priv fn other() -> jyt.source.Fault { jyt.source.Fault { text: "This file is not a catalog in the format of SchemaStore.org." } }
-
-priv fn entries(t: jyt.tape.Tape) -> Vec<Entry> fails { jyt.source.Fault } {
-    let .Some(list) = t.find(0, ["schemas"]) else { fail other() }
-    if !(t.rows[list].type is .List) { fail other() }
+priv fn entries(t: jyt.tape.Tape) -> Option<Vec<Entry>> {
+    let list = t.member(0, "schemas")?
+    if !(t.rows[list].type is .List) { return .None }
     let out: Vec<Entry> = []
-    let at = list + 1
-    while at < t.after(list) {
+    for at in t.items(list) {
         let url = text(t, at, "url")
+        if url.is_empty() { return .None }
         let patterns: Vec<str> = []
-        if t.find(at, ["fileMatch"]) is .Some(all) && t.rows[all].type is .List {
-            for i in all + 1..t.after(all) { if t.rows[i].type is .String { patterns.push(string(t, i)) } }
+        if t.member(at, "fileMatch") is .Some(all) && t.rows[all].type is .List {
+            for i in t.items(all) { if t.string(i) is .Some(pattern) { patterns.push(pattern.clone()) } }
         }
-        if url.is_empty() { fail other() }
         if !patterns.is_empty() { out.push(Entry { url, name: text(t, at, "name"), description: text(t, at, "description"), patterns }) }
-        at = t.after(at)
     }
-    out
+    .Some(out)
 }
 
 priv fn text(t: jyt.tape.Tape, at: u64, key: str) -> str {
-    if t.find(at, [key.clone()]) is .Some(i) && t.rows[i].type is .String { string(t, i) } else { "" }
+    let .Some(i) = t.member(at, key) else { return "" }
+    t.string(i) ?? ""
 }
-
-priv fn string(t: jyt.tape.Tape, at: u64) -> str { std.json.key_str(t.value(at)) ?? "" }

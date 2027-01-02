@@ -15,9 +15,9 @@ from mcp_json_yaml_toml.backends.core import CORE_PATH
 from mcp_json_yaml_toml.tests.test_fetch import PROGRAM, Server, give
 
 
-def ask(*paths: Path) -> list[Any]:
+def ask(*paths: Path, options: tuple[str, ...] = ()) -> list[Any]:
     """Run the program, and return what it says about each file."""
-    command = [str(CORE_PATH), "search", *map(str, paths), "--", *PROGRAM]
+    command = [str(CORE_PATH), "search", *map(str, paths), *options, "--", *PROGRAM]
     done = subprocess.run(command, capture_output=True, check=True, timeout=60)
     found = json.loads(done.stdout)
     assert [each["path"] for each in found] == [str(path) for path in paths]
@@ -29,12 +29,17 @@ def search(*paths: Path) -> list[Any]:
     return [each["unread"] or each["answer"]["outcome"] for each in ask(*paths)]
 
 
+def assign(folder: Path, url: str) -> None:
+    """Give the files named x.json in a folder a schema."""
+    (folder / ".schemas").mkdir(parents=True)
+    entry = {"name": "S", "description": "", "url": url, "fileMatch": ["**/x.json"]}
+    (folder / ".schemas" / "catalog.json").write_text(json.dumps({"schemas": [entry]}))
+
+
 def share(folder: Path) -> Path:
     """Let all users add files to a folder with a catalog, and return a data file in it."""
-    (folder / ".schemas").mkdir(parents=True)
+    assign(folder, "s.json")
     (folder / ".schemas" / "s.json").write_text("{}")
-    entry = {"name": "S", "description": "", "url": "s.json", "fileMatch": ["x.json"]}
-    (folder / ".schemas" / "catalog.json").write_text(json.dumps({"schemas": [entry]}))
     (folder / "x.json").write_text("{}")
     folder.chmod(0o1777)
     return folder / "x.json"
@@ -101,3 +106,32 @@ def test_search_then_downloads_what_the_files_need_and_saves_it(
         assert first[3]["Unusable"]["why"] == "the server answered HTTP 404"
         assert again == first[1:3]
         assert sorted(server.paths()) == ["/a.json", "/gone.json"]
+
+
+@pytest.mark.e2e
+def test_search_when_side_files_lead_to_schemas_then_they_are_found_on_each_system(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    project, shared = tmp_path / "work" / "project", tmp_path / "work" / "project" / "b"
+    assign(tmp_path / "work", "https://schemas.test/work.json")
+    (tmp_path / "work" / "work.json").write_text("{}")
+    side = {"sources": {"https://schemas.test/": "../"}}
+    (tmp_path / "work" / ".schemas" / "config.json").write_text(json.dumps(side))
+    (project / ".git").mkdir(parents=True)
+    (project / "x.json").write_text("{}")
+    assign(shared, "s.json")
+    (shared / ".schemas" / "s.json").write_text("{}")
+    (project / "a" / ".schemas").mkdir(parents=True)
+    side = {"extends": ["../../b"]}
+    (project / "a" / ".schemas" / "config.json").write_text(json.dumps(side))
+    (project / "a" / "x.json").write_text("{}")
+
+    found = search(project / "a" / "x.json", project / "x.json")
+    [left_out] = ask(project / "x.json", options=("--everyone",))
+
+    files = [Path(answer["One"]["schema"]["file"]) for answer in found]
+    assert files == [shared / ".schemas" / "s.json", tmp_path / "work" / "work.json"]
+    assert "Nothing" in left_out["answer"]["outcome"]
+    assert [note["topic"] for note in left_out["answer"]["notes"]] == ["LeftOut"]

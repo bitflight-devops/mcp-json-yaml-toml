@@ -19,16 +19,27 @@ priv layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
 /// One answer on each line, and the addresses in the order of the questions
 priv struct Seen { first: Answer, answers: str, asked: str }
 
-/// One call, as of a new process. An address that `web` does not have never answers.
-priv fn search(paths: Vec<str>, web: Vec<(str, Result<str, str>)> = [], given: str = "", upto: Upto = .Text, others: Vec<str> = []) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault } {
-    let subjects = [Subject { path: p.clone(), given: given.clone(), names: jyt.source.named(p)? } for p in paths]
+/// What a call has apart from the files
+priv struct With {
+    /// An address that is not here never answers
+    web: Vec<(str, Result<str, str>)> = []
+    given: str = ""
+    reach: Reach = .Computer
+    upto: Upto = .Text
+    /// What belongs to another user
+    others: Vec<str> = []
+}
+
+/// One call, as of a new process
+priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault } {
+    let subjects = [Subject { path: p.clone(), given: with.given.clone(), names: jyt.source.named(p)? } for p in paths]
     let canned: Map<str, Result<str, str>> = Map.new()
-    for (address, body) in web { canned.insert(address.clone(), body.clone()) }
+    for (address, body) in with.web { canned.insert(address.clone(), body.clone()) }
     let heard = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move heard)
     provide { jyt.web.Web.Canned(canned) } {
-        provide { jyt.web.Web.Heard(heard), jyt.users.Users.Told(others) } {
-            let found = find(subjects, upto, std.sys.Clock.wall()).answers
+        provide { jyt.web.Web.Heard(heard), jyt.users.Users.Told(with.others) } {
+            let found = find(subjects, with.reach, with.upto, std.sys.Clock.wall()).answers
             Seen { first: found[0].clone(), answers: std.text.join([shown(a) for a in found], "\n"), asked: std.sync.Shared.with_mutex(heard) { mut h => std.text.join(h, " ") } }
         }
     }
@@ -37,13 +48,15 @@ priv fn search(paths: Vec<str>, web: Vec<(str, Result<str, str>)> = [], given: s
 priv fn shown(a: Answer) -> str {
     let notes = [" (${n.topic} ${n.about}: ${n.text})" for n in a.notes]
     let outcome = match a.outcome {
-        .One { schema } => "${schema.address} by ${schema.named_by}",
+        .One { schema } => "${schema.address} by ${schema.named_by}${through(schema)}",
         .Several { schemas } => "several: ${std.text.join([s.address.clone() for s in schemas], ", ")}",
-        .Unusable { schema, why } => "${schema.address} by ${schema.named_by}: $why",
+        .Unusable { schema, why } => "${schema.address} by ${schema.named_by}${through(schema)}: $why",
         .Nothing { stop } => "nothing $stop",
     }
     "$outcome${std.text.join(notes, "")}"
 }
+
+priv fn through(s: Schema) -> str { if s.extended_by.is_empty() { "" } else { " through ${s.extended_by}" } }
 
 priv fn me() -> std.sys.EnvMap { std.sys.EnvMap.from([("HOME", "/home/me")]) ?? std.sys.EnvMap.empty() }
 
@@ -71,7 +84,7 @@ test "the call counts before the file, and the file before the nearest catalog t
         project("/p/a/y.json", [("../far.schema.json", "**")])?
         put("/p/a/.schemas/catalog.json", catalog([("../../near.schema.json", "x.json")]))?
         put("/p/a/x.json", r#"{"$schema": "../file.schema.json"}"#)?
-        assert search(["/p/a/x.json"], [], "../call.schema.json")?.answers == "file:///p/call.schema.json by "
+        assert search(["/p/a/x.json"], given: "../call.schema.json")?.answers == "file:///p/call.schema.json by "
         assert search(["/p/a/x.json"])?.answers == "file:///p/file.schema.json by /p/a/x.json"
         put("/p/a/x.json", "{}")?
         assert search(["/p/a/x.json", "/p/a/y.json"])?.answers == "file:///p/near.schema.json by /p/a/.schemas/catalog.json
@@ -85,11 +98,11 @@ test "a file can turn its schema off, but not the one of the call" {
         put("/p/x.json", r#"{"$schema": "None"}"#)?
         put("/p/call.schema.json", "{}")?
         assert search(["/p/x.json"])?.answers == "nothing the file turns its schema off with $$schema=none"
-        assert search(["/p/x.json"], [], "call.schema.json")?.answers == "file:///p/call.schema.json by "
+        assert search(["/p/x.json"], given: "call.schema.json")?.answers == "file:///p/call.schema.json by "
     }
 }
 
-test "a project ends at the top of its repository, or else before the home folder" {
+test "a project ends at the top of its repository, or else at the top of the disk, but without the home folder" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         put("/home/me/.schemas/catalog.json", catalog([("s.json", "**")]))?
         put("/home/.schemas/catalog.json", catalog([("t.json", "**")]))?
@@ -99,10 +112,10 @@ test "a project ends at the top of its repository, or else before the home folde
         put("/home/me/repository/a/x.json", "{}")?
         // As in a linked worktree
         put("/home/me/repository/.git", "gitdir: /home/me/other")?
-        assert search(["/home/me/loose/x.json", "/home/me/repository/a/x.json"])?.answers == "file:///home/.schemas/t.json by /home/.schemas/catalog.json
-nothing "
+        assert search(["/home/me/loose/x.json", "/home/me/repository/a/x.json"], reach: .Everyone)?.answers == "file:///home/.schemas/t.json by /home/.schemas/catalog.json
+nothing  (Topic.LeftOut file:///home/.schemas/t.json: /home/.schemas/catalog.json)"
         put("/home/me/.git/HEAD", "")?
-        assert search(["/home/me/loose/x.json"])?.answers == "file:///home/me/.schemas/s.json by /home/me/.schemas/catalog.json"
+        assert search(["/home/me/loose/x.json"], reach: .Everyone)?.answers == "file:///home/me/.schemas/s.json by /home/me/.schemas/catalog.json"
     }
 }
 
@@ -116,11 +129,11 @@ test "in a folder that all users share, what another user added does not count" 
         let near = "file:///tmp/.schemas/t.json by /tmp/.schemas/catalog.json"
         let far = "file:///.schemas/s.json by /.schemas/catalog.json"
         assert search(["/tmp/a/x.json"])?.answers == near
-        assert search(["/tmp/a/x.json"], [], "", .Text, ["/tmp/.schemas", "/.schemas"])?.answers == "$far (Topic.NotTrusted /tmp/.schemas/catalog.json: it belongs to user 7, and everyone can add files to /tmp)"
+        assert search(["/tmp/a/x.json"], others: ["/tmp/.schemas", "/.schemas"])?.answers == "$far (Topic.NotTrusted /tmp/.schemas/catalog.json: it belongs to user 7, and everyone can add files to /tmp)"
         put("/tmp/.git/HEAD", "")?
         put("/tmp/.schemas/catalog.json", catalog([("t.json", "y.json")]))?
-        assert search(["/tmp/a/x.json"])?.answers == "nothing "
-        assert search(["/tmp/a/x.json"], [], "", .Text, ["/tmp/.git", "/.schemas"])?.answers == far
+        assert search(["/tmp/a/x.json"], reach: .Everyone)?.answers == "nothing  (Topic.LeftOut file:///.schemas/s.json: /.schemas/catalog.json)"
+        assert search(["/tmp/a/x.json"], reach: .Everyone, others: ["/tmp/.git", "/.schemas"])?.answers == far
     }
 }
 
@@ -177,11 +190,11 @@ test "only a whole schema that is there can be used" {
             ("file:///p/a%20b.json", "file:///p/a%20b.json by "),
             ("a%20b.json#/$$defs/port", "a%20b.json#/$$defs/port by : it names a part of a schema, and only a whole schema can be used"),
             ("https://h/s.json#/$$defs/port", "https://h/s.json#/$$defs/port by : it names a part of a schema, and only a whole schema can be used"),
-            ("urn:acme:port", "urn:acme:port by : it is neither a path nor a web address"),
+            ("git+https://h/r.git#v1:s.json", "git+https://h/r.git#v1:s.json by : it is in another Git repository, and this program reads none yet"),
             ("gone.json", "file:///p/gone.json by : there is no such file"),
             ("d", "file:///p/d by : there is no such file"),
         ] {
-            let seen = search(["/p/x.json"], [], given)?
+            let seen = search(["/p/x.json"], given: given.clone())?
             assert seen.answers == answer && seen.asked == ""
         }
     }
@@ -198,7 +211,7 @@ test "a catalog that cannot be read is the answer of the files that need it" {
             ("{\"schemas\": [", "Line 1 cannot be read: expected more, because it ends inside a list."),
             ("", "The file is empty."),
             ("{\"schemas\": {}}", "This file is not a catalog in the format of SchemaStore.org."),
-            ("{\"schemas\": []}\n{\"schemas\": []}\n", "This file is not a catalog in the format of SchemaStore.org."),
+            ("{\"schemas\": []}\n{\"schemas\": []}\n", "The file has more than one value."),
             ("{\"schemas\": [{\"fileMatch\": [\"*\"]}]}", "This file is not a catalog in the format of SchemaStore.org."),
         ] {
             put("/p/.schemas/catalog.json", text)?
@@ -213,20 +226,21 @@ test "a download is asked for once, and a failed one is the answer of the files 
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("http://h/a.json", "x*.json"), ("http://h/b.json", "y*.json"), ("http://h/c.json", "z.json")])?
         for name in ["x2", "y", "y2", "z"] { put("/p/$name.json", "{}")? }
-        let seen = search(["/p/x.json", "/p/y.json", "/p/x2.json", "/p/y2.json", "/p/z.json"], [("http://h/a.json", .Ok("{}")), ("http://h/b.json", .Err("the server answered HTTP 404")), ("http://h/c.json", .Ok("<html>"))])?
+        let seen = search(["/p/x.json", "/p/y.json", "/p/x2.json", "/p/y2.json", "/p/z.json"], web: [("http://h/a.json", .Ok("{}")), ("http://h/b.json", .Err("the server answered HTTP 404")), ("http://h/c.json", .Ok("<html>"))])?
         assert seen.asked == "http://h/a.json http://h/b.json http://h/c.json"
+        let nowhere = "No source has this address in /p/.schemas"
         assert seen.answers == "http://h/a.json by /p/.schemas/catalog.json
-http://h/b.json by /p/.schemas/catalog.json: the server answered HTTP 404
+http://h/b.json by /p/.schemas/catalog.json: the server answered HTTP 404. $nowhere
 http://h/a.json by /p/.schemas/catalog.json
-http://h/b.json by /p/.schemas/catalog.json: the server answered HTTP 404
-http://h/c.json by /p/.schemas/catalog.json: the server did not send valid JSON"
+http://h/b.json by /p/.schemas/catalog.json: the server answered HTTP 404. $nowhere
+http://h/c.json by /p/.schemas/catalog.json: the server did not send valid JSON. $nowhere"
     }
 }
 
 test "only a search for the text asks the web" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("http://h/a.json", "**")])?
-        let seen = search(["/p/x.json"], [], "", .Choice)?
+        let seen = search(["/p/x.json"], upto: .Choice)?
         assert seen.answers == "http://h/a.json by /p/.schemas/catalog.json" && seen.asked == ""
     }
 }
@@ -236,7 +250,7 @@ test "only a search for the text asks the web" {
 priv fn fetched(body: Option<Result<str, str>>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
     put("/p/x.json", "{}")?
     let web: Vec<(str, Result<str, str>)> = if body is .Some(b) { [("http://h/a.json", b.clone())] } else { [] }
-    let seen = search(["/p/x.json"], web, "http://h/a.json")?
+    let seen = search(["/p/x.json"], web: web, given: "http://h/a.json")?
     let text = match seen.first.outcome { .One { schema } => std.sys.Fs.read_text(schema.file)?, .Unusable { why, .. } => why.clone(), _ => "" }
     if seen.asked == "" { text } else { "$text, asked" }
 }
@@ -282,12 +296,16 @@ test "the end of the wait is a failed download" {
 }
 
 test "the values of a file do not decide what is asked for" {
-    for values in [r#""a": "b""#, r#""a": "http://h/1.json", "b": {"$schema": "http://h/2.json"}, "c": "http://h/3.json""#] {
+    for values in [r#""a": "b""#, r#""a": "http://h/1.json", "b": {"$schema": "http://h/2.json"}, "$id": "http://h/beside.json", "c": "http://h/source/s.json""#] {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
-            project("/p/x.json", [("http://h/x.json", "x.json"), ("http://h/y.json", "y.json")])?
-            put("/p/y.json", "{$values}")?
+            project("/p/x.json", [("http://h/x.json", "x.json"), ("http://h/beside.json", "beside.json"), ("http://h/source/s.json", "source.json")])?
+            put("/p/.schemas/config.json", r#"{"extends": ["../b"], "sources": {"http://h/source/": "."}}"#)?
+            for name in ["beside", "s"] { put("/p/.schemas/$name.json", "{\"$$id\": \"http://h/$name.json\"}")? }
+            put("/p/b/.schemas/catalog.json", catalog([("http://h/y.json", "y.json")]))?
+            put("/home/me/.schemas/catalog.json", catalog([("http://h/home.json", "home.json")]))?
+            for name in ["y", "source", "home", "none"] { put("/p/$name.json", "{$values}")? }
             put("/p/z.json", "{$values, \"$$schema\": \"http://h/z.json\"}")?
-            assert search(["/p/z.json", "/p/y.json", "/p/x.json"])?.asked == "http://h/z.json http://h/y.json http://h/x.json"
+            assert search(["/p/$name.json" for name in ["z", "y", "source", "home", "none", "x"]])?.asked == "http://h/z.json http://h/y.json http://h/home.json http://h/x.json"
         }
     }
 }

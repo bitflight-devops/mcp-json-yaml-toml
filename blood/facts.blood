@@ -3,21 +3,32 @@ namespace jyt.choice
 
 /// Something outside that a choice can depend on
 pub enum Fact {
+    /// What is at a path
+    At(str)
     Folder(str)
     /// The catalog with this path
     Catalog(str)
-    /// The text of a schema
-    Text(jyt.place.Place)
+    /// The side file with this path
+    Side(str)
+    /// The file with the text of a web address
+    Text(str)
 }
 
 /// The choice cannot go on without these. All of them can be fetched side by side.
 pub struct Wants { pub facts: Vec<Fact> }
 
+pub struct There {
+    /// Where the path leads through all links
+    pub real: str
+    /// Nothing if it leads nowhere
+    pub kind: Option<std.sys.FileKind> = .None
+}
+
 /// What is in a folder, and who put it there
 pub struct Folder {
     pub has_catalog: bool = false
+    pub has_side: bool = false
     pub has_git: bool = false
-    pub is_home: bool = false
     /// Whether all users can add files to it, but not change those of others
     pub shared: bool = false
     /// Who else owns its `.schemas`, as in `jyt.users.Users`
@@ -29,20 +40,29 @@ pub struct Folder {
 /// A fact that nobody has looked at yet must never count as absent, so no lookup says that one is not
 /// known: it fails with `Wants`, which only `jyt.gather` may catch.
 pub struct Facts {
+    /// Where the home folder of the user really is
+    pub home: Option<str>
+    priv at: Map<str, There>
     priv folders: Map<str, Folder>
-    priv catalogs: Map<str, Result<jyt.catalog.Catalog, str>>
-    priv texts: Map<jyt.place.Place, Result<str, str>>
+    priv catalogs: Map<str, Result<Option<jyt.catalog.Catalog>, str>>
+    priv sides: Map<str, Result<Option<jyt.side.Side>, str>>
+    priv texts: Map<str, Result<str, str>>
 }
 
-pub fn Facts.new() -> Facts { Facts { folders: Map.new(), catalogs: Map.new(), texts: Map.new() } }
+pub fn Facts.new(home: Option<str>) -> Facts { Facts { home: home.clone(), at: Map.new(), folders: Map.new(), catalogs: Map.new(), sides: Map.new(), texts: Map.new() } }
+
+pub fn Facts.give_at(mut f: Facts, path: str, move there: There) { f.at.insert(path.clone(), move there) }
 
 pub fn Facts.give_folder(mut f: Facts, path: str, move folder: Folder) { f.folders.insert(path.clone(), move folder) }
 
-/// Or why the catalog cannot be read
-pub fn Facts.give_catalog(mut f: Facts, path: str, move catalog: Result<jyt.catalog.Catalog, str>) { f.catalogs.insert(path.clone(), move catalog) }
+/// Nothing if there is no such file, or why it cannot be read
+pub fn Facts.give_catalog(mut f: Facts, path: str, move catalog: Result<Option<jyt.catalog.Catalog>, str>) { f.catalogs.insert(path.clone(), move catalog) }
+
+/// Nothing if there is no such file, or why it cannot be read
+pub fn Facts.give_side(mut f: Facts, path: str, move side: Result<Option<jyt.side.Side>, str>) { f.sides.insert(path.clone(), move side) }
 
 /// The file that holds the text, or why there is none
-pub fn Facts.give_text(mut f: Facts, place: jyt.place.Place, move file: Result<str, str>) { f.texts.insert(place.clone(), move file) }
+pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) { f.texts.insert(address.clone(), move file) }
 
 /// Goes on only if all of these are known, so that they are fetched side by side
 pub fn Facts.all(f: Facts, move facts: Vec<Fact>) fails { Wants } {
@@ -52,10 +72,17 @@ pub fn Facts.all(f: Facts, move facts: Vec<Fact>) fails { Wants } {
 
 priv fn Facts.has(f: Facts, fact: Fact) -> bool {
     match fact {
+        .At(path) => f.at.contains(path),
         .Folder(path) => f.folders.contains(path),
         .Catalog(path) => f.catalogs.contains(path),
-        .Text(place) => f.texts.contains(place),
+        .Side(path) => f.sides.contains(path),
+        .Text(address) => f.texts.contains(address),
     }
+}
+
+pub fn Facts.at(f: Facts, path: str) -> view There from { f } fails { Wants } {
+    let .Some(found) = f.at.get_view(path) else { fail Wants { facts: [.At(path.clone())] } }
+    found
 }
 
 pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants } {
@@ -63,12 +90,17 @@ pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants
     found
 }
 
-pub fn Facts.catalog(f: Facts, path: str) -> view Result<jyt.catalog.Catalog, str> from { f } fails { Wants } {
+pub fn Facts.catalog(f: Facts, path: str) -> view Result<Option<jyt.catalog.Catalog>, str> from { f } fails { Wants } {
     let .Some(found) = f.catalogs.get_view(path) else { fail Wants { facts: [.Catalog(path.clone())] } }
     found
 }
 
-pub fn Facts.text(f: Facts, place: jyt.place.Place) -> view Result<str, str> from { f } fails { Wants } {
-    let .Some(found) = f.texts.get_view(place) else { fail Wants { facts: [.Text(place.clone())] } }
+pub fn Facts.side(f: Facts, path: str) -> view Result<Option<jyt.side.Side>, str> from { f } fails { Wants } {
+    let .Some(found) = f.sides.get_view(path) else { fail Wants { facts: [.Side(path.clone())] } }
+    found
+}
+
+pub fn Facts.text(f: Facts, address: str) -> view Result<str, str> from { f } fails { Wants } {
+    let .Some(found) = f.texts.get_view(address) else { fail Wants { facts: [.Text(address.clone())] } }
     found
 }

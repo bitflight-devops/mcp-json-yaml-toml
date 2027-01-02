@@ -9,12 +9,12 @@
 /// `jyt-core search FILE... -- HELPER...` writes which schema applies to each file, and where its text is:
 /// `[{"path": ..., "unread": null, "answer": ...}]`, or why the file cannot be read and no answer. What
 /// follows `--` is the command that starts the helper for downloads, as in `jyt.web.Web.Helper`. With
-/// `--choice`, it gets no text from the web.
+/// `--choice`, it gets no text from the web. With `--everyone`, folders outside the project do not count.
 namespace jyt
 
 priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N] [--document N] [--by FIELD]
        jyt-core schema FILE [--key KEY_PATH] [--page N]
-       jyt-core search FILE... [--given SCHEMA] [--choice] -- HELPER..."
+       jyt-core search FILE... [--given SCHEMA] [--everyone] [--choice] -- HELPER..."
 
 /// How long a search waits for downloads, in seconds. The helper gives up on each address after 10
 priv const WAIT: i64 = 30
@@ -59,7 +59,7 @@ priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.sch
 @derive(std.Json)
 priv struct Searched { path: str, unread: Option<str>, answer: Option<jyt.search.Answer> }
 
-priv struct Search { files: Vec<str>, given: str = "", upto: jyt.search.Upto = .Text, helper: Vec<str> = [] }
+priv struct Search { files: Vec<str>, given: str = "", reach: jyt.search.Reach = .Computer, upto: jyt.search.Upto = .Text, helper: Vec<str> = [] }
 
 /// What the arguments of a search ask for, or nothing if they are not clear
 priv fn searched(args: Vec<str>) -> Option<Search> {
@@ -69,6 +69,7 @@ priv fn searched(args: Vec<str>) -> Option<Search> {
     while i < args.len() && args[i] != "--" {
         match args[i] {
             "--given" => { i += 1; if i < args.len() { ask.given = args[i].clone() } },
+            "--everyone" => { ask.reach = .Everyone },
             "--choice" => { ask.upto = .Choice },
             file => ask.files.push(file.clone()),
         }
@@ -91,7 +92,7 @@ priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env,
     }
     let now = std.sys.Clock.wall()
     provide { jyt.web.Web.Helper(ask.helper), jyt.users.Users.Disk } {
-        let answers = jyt.search.find(subjects, ask.upto, std.time.add(now, std.time.seconds(WAIT)) ?? now).answers
+        let answers = jyt.search.find(subjects, ask.reach, ask.upto, std.time.add(now, std.time.seconds(WAIT)) ?? now).answers
         let next: u64 = 0
         for i in 0..out.len() { if out[i].unread is .None { out[i].answer = .Some(answers[next].clone()); next += 1 } }
     }
