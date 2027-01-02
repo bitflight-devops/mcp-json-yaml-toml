@@ -395,9 +395,12 @@ priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], line: u32, depth: u6
             let row = w.tape.begin(.Object, key, line)
             w.enter(id)?
             let known: Set<str> = Set.new()
-            w.entries(id, depth, mut known)?
+            let unnamed: Set<u64> = Set.new()
+            w.entries(id, depth, mut known, mut unnamed)?
             w.around.truncate(w.around.len() - 1)
             w.tape.end(row)
+            // A tag leaves more open
+            if !unnamed.is_empty() && !w.tape.odd.contains(row) { w.tape.odd.insert(row, .Keys(move unnamed)) }
         },
         .Seq => {
             let row = w.tape.begin(.List, key, line)
@@ -427,8 +430,8 @@ priv fn own_tag(tag: [u8]) -> Option<str> {
 }
 
 /// The entries of a mapping, and then those behind its `<<` that it has not itself. `known` are the
-/// names of the mappings that go before it, and gets those of this one.
-priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<str>) fails { jyt.json.Broken } {
+/// names of the mappings that go before it, and gets those of this one. `unnamed` gets the rows as in `Odd.Keys`.
+priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<str>, mut unnamed: Set<u64>) fails { jyt.json.Broken } {
     let own: Vec<str> = []
     let merged: Vec<yaml.NodeId> = []
     let next = w.doc.first_child(map)
@@ -438,6 +441,7 @@ priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<s
         let name = w.name(at)?
         if w.is_merge(at) && w.sources(value, mut merged)? { continue }
         if known.contains(name) { w.merge()?; continue }
+        if !(w.doc.kind(w.target(at)?) is .Scalar) { let _ = unnamed.insert(w.tape.rows.len()) }
         w.value(value, name, w.lines[at.idx.to_u64()], depth + 1)?
         own.push(name)
     }
@@ -445,7 +449,7 @@ priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<s
     for from in merged {
         w.merge()?
         w.enter(from)?
-        w.entries(from, depth, mut known)?
+        w.entries(from, depth, mut known, mut unnamed)?
         w.around.truncate(w.around.len() - 1)
     }
 }

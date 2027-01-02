@@ -305,11 +305,11 @@ priv fn steps(mut r: Run, c: Case, node: jyt.rules.Node, at: u64) -> Answer {
 /// Whether a rule holds for values of any type, or only puts other schemas to the value
 priv fn holds_for_any(rule: jyt.rules.Rule) -> bool { rule is .Never | .Undecided(_) | .Link(_) | .Dynamic { .. } | .All { .. } | .Any { .. } | .One { .. } | .Not(_) | .If { .. } }
 
-/// A rule for a value whose type is open
+/// A rule for a value in `Tape.odd`
 @inline(never)
 priv fn odd_step(mut r: Run, c: Case, node: jyt.rules.Node, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64, mark: u64) -> Answer {
-    let why: jyt.rules.Why = if c.tape.odd.get_view(at) is .Some(.Tag(name)) { .Tag(name.clone()) } else { .Date }
-    if why is .Tag(_) { return doubt(mut r, c.tape, at, place, move why) }
+    if c.tape.has_unnamed(at) { return one_step(mut r, c, rule, place, at, mark) }
+    if c.tape.odd.get_view(at) is .Some(.Tag(name)) { return doubt(mut r, c.tape, at, place, .Tag(name.clone())) }
     work(mut r, (c.schema.tape_of(node.place).after(node.place.row.to_u64()) - node.place.row.to_u64()) / 16)
     // A date is a text, or nothing that JSON knows
     if has_format(c.schema, node, c.tape.value(at)) && ask_step(mut r, c, rule, place, at, mark) is .Fits {
@@ -374,7 +374,7 @@ priv fn one_step(mut r: Run, c: Case, rule: jyt.rules.Rule, place: jyt.rules.Pla
     match rule {
         .Members(m) => if type is .Object { members(mut r, c, place, c.schema.members[m.to_u64()], at) } else { .Fits },
         .Names(n) => if type is .Object { names(mut r, c, place, n, at) } else { .Fits },
-        .When(n) => if type is .Object && find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { behind(mut r, c, n, .Some(place), true, at) } else { .Fits },
+        .When(n) => if !(type is .Object) { .Fits } else if find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { behind(mut r, c, n, .Some(place), true, at) } else if c.tape.has_unnamed(at) { perhaps(mut r, c, place, n, at) } else { .Fits },
         .Items { from, until, rest } => if type is .List { items(mut r, c, from, until, rest, at) } else { .Fits },
         .Contains { node, least, most, marks } => if type is .List { contains(mut r, c, place, node, least, most, marks, at) } else { .Fits },
         .Link(n) => node(mut r, c, n, at),
@@ -399,11 +399,20 @@ priv fn one_step(mut r: Run, c: Case, rule: jyt.rules.Rule, place: jyt.rules.Pla
     }
 }
 
+/// Put a schema to an object that has to fit it if the name of one of its keys, which is not known, is the one at `place`
+@inline(never)
+priv fn perhaps(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> Answer {
+    let mark = r.marks.len()
+    let answer = walk(mut r, c, .Ask, n, at)
+    doubt_marks(mut r, mark)
+    if answer is .Fits { .Fits } else { doubt(mut r, c.tape, at, place, .Key) }
+}
+
 /// The row of a name of an object, with the work to look for it
 pub fn find(mut r: Run, t: jyt.tape.Tape, at: u64, name: [u8]) -> Option<u64> {
     let n: u64 = 0
     let i = at + 1
-    while i < t.after(at) && !std.bytes.eq(t.key(i), name) { n += 1; i = t.after(i) }
+    while i < t.after(at) && (!std.bytes.eq(t.key(i), name) || t.is_unnamed(at, i)) { n += 1; i = t.after(i) }
     work(mut r, n / 16)
     if i < t.after(at) { .Some(i) } else { .None }
 }
@@ -423,6 +432,8 @@ priv fn finds(mut r: Run, s: jyt.rules.Schema, pattern: u32, text: [u8]) -> bool
 priv fn members(mut r: Run, c: Case, place: jyt.rules.Place, m: jyt.rules.Members, at: u64) -> Answer {
     let has_others = m.others != NONE
     let forbids = has_others && c.schema.forbids(m.others)
+    let has_unnamed = c.tape.has_unnamed(at)
+    let lists_names = m.names_row != NONE && c.schema.tape_of(place).after(m.names_row.to_u64()) > m.names_row.to_u64() + 1
     let bits: u64 = 0
     let worst: Answer = .Fits
     let i = at + 1
@@ -431,7 +442,14 @@ priv fn members(mut r: Run, c: Case, place: jyt.rules.Place, m: jyt.rules.Member
         work(mut r, 1)
         let named = false
         let perhaps = false
-        if c.schema.member(m.of, c.tape.key(i)) is .Some(e) {
+        let unnamed = has_unnamed && c.tape.is_unnamed(at, i)
+        if unnamed && (lists_names || m.patterns != m.until) {
+            worse(mut worst, doubt(mut r, c.tape, at, place, .Key))
+            if r.track > 0 { work(mut r, MARK); r.marks.push(if has_others { i.to_u32() } else { i.to_u32() | PERHAPS }) }
+            i = c.tape.after(i)
+            continue
+        }
+        if !unnamed && c.schema.member(m.of, c.tape.key(i)) is .Some(e) {
             bits |= e.bit
             if e.node != NONE {
                 named = true
@@ -460,7 +478,7 @@ priv fn members(mut r: Run, c: Case, place: jyt.rules.Place, m: jyt.rules.Member
         i = c.tape.after(i)
     }
     if bits == m.bits && !m.many { return worst }
-    if r.mode is .Ask && bits != m.bits { return .Breaks }
+    if r.mode is .Ask && bits != m.bits && !has_unnamed { return .Breaks }
     worse(mut worst, missing(mut r, c, .{ file: place.file, row: m.required }, m.of, at))
     worst
 }
@@ -476,7 +494,8 @@ priv fn missing(mut r: Run, c: Case, place: jyt.rules.Place, of: u32, at: u64) -
     work(mut r, size(c.tape, at) + own.after(list) - list)
     let there: Set<u64> = Set.new()
     let i = at + 1
-    while i < c.tape.after(at) { let _ = there.insert(std.hash.xxh64(c.tape.key(i), 0)); i = c.tape.after(i) }
+    let has_unnamed = c.tape.has_unnamed(at)
+    while i < c.tape.after(at) { if !has_unnamed || !c.tape.is_unnamed(at, i) { let _ = there.insert(std.hash.xxh64(c.tape.key(i), 0)) }; i = c.tape.after(i) }
     let worst: Answer = .Fits
     for i in list + 1..own.after(list) {
         if !(own.rows[i].type is .String) { continue }
@@ -485,6 +504,7 @@ priv fn missing(mut r: Run, c: Case, place: jyt.rules.Place, of: u32, at: u64) -
         let id = std.hash.xxh64(name, 0)
         // The list can have a name twice
         if !there.insert(id) { continue }
+        if has_unnamed { return doubt(mut r, c.tape, at, place, .Key) }
         if r.mode is .Weigh && of != NONE && c.schema.member(of, name) is .Some(e) && e.node != NONE { note_fixed(mut r, c, id, e.node, .None) }
         worst = fault(mut r, c, at, place, if of == NONE { .Needs(i.to_u32()) } else { .Missing(i.to_u32()) })
         if r.mode is .Ask { break }
@@ -519,6 +539,7 @@ priv fn names(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> A
     while i < c.tape.after(at) {
         if is_out(mut r, c.tape, at, place, mut worst) { break }
         work(mut r, 4)
+        if c.tape.is_unnamed(at, i) && !c.schema.allows_all(n) { worse(mut worst, doubt(mut r, c.tape, at, place, .Key)); i = c.tape.after(i); continue }
         let name = jyt.tape.Tape.new()
         name.simple(.String, "", c.tape.key(i), 0)
         let own = Case { schema: c.schema, tape: name }

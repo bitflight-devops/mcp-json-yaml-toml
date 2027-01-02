@@ -9,8 +9,8 @@ pub fn plain(raw: [u8], mut room: str) -> [u8] from { raw, room } {
     room
 }
 
-/// Whether two values are equal, or nothing if that depends on a date, a tag, or a number that cannot be
-/// worked with.
+/// Whether two values are equal, or nothing if that depends on a date, a tag, a key without a known name, or a number
+/// that cannot be worked with.
 pub fn equal(a: jyt.tape.Tape, i: u64, b: jyt.tape.Tape, j: u64) -> Option<bool> {
     if a.odd.is_empty() && b.odd.is_empty() {
         if a.rows[i].type != b.rows[j].type || a.after(i) - i != b.after(j) - j { return .Some(false) }
@@ -22,8 +22,13 @@ pub fn equal(a: jyt.tape.Tape, i: u64, b: jyt.tape.Tape, j: u64) -> Option<bool>
     while !pairs.is_empty() {
         let (x, y) = pairs[pairs.len() - 1]
         pairs.truncate(pairs.len() - 1)
-        if a.odd.contains(x) || b.odd.contains(y) { unclear = true; continue }
+        if has_open_type(a, x) || has_open_type(b, y) { unclear = true; continue }
         if a.rows[x].type != b.rows[y].type { return .Some(false) }
+        if a.has_unnamed(x) || b.has_unnamed(y) {
+            if parts(a, x).len() != parts(b, y).len() { return .Some(false) }
+            unclear = true
+            continue
+        }
         match a.rows[x].type {
             .List | .Object => { if !pair_up(a, x, b, y, mut pairs) { return .Some(false) } },
             _ => match equal_simple(a, x, b, y) { .Some(true) => {}, .Some(false) => { return .Some(false) }, .None => { unclear = true } },
@@ -31,6 +36,8 @@ pub fn equal(a: jyt.tape.Tape, i: u64, b: jyt.tape.Tape, j: u64) -> Option<bool>
     }
     if unclear { .None } else { .Some(true) }
 }
+
+priv fn has_open_type(t: jyt.tape.Tape, at: u64) -> bool { t.odd.contains(at) && !t.has_unnamed(at) }
 
 priv fn equal_simple(a: jyt.tape.Tape, i: u64, b: jyt.tape.Tape, j: u64) -> Option<bool> {
     let (x, y) = (a.value(i), b.value(j))
@@ -126,12 +133,10 @@ pub enum Repeats {
 /// Each pair that is compared takes one from `left`, and without any the answer is not clear.
 pub fn repeats(t: jyt.tape.Tape, list: u64, mut left: u64) -> Repeats {
     let items: Vec<(u64, u64)> = []
-    let unclear: Option<u64> = .None
-    let count: u64 = 0
+    let unclear: Vec<u64> = []
     let i = list + 1
     while i < t.after(list) {
-        count += 1
-        if likeness(t, i) is .Some(h) { items.push((h, i)) } else if unclear is .None { unclear = .Some(i) }
+        if likeness(t, i) is .Some(h) { items.push((h, i)) } else { unclear.push(i) }
         i = t.after(i)
     }
     items.sort()
@@ -150,6 +155,15 @@ pub fn repeats(t: jyt.tape.Tape, list: u64, mut left: u64) -> Repeats {
         }
     }
     if found is .Some(f) { return .Twice { first: f.0, second: f.1 } }
-    if count > 1 && unclear is .Some(i) { return .Unclear(i) }
+    for i in unclear {
+        let j = list + 1
+        while j < t.after(list) {
+            let rows = t.after(i) - i + t.after(j) - j
+            if left < rows { left = 0; return .Unclear(i) }
+            left -= rows
+            if i != j && !(equal(t, i, t, j) is .Some(false)) { return .Unclear(i) }
+            j = t.after(j)
+        }
+    }
     .Never
 }

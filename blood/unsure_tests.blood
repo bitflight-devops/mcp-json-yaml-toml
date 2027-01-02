@@ -103,6 +103,28 @@ test "what is so whatever the name of a key is stays decided" {
     ] { assert says_in("yaml", "{$rule}", data) == want }
 }
 
+test "a key that is a list or an object is no reason to leave another rule open" {
+    let open = "? The file was not fully checked: one of its keys is an object or a list, and only the program that reads the file knows its name."
+    let unseen = "? WHERE was not fully checked: another rule that could be about it was not decided."
+    for (rule, data, want) in [
+        // The reason is there once for all rules about the object
+        (r#""required": ["b"], "propertyNames": {"maxLength": 3}"#, "{{ key }}: 1", "not checked\n$open"),
+        // One of the rules for names is about it in any case, or perhaps none is
+        (r#""properties": {"b": true}, "additionalProperties": {"type": "string"}, "unevaluatedProperties": false"#, "{{ key }}: 1", "not checked\n$open"),
+        (r#""properties": {"b": true}, "unevaluatedProperties": false"#, "{{ key }}: 1", "not checked\n$open\n${unseen.replace("WHERE", ".[\"{...}\"]")}"),
+        // A name that other rules depend on
+        (r#""dependentSchemas": {"[...]": {"type": "string"}}"#, "? [a]\n: 1", "not checked\n$open"),
+        (r#""dependentSchemas": {"b": {"maxProperties": 2}}"#, "{{ key }}: 1", "valid"),
+        (r#""dependentSchemas": {"b": {"additionalProperties": true}}, "unevaluatedProperties": {"type": "string"}"#, "c: 1\n{{ key }}: x", "not checked\n${unseen.replace("WHERE", "Line 1: .c")}"),
+        // Another type or another number of names makes another value
+        (r#""uniqueItems": true"#, "- {{ key }}: 1\n- 1\n- {b: 1, c: 1}", "valid"),
+        (r#""const": {"b": 1, "c": 2}"#, "{{ key }}: 1", "invalid\nThe file is an object, and the schema takes {\"b\": 1, \"c\": 2}."),
+        // It can come from elsewhere, or stand in a value whose type is open
+        (r#""required": ["b"]"#, "<<:\n  {{ key }}: 1", "not checked\n$open"),
+        (r#""type": "string""#, "!t\n{{ key }}: 1", "not checked\n? The file was not fully checked: it has the tag !t, and only the program that reads the file knows what that makes of it."),
+    ] { assert says_in("yaml", "{$rule}", data) == want }
+}
+
 test "a value with a date or tag in it is equal to nothing for sure, and different from some" {
     let open = "not checked\n? Line 1: .v[1] was not fully checked: it is a date or time without quotes, and JSON has no type for that."
     assert says_in("toml", r#"{"const": [1, "a"]}"#, "[1, 2020-01-01]") == open

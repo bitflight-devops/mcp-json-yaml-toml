@@ -318,6 +318,14 @@ A value with a tag that YAML does not define, such as `!Ref Name` or `!include x
 - A value with a tag that YAML defines, such as `!!binary` or `!!set`, is checked.
 - A tag on a key is dropped.
 
+#### Keys that are an object or a list
+
+A key in YAML can itself be an object or a list. The `{{ name }}: 1` of a template is one if it has no quotes. JSON has no such keys, and programs that read such a file give them different names or refuse it, so `validate` does not judge what depends on that name:
+
+- The file is `not checked` if a rule needs the name, such as `properties` for the value behind this key, or `required` for a name that no other key has. The message names the object with the key.
+- Rules that do not need the name are checked, such as those for the values behind the other keys, for the type of the object, and for the number of its keys.
+- In quotes, as in `"{{ name }}": 1`, the key is the text that stands in the file, and every rule is checked.
+
 #### Keys that are there twice
 
 - In JSON, both values are checked, and `note` names the key and the line. So the file is also `invalid` if only the first value does not fit, although many programs read only the last one.

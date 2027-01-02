@@ -234,6 +234,7 @@ priv fn add_doubt(mut f: Found, t: jyt.tape.Tape, move doubt: Doubt) {
     let kind = match doubt.why {
         .Date => 1, .Number => 2, .Deep => 3, .Long => 4,
         .Tag(name) => std.hash.xxh64(std.bytes.of_str(name), 5),
+        .Key => 7,
         .Missing { why, .. } => std.hash.xxh64(std.bytes.of_str(why), 6),
         _ => joined(kind_of_place(doubt.place), 7),
     }
