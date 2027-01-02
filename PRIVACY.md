@@ -34,7 +34,7 @@ The plugins and the setup in the README start the server with `uvx`, a command o
 uv makes these requests:
 
 - It downloads the server and the Python packages that the server needs from [PyPI](https://pypi.org).
-- At later starts, it can ask PyPI about these packages again. With `jyt@latest`, it does so at each start.
+- At later starts, it can ask PyPI about these packages again. With `@latest` after the name of the server, it does so at each start.
 - If it finds no Python that fits, it downloads one from Astral, the company behind uv, or from GitHub.
 
 ## What the server keeps
