@@ -5,28 +5,9 @@ paths:
 
 # CI/CD Pipeline Reference
 
-Read workflow files before making claims about what they do. Do not infer behavior from filenames.
-
 ## Verification After Pushing to Main
 
-After any push to main, verify the pipeline completed and a release was created:
-
-```bash
-# Check latest workflow run status
-gh run list --workflow=test.yml --limit 3
-
-# Check that the release was started, and how it ended
-gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "Start the Release") | {status, conclusion}'
-gh run list --workflow=auto-publish.yml --limit 3
-
-# Check latest releases match the work done
-gh release list --limit 5
-
-# Compare: latest release tag should reflect recent conventional commits
-gh api repos/{owner}/{repo}/tags --jq '.[0:5] | .[].name'
-```
-
-If the release job was skipped or cancelled, investigate which prerequisite job failed. The release job requires ALL quality gate jobs to pass.
+After any push to main, verify the pipeline completed and a release was created.
 
 ## Release Pipeline (push to main → PyPI)
 
@@ -45,7 +26,7 @@ push to main
       → release: creates the tag, and the GitHub release with the notes and the MCPB bundle
 ```
 
-**Do not manually create git tags or GitHub releases.** The release job creates both.
+**Do not manually create git tags or GitHub releases.**
 
 See the version and the notes that the next release would get:
 
@@ -68,7 +49,7 @@ prek and pre-commit build the commit hook from the source of a release, which ha
 
 `keep` and `hook` run before `publish`. So a hook that cannot check a file stops the release with nothing on PyPI and without a tag. If they ran after it, PyPI would have a version without a tag, and each later release that picks this version would stop in `build`. Correct the cause in a new commit, or re-run the failed jobs if the cause was outside this repository. The refs of a commit that gets no release do no harm, and another run for the same commit replaces them. In that run, they are there before `build` starts. So `build` sets [`HATCH_BUILD_NO_HOOKS`](https://hatch.pypa.io/latest/config/build/#environment-variables), with which Hatch leaves out `hatch_build.py`.
 
-`hook` builds with the newest packages from PyPI, so it has no permission. `keep` can write to this repository, so it runs nothing from a package.
+`keep` can write to this repository, so it runs nothing from a package.
 
 When `publish` uploaded a file and then it or `release` failed, re-run the failed jobs of that run. Until then PyPI has a version without a tag. A release that picks that version again fails in `build` and says so.
 
@@ -76,11 +57,7 @@ A release has no source package. Without Blood, it would give a wheel without `j
 
 `publish` uploads nothing unless it has one wheel of this version for each system, and the one without `jyt-core`. So a job that builds for the wrong system, or the wrong version, stops the release with nothing on PyPI. Correct the cause in a new commit, because a re-run of `publish` gets the same wheels. For a new system, add a job to `wheels` and the name of its wheel to the list in `publish`.
 
-`publish` uploads the wheel without `jyt-core` last, in a call of its own, because `uv publish` sorts the files that it gets. While a system has no wheel of the new version, `pip` and `uv` install the version before. With the wheel that runs everywhere, they would install the new version without `jyt-core`, and it could neither show nor check a file.
-
 `wheels` uses no cache, because a job that runs the newest dependencies could have written to it.
-
-Publishing stays in `auto-publish.yml` because PyPI trusts that file by name and does not accept a reusable workflow as a trusted publisher.
 
 ## Release Notes — `.github/workflows/pull-request.yml`
 
