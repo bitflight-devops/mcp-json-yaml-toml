@@ -77,6 +77,9 @@ def find_kept(root: Path) -> list[Path]:
         )
         return answer.stdout
 
+    # A runner checks out a commit. On a branch, a person works on the source
+    if ask("symbolic-ref", "--quiet", "HEAD", check=False):
+        return []
     commit = ask("rev-parse", "HEAD").decode().strip()
     kept = ask("ls-remote", PROJECT, f"refs/jyt-core/{commit}/*").decode()
     for ref in kept.split()[1::2]:

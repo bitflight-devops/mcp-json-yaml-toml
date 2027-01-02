@@ -66,7 +66,7 @@ The tag is created after PyPI has the package. So the newest tag is the last ver
 
 prek and pre-commit build the commit hook from the source of a release, which has no `jyt-core`. `hatch_build.py` gets it with Git from the refs that `keep` pushed. Never delete a ref in `refs/jyt-core`. Without it, a new install of the hook of that release stops every commit that has a data file. A normal clone does not get these refs. `git ls-remote origin 'refs/jyt-core/*'` lists them.
 
-`keep` and `hook` run before `publish`. So a hook that cannot check a file stops the release with nothing on PyPI and without a tag. If they ran after it, PyPI would have a version without a tag, and each later release that picks this version would stop in `build`. Correct the cause in a new commit, or re-run the failed jobs if the cause was outside this repository. The refs of a commit that gets no release do no harm, and another run for the same commit replaces them.
+`keep` and `hook` run before `publish`. So a hook that cannot check a file stops the release with nothing on PyPI and without a tag. If they ran after it, PyPI would have a version without a tag, and each later release that picks this version would stop in `build`. Correct the cause in a new commit, or re-run the failed jobs if the cause was outside this repository. The refs of a commit that gets no release do no harm, and another run for the same commit replaces them. In that run, they are there before `build` starts. So `build` makes its wheel on a branch, where `hatch_build.py` does not look for the program.
 
 `hook` builds with the newest packages from PyPI, so it has no permission. `keep` can write to this repository, so it runs nothing from a package.
 
