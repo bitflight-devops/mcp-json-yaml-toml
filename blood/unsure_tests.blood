@@ -125,6 +125,18 @@ test "a key that is a list or an object is no reason to leave another rule open"
     ] { assert says_in("yaml", "{$rule}", data) == want }
 }
 
+test "a key that is an alias has the name that it stands for" {
+    for (rule, want) in [(r#""required": ["b"]"#, "valid"), (r#""properties": {"b": {"type": "string"}}"#, "invalid\nLine 2: .b is 1, and the schema takes a string.")] { assert says_in("yaml", "{$rule}", "x: &a b\n*a : 1") == want }
+}
+
+test "the comparison of the items of a list has a limit" {
+    for (n, want) in [(50u64, "valid"), (5_000, "not checked\n? The file was not fully checked: the check took too many steps.")] {
+        // None is like another one, and only what reads the file knows all names of the object
+        let data = "- {{ key }}: 1\n${std.text.join(["  k$i: 1\n" for i in 0..n], "")}${std.text.join(["- $i\n" for i in 0..n], "")}"
+        assert says_in("yaml", r#"{"uniqueItems": true}"#, data) == want
+    }
+}
+
 test "a value with a date or tag in it is equal to nothing for sure, and different from some" {
     let open = "not checked\n? Line 1: .v[1] was not fully checked: it is a date or time without quotes, and JSON has no type for that."
     assert says_in("toml", r#"{"const": [1, "a"]}"#, "[1, 2020-01-01]") == open

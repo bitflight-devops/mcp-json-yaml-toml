@@ -569,7 +569,7 @@ priv fn Who.does_not(w: Who, what: str) -> str { "${w.name} ${if w.many { "do" }
 priv fn who_of(s: jyt.rules.Schema, f: jyt.check.Fault, part: Part) -> Who {
     let name = if part is .Schema { "JSON Schema" } else { "the schema" }
     if f.guessed() is .Some(c) { return Who { name: "the ${if c.near > 1 { "${c.near} " } else { "" }}closest of ${c.of} forms in $name", sure: name, many: c.near > 1 } }
-    if f.broken is .NoForm { forms, more, only: false, of, .. } { return Who { name: "the ${forms.len() + more.to_u64()} closest of $of forms in $name", sure: name, many: true } }
+    if f.broken is .NoForm { only: false, of, .. } { return Who { name: "the ${f.broken.near()} closest of $of forms in $name", sure: name, many: true } }
     Who { name: name.clone(), sure: name, many: false }
 }
 

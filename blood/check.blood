@@ -168,7 +168,7 @@ priv fn fault(mut r: Run, c: Case, at: u64, place: jyt.rules.Place, move broken:
         .Tell => {
             if broken is .Never && r.given is .Some(g) && g.0 == at { broken = .Behind(g.1) }
             work(mut r, FAULT + if broken is .Const | .Enum | .Twice(_) | .Values { .. } { weight(c.tape, at) } else { 0 })
-            add_fault(mut r.found, c, Fault { at, place, broken: move broken, chosen: r.chosen, forms: r.forms.clone(), scope: r.scope.clone(), times: 1 })
+            add_fault(mut r.found, c, Fault { at, place, broken: move broken, chosen: r.chosen, forms: r.forms.clone(), scope: r.scope.clone(), times: 1, depends: r.look.depends })
         },
     }
     .Breaks
@@ -573,9 +573,11 @@ priv fn apart(mut r: Run, c: Case, mode: Mode, n: u32, at: u64) -> Part {
     set_aside(mut r, at)
     let chosen = std.mem.replace(mut r.chosen, .None)
     let (track, here) = (std.mem.replace(mut r.track, 0), std.mem.replace(mut r.here, r.open.len()))
+    let depends = std.mem.replace(mut r.look.depends, false)
     r.listed += 1
     let _ = walk(mut r, c, mode, n, at)
     r.listed -= 1
+    r.look.depends = depends
     r.track = track
     r.here = here
     r.chosen = chosen
@@ -668,7 +670,7 @@ priv fn not(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> Ans
 @inline(never)
 priv fn behind(mut r: Run, c: Case, n: u32, name: Option<jyt.rules.Place>, turns: bool, at: u64) -> Answer {
     let given = std.mem.replace(mut r.given, .Some((at, name)))
-    let depends = std.mem.replace(mut r.look.depends, r.look.depends || turns)
+    let depends = std.mem.replace(mut r.look.depends, r.look.depends || turns || r.mode is .Tell)
     let answer = node(mut r, c, n, at)
     r.look.depends = depends
     r.given = given
@@ -690,7 +692,7 @@ priv fn branch(mut r: Run, c: Case, place: jyt.rules.Place, condition: u32, then
     if one is .Fits && two is .Fits { return .Fits }
     if one is .Breaks && two is .Breaks {
         // Nobody knows which of the two is meant
-        let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: 2, only: false, level: r.forms.len() }))
+        let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: 2, only: false, level: r.forms.len().to_u32() }))
         r.forms.push((at, Held { node: then, scope: r.scope.clone() }))
         let answer = node(mut r, c, then, at)
         r.forms.truncate(r.forms.len() - 1)
@@ -722,6 +724,8 @@ priv fn others(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64, mar
     let worst: Answer = .Fits
     let all = !seen.is_empty() && (seen[0] & ~PERHAPS).to_u64() == at
     let k: u64 = 0
+    // With another form, another rule can look at a name
+    let depends = std.mem.replace(mut r.look.depends, true)
     let i = at + 1
     while i < c.tape.after(at) {
         if is_out(mut r, c.tape, at, place, mut worst) { break }
@@ -736,5 +740,6 @@ priv fn others(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64, mar
         if worst is .Breaks && r.mode is .Ask { break }
         i = c.tape.after(i)
     }
+    r.look.depends = depends
     worst
 }
