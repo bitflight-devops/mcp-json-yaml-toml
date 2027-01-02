@@ -111,7 +111,7 @@ An address leads to a file if the schema in it has the address as its `$id`, or 
 
 #### Mistakes in a schema
 
-If the server cannot use the schema of a file, such as one with `"type": "objekt"`, the file is `not checked`, and `schema_message` says why. To check a schema itself, call `validate` with the path of the schema file. If its `$schema` key names a draft of JSON Schema, the server checks it against the rules of that draft.
+If the server cannot use the schema of a file, such as one with `"type": "objekt"`, the file is `not checked`, and `schema_message` says why. To check a schema itself, call `validate` with the path of the schema file. If its `$schema` key names a draft of JSON Schema, the server checks it against the metaschema of that draft, which is a schema for schemas. A schema can be `valid` there and still be of no use, such as with a `$ref` that leads nowhere. `validate` says so when it checks a file with that schema.
 
 How to write a schema is up to its author. [Getting started step by step](https://json-schema.org/learn/getting-started-step-by-step) of the JSON Schema project shows people and agents how to do it.
 
