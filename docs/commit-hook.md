@@ -30,7 +30,7 @@ pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-t
 
 Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build asks for it with Git, first in the repository that `repo` names, and then in this repository on GitHub. Each has 30 seconds to name its programs, and then 10 minutes to send the one for your system. If neither repository sends the program, the build stops with an error, unless GitHub answers that it has none. After an error, the runner builds the hook again at the next commit. Whoever can write to the repository that `jyt-core` comes from can replace it there, also if your `rev` is a commit ID.
 
-If your network blocks github.com, `repo` can name a copy of this repository. The copy has `jyt-core` if you made it with `git clone --mirror`. A plain `git clone` leaves it out. Such a copy can have to send the programs for all systems at once, which are about 6 MB, and it has 30 seconds for that too.
+If your network blocks github.com, `repo` can name a copy of this repository. The copy has `jyt-core` if you made it with `git clone --mirror`. A plain `git clone` leaves it out. Depending on its server, the copy sends only the program for your system, or the programs for all systems in the first 30 seconds. Those are about 6 MB.
 
 The Git address of this repository for uv or pip needs the tag of a release too, because a package from any other commit has no `jyt-core`.
 
