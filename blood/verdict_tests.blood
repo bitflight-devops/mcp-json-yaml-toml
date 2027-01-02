@@ -428,6 +428,13 @@ test "what the older version had too is not told again, wherever it stands now" 
     ] { assert since("/a.json", old, text)?.faults == [want.clone()] }
 }
 
+test "a value that is refused for what it holds is a new fault if it holds something else" {
+    for (rule, want) in [("{\"if\": {\"minimum\": 5}, \"then\": false}", "Line 1: .y is 6 of a form that the schema does not take."), ("false", "")] {
+        let a = checked("/a.json", "{\"y\": 6}", "{\"properties\": {\"y\": $rule}}", Ask { file: "", before: .Some("{\"y\": 5}") })?
+        assert std.text.join(a.faults, "\n") == want
+    }
+}
+
 priv fn record(i: u64) -> str { "{\"name\": \"n$i\", \"tags\": [\"c\"]}" }
 
 test "of records with the same fault, the one that changed is told" {

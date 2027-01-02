@@ -53,6 +53,9 @@ pub struct Run {
     /// for a part that is done is asked for again
     priv shared: u64
     priv look: Look
+    /// The last value that a condition was about, and that condition, for the rules that only hold because of it. As in
+    /// `Broken.Behind`
+    priv given: Option<(u64, Option<jyt.rules.Place>)>
     /// For the faults that are found next
     priv chosen: Option<Chosen>
     /// As in `Fault`
@@ -99,7 +102,7 @@ priv const PERHAPS: u32 = 0x8000_0000
 priv const NONE: u32 = jyt.rules.NONE
 
 pub fn Run.new(s: jyt.rules.Schema) -> Run {
-    let r = Run { found: nothing(MOST_KEPT, 0), aside: [], mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, spent: 0, to_say: MOST_TO_SAY, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), chosen: .None, forms: [], listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
+    let r = Run { found: nothing(MOST_KEPT, 0), aside: [], mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, spent: 0, to_say: MOST_TO_SAY, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), given: .None, chosen: .None, forms: [], listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
     for _ in s.patterns { r.engines.push(.None) }
     r
 }
@@ -163,6 +166,7 @@ priv fn fault(mut r: Run, c: Case, at: u64, place: jyt.rules.Place, move broken:
         .Ask | .Doubt => {},
         .Weigh => { if broken is .Type(_) | .Never { shut(mut r.look, broken is .Never) } },
         .Tell => {
+            if broken is .Never && r.given is .Some(g) && g.0 == at { broken = .Behind(g.1) }
             work(mut r, FAULT + if broken is .Const | .Enum | .Twice(_) | .Values { .. } { weight(c.tape, at) } else { 0 })
             add_fault(mut r.found, c, Fault { at, place, broken: move broken, chosen: r.chosen, forms: r.forms.clone(), scope: r.scope.clone(), times: 1 })
         },
@@ -370,7 +374,7 @@ priv fn one_step(mut r: Run, c: Case, rule: jyt.rules.Rule, place: jyt.rules.Pla
     match rule {
         .Members(m) => if type is .Object { members(mut r, c, place, c.schema.members[m.to_u64()], at) } else { .Fits },
         .Names(n) => if type is .Object { names(mut r, c, place, n, at) } else { .Fits },
-        .When(n) => if type is .Object && find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { behind(mut r, c, n, true, at) } else { .Fits },
+        .When(n) => if type is .Object && find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { behind(mut r, c, n, .Some(place), true, at) } else { .Fits },
         .Items { from, until, rest } => if type is .List { items(mut r, c, from, until, rest, at) } else { .Fits },
         .Contains { node, least, most, marks } => if type is .List { contains(mut r, c, place, node, least, most, marks, at) } else { .Fits },
         .Link(n) => node(mut r, c, n, at),
@@ -510,6 +514,7 @@ priv fn names(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> A
     // Rows of another table would be taken for rows of this one
     let known = std.mem.take(mut r.known)
     let forms = std.mem.take(mut r.forms)
+    let given = std.mem.take(mut r.given)
     let i = at + 1
     while i < c.tape.after(at) {
         if is_out(mut r, c.tape, at, place, mut worst) { break }
@@ -537,6 +542,7 @@ priv fn names(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> A
     }
     r.known = move known
     r.forms = move forms
+    r.given = given
     worst
 }
 
@@ -636,12 +642,15 @@ priv fn not(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> Ans
     }
 }
 
-/// Put a schema to a value that meets a condition. `turns` says that it may not after a change inside it.
+/// Put a schema to a value that meets a condition, which `name` is as in `Broken.Behind`. `turns` says that the value may
+/// not meet it after a change inside it.
 @inline(never)
-priv fn behind(mut r: Run, c: Case, n: u32, turns: bool, at: u64) -> Answer {
+priv fn behind(mut r: Run, c: Case, n: u32, name: Option<jyt.rules.Place>, turns: bool, at: u64) -> Answer {
+    let given = std.mem.replace(mut r.given, .Some((at, name)))
     let depends = std.mem.replace(mut r.look.depends, r.look.depends || turns)
     let answer = node(mut r, c, n, at)
     r.look.depends = depends
+    r.given = given
     answer
 }
 
@@ -652,7 +661,7 @@ priv fn branch(mut r: Run, c: Case, place: jyt.rules.Place, condition: u32, then
     let answer = strict(mut r, c, condition, at)
     if !(answer is .Unsure) {
         let n = if answer is .Fits { then } else { other }
-        return if n == NONE { .Fits } else { behind(mut r, c, n, only_types(c.schema, condition) is .None, at) }
+        return if n == NONE { .Fits } else { behind(mut r, c, n, .None, only_types(c.schema, condition) is .None, at) }
     }
     let one: Answer = if then == NONE { .Fits } else { walk(mut r, c, .Ask, then, at) }
     let two: Answer = if other == NONE { .Fits } else { walk(mut r, c, .Ask, other, at) }

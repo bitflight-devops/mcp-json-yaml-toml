@@ -5,6 +5,9 @@ namespace jyt.check
 pub enum Broken {
     /// Nothing may stand here
     Never,
+    /// The same, but only because of a condition: the value has the name that is the key of this rule, or an `if` leads
+    /// here
+    Behind(Option<jyt.rules.Place>),
     /// The object may not have this name. `names` and `patterns` are the rows of the objects in the
     /// schema that say which ones it may have
     Unknown { names: Option<u32>, patterns: Option<u32> },
@@ -173,7 +176,7 @@ priv fn identity(c: Case, f: Fault, likeness: u64) -> u64 {
             for form in forms { for g in form.faults { h = joined(h, g.id + g.times) } }
             h
         },
-        .Not(_) | .Hidden { .. } => about(c.tape, at),
+        .Behind(_) | .Not(_) | .Hidden { .. } => about(c.tape, at),
         .Minimum | .Above | .Maximum | .Below | .Multiple | .MinLength | .MaxLength | .Pattern => joined(own.hash(rule), about(c.tape, at)),
     }
     joined(joined(std.hash.xxh64(own.key(rule), 3), likeness), detail)

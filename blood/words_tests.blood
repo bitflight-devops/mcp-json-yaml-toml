@@ -525,6 +525,23 @@ test "a value that is refused for what it holds is not said to have a name that 
     }
 }
 
+test "a value that every form refuses for what it holds can still stand there with something else" {
+    let (one, two) = ("{\"if\": {\"required\": [\"b\"]}, \"then\": false}", "{\"dependentSchemas\": {\"b\": false}}")
+    for schema in ["{\"properties\": {\"y\": {\"anyOf\": [$one, $two]}}}", "{\"anyOf\": [{\"properties\": {\"y\": $one}}, {\"properties\": {\"y\": $two}}]}"] {
+        assert said(schema, "{\"y\": {\"b\": 1}}")? == ["Line 1: .y is an object, and the schema takes another form."]
+        assert said(schema, "{\"y\": {}}")? == []
+    }
+}
+
+test "a condition says what a value is refused for, and nothing about the names in it" {
+    assert of("{\"if\": {\"type\": \"string\"}, \"else\": false}", "5")? == ".a is 5, and the schema takes a string."
+    assert of("{\"propertyNames\": {\"if\": {\"maxLength\": 1}, \"then\": false}}", "{\"b\": 1}")? == ".a.b is not allowed by the schema, which takes only another name."
+    assert of("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"properties\": {\"b\": false}}}", "{\"b\": 1}")? == ".a.b is not allowed by the schema."
+    // The row of a name is 0 in a table of its own, as is the row of the file
+    let none = said("{\"propertyNames\": false}", "{\"b\": 1}")?
+    assert said("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"propertyNames\": false}}", "{\"b\": 1}")? == none
+}
+
 test "every search for the words of a sentence takes from the same steps" {
     for (rule, times, last, not, value, want) in [
         // The words have the text of the pattern
