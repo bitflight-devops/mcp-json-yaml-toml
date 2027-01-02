@@ -59,7 +59,6 @@ __all__ = [
     "read_catalog",
     "read_project_catalog",
     "read_side_file",
-    "side_file_validator",
     "source_of_named",
     "unusable_places",
     "written_in",

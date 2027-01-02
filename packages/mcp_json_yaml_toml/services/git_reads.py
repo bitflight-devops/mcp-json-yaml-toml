@@ -15,7 +15,6 @@ __all__ = [
     "attribute_line",
     "committed_content",
     "read_attribute",
-    "run_git",
     "way_to_ignore",
 ]
 
