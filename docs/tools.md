@@ -457,7 +457,7 @@ The reply has the settings in `config`. To see schemas, use [`find`](#find). The
 
 ## JSON with comments
 
-The server reads comments and trailing commas in every JSON file. Other programs differ. Prettier reads them. Python's `json` module, `check-jsonschema`, and yq refuse them.
+The server reads comments and trailing commas in every JSON file. Other programs differ. Python's `json` module, `check-jsonschema`, and yq refuse them.
 
 If a file whose name ends in `.json` has them, `validate` adds a `note`. The note names the line of the first comment and the line of the first trailing comma. It lists these choices and recommends none of them:
 
