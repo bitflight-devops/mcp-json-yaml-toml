@@ -105,7 +105,7 @@ test "a quote or bracket that is never closed is named where it stands, and not 
 
 test "a file that cannot be opened, or asked for what it has not, has no answer" {
     for (name, document, want) in [("/a.txt", 0u64, "has no extension that this program reads"), ("/a.json", 1, "Only a YAML file has documents."), ("/a.yaml", 2, "it has 2 documents, and they count from 0")] {
-        let told = try { checked(name, "a\n---\nb\n", "", Ask { file: "", document: if document > 0 { .Some(document) } else { .None } })?.print } catch { Refused { text } => move text, _ => ? }
+        let told = try { checked(name, "a\n---\nb\n", "", Ask { file: "", document: if document > 0 { .Some(document) } else { .None } })?.fingerprint } catch { Refused { text } => move text, _ => ? }
         assert told.contains(want)
     }
 }
@@ -174,9 +174,9 @@ test "a key that is there twice is new if the older version has another one twic
     }
 }
 
-test "the print tells which keys of YAML are there twice, and not in which line" {
-    let prints = [checked("/a.yaml", text, "")?.print.clone() for text in ["a: 1\na: 2\nb: 1\nc: 1\n", "a: 1\nb: 1\nb: 2\nc: 1\n", "\n\na: 1\na: 2\nb: 1\nc: 1\n"]]
-    assert prints[0] != prints[1] && prints[0] == prints[2]
+test "the fingerprint tells which keys of YAML are there twice, and not in which line" {
+    let fingerprints = [checked("/a.yaml", text, "")?.fingerprint.clone() for text in ["a: 1\na: 2\nb: 1\nc: 1\n", "a: 1\nb: 1\nb: 2\nc: 1\n", "\n\na: 1\na: 2\nb: 1\nc: 1\n"]]
+    assert fingerprints[0] != fingerprints[1] && fingerprints[0] == fingerprints[2]
 }
 
 test "a document has the same keys twice whether it is asked for or not" {
@@ -461,7 +461,7 @@ test "a file of YAML or TOML that is too large is not read" {
     for name in ["/a.yaml", "/a.toml"] {
         let a = checked(name, "a: [${" ".repeat(jyt.source.MOST_WHOLE)}", PERSON)?
         assert a.verdict == .Some("not checked") && a.broken.is_empty() && a.undecided == ["The file was not checked: it has more than 268435456 bytes."]
-        assert a.notes == ["The file was not read: it has more than 268435456 bytes."]
+        assert a.unread && a.notes == ["The file was not read: it has more than 268435456 bytes."]
     }
 }
 
@@ -629,30 +629,30 @@ test "something odd has another name if it is something else, and not if only it
     }
 }
 
-test "the print and the count of what is odd are about all of the file, whatever the older version has" {
+test "the fingerprint and the count of what is odd are about all of the file, whatever the older version has" {
     let twice = "{\"n\": 1, \"n\": 2}"
     for (name, old, text) in [
         ("/a.json", "{\"tags\": [\"c\", \"a\"]}", "{\"tags\": [\"c\", \"c\"]}"), ("/a.jsonl", "x\n", "x\nx\n"), ("/a.yaml", "- {n: 1, n: 2}\n", "- {n: 1, n: 2}\n- {n: 1, n: 2}\n"),
         ("/a.json", "[$twice]", "[$twice, $twice]"), ("/a.json", "[1] // why", "[1,] // why"), ("/a.toml", "a = [07:32]\n", "a = [07:32,\n07:32]\n"), ("/a.json", "{}\n{}\n", "{}\n{}\n{}\n"),
     ] {
-        let said = [[a.print.clone(), std.json.encode(a.odd)] for a in [checked(name, old, PERSON)?, checked(name, text, PERSON)?, since(name, old, text)?]]
+        let said = [[a.fingerprint.clone(), std.json.encode(a.odd)] for a in [checked(name, old, PERSON)?, checked(name, text, PERSON)?, since(name, old, text)?]]
         assert said[0] != said[1] && said[1] == said[2]
     }
 }
 
-test "the print is the same for the same faults, and another for others" {
-    let first = checked("/a.json", "{\"name\": 1, \"tags\": [\"a\", \"c\"]}", PERSON)?.print
+test "the fingerprint is the same for the same faults, and another for others" {
+    let first = checked("/a.json", "{\"name\": 1, \"tags\": [\"a\", \"c\"]}", PERSON)?.fingerprint
     for (text, same) in [
         ("{\n\n\"tags\": [\"c\", \"b\"],\n\"name\": 1}", true), ("{\"name\": 1, \"age\": 2, \"tags\": [\"c\"]}", true),
         ("{\"name\": 2, \"tags\": [\"c\"]}", false), ("{\"name\": 1, \"tags\": [\"c\", \"c\"]}", false), ("{\"name\": 1, \"tags\": [\"d\"]}", false), ("{\"name\": 1, \"tags\": [\"c\"]} // why", true), ("{\"name\": 1}", false),
-    ] { assert (checked("/a.json", text, PERSON)?.print == first) == same }
+    ] { assert (checked("/a.json", text, PERSON)?.fingerprint == first) == same }
     for (name, one, other, same) in [
         ("/a.jsonl", "x\n{}\n", "{}\n\nx\n", true), ("/a.jsonl", "x\n{}\n", "y\n{}\n", false),
         ("/a.json", "{\"a\":\n1 2}", "\n\n{\"a\":\n1 2}", true), ("/a.json", "{\"a\":\n1 2}", "{\"a\":\n1 3}", false),
         ("/a.yaml", "name: !a x\n", "\n\nname: !a y\n", true), ("/a.yaml", "name: !a x\n", "name: !b x\n", false),
     ] {
         let a = checked(name, one, PERSON)?
-        assert (a.print == checked(name, other, PERSON)?.print) == same
+        assert (a.fingerprint == checked(name, other, PERSON)?.fingerprint) == same
     }
 }
 

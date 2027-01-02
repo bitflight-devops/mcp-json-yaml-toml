@@ -95,18 +95,14 @@ class FileReport:
     faults: list[str]
     undecided: list[str]
     needs: list[str]
+    unread: bool
     gap: bool
     comment: int | None
     comma: int | None
     notes: list[str]
     note_ids: list[list[str]]
     odd: dict[str, int]
-    print: str
-
-    @property
-    def is_unread(self) -> bool:
-        """Whether nobody read the file, because it is too large for its format."""
-        return "unread" in self.odd
+    fingerprint: str
 
 
 @dataclass(frozen=True)

@@ -104,7 +104,7 @@ def is_format_enabled(format_name: str) -> bool:
         >>> is_format_enabled("json")
         True
 
-        >>> is_format_enabled("xml")
+        >>> is_format_enabled("csv")
         False
 
         >>> is_format_enabled("YAML")

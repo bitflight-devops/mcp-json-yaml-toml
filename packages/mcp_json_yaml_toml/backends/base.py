@@ -12,7 +12,6 @@ class FormatType(StrEnum):
     JSONL = "jsonl"
     YAML = "yaml"
     TOML = "toml"
-    XML = "xml"
 
 
 __all__ = ["FormatType"]

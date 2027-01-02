@@ -126,7 +126,8 @@ priv fn taken(mut r: jyt.check.Run, s: jyt.rules.Schema, a: jyt.check.Allowed, r
 /// The same for the values that its rules name, if there are any
 priv fn listed_values(mut r: jyt.check.Run, s: jyt.rules.Schema, a: jyt.check.Allowed) -> Option<Map<str, u8>> { if a.list is .Some(rule) { .Some(taken(mut r, s, a, [rule])) } else { .None } }
 
-priv fn counted(n: u64, what: str) -> str { some("$n", what) }
+/// Such as `1 item` or `2 items`. `more` stands for several, if that is not `one` with an `s`
+pub fn counted(n: u64, one: str, more: str = "") -> str { if n == 1 || more.is_empty() { some("$n", one) } else { "$n $more" } }
 
 /// `a, b, or c`
 pub fn listed(items: Vec<str>, last: str) -> str {

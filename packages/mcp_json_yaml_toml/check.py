@@ -8,13 +8,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mcp_json_yaml_toml.backends.base import FormatType
 from mcp_json_yaml_toml.backends.core import (
     CoreError,
     MissingProgramError,
     RefusedError,
 )
-from mcp_json_yaml_toml.config import DEFAULT_FORMATS, is_format_enabled
+from mcp_json_yaml_toml.config import is_format_enabled
 from mcp_json_yaml_toml.errors import InputError
 from mcp_json_yaml_toml.formats.base import detect_file_format, full_path
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -107,8 +106,7 @@ def check_file(name: str, told: dict[str, str]) -> Outcome:
         path = full_path(str(Path(name).absolute()))
         if read_attribute(path.resolve(), EDIT_CHECK_ATTRIBUTE) == "unset":
             return Outcome("turned off in .gitattributes")
-        file_format = detect_file_format(path)
-        if is_turned_off(file_format):
+        if not is_format_enabled(detect_file_format(path)):
             return Outcome("turned off by MCP_CONFIG_FORMATS")
         checked = check_data_file(path, schema_manager, for_everyone=True)
     except (InputError, OSError, RefusedError) as e:
@@ -118,12 +116,6 @@ def check_file(name: str, told: dict[str, str]) -> Outcome:
     except CoreError as e:
         return Outcome("could not be checked", (str(e),), fails=True)
     return judge(checked, name, told)
-
-
-def is_turned_off(file_format: FormatType) -> bool:
-    """Tell whether a format is off that would be on without the setting."""
-    default = file_format in {*DEFAULT_FORMATS, FormatType.JSONL}
-    return default and not is_format_enabled(file_format)
 
 
 def judge(checked: FileCheck, name: str, told: dict[str, str]) -> Outcome:
@@ -148,7 +140,7 @@ def judge_schema(checked: FileCheck, name: str, told: dict[str, str]) -> Outcome
     if checked.report and not checked.report.verdict:
         return Outcome("without a value")
     if not checked.found.schemas and not checked.timed_out:
-        unread = checked.report and checked.report.is_unread
+        unread = checked.report and checked.report.unread
         return Outcome("not checked" if unread else "without a schema")
     schema, result, message = checked.schema, checked.result, checked.message
     if schema and schema.problem:

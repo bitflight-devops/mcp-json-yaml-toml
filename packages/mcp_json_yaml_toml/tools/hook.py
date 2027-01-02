@@ -86,7 +86,7 @@ def check_changed_files(
                 unread.append(path.name)
                 continue
             found.append(text)
-        last_checks[path] = (edited, told.print if told.report else None)
+        last_checks[path] = (edited, told.fingerprint if told.report else None)
         odd_before[real_path] = told.odd
     if unread:
         names = shorten(", ".join(unread), MAX_NAMES_CHARS)
@@ -105,7 +105,7 @@ def check_changed_files(
 
 def what_is_new(told: Told, edited: int, last: tuple[int, int | None] | None) -> str:
     """Say what is wrong with a file, or only remind of it if that was said before."""
-    if last is None or last[1] != told.print:
+    if last is None or last[1] != told.fingerprint:
         return told.report
     # An edit that failed leaves the file as it was
     return "" if edited == last[0] else told.reminder

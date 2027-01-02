@@ -96,7 +96,7 @@ def check_change(
     except (CoreError, OSError) as e:
         # The same reason can name another folder each time
         return Told(
-            f"{path}: could not be checked: {e}", print=hash(type(e)), odd=known
+            f"{path}: could not be checked: {e}", fingerprint=hash(type(e)), odd=known
         )
     was_emptied, not_compared = False, ""
     try:

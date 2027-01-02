@@ -130,7 +130,7 @@ class FileCheck:
                 else no_schema_message(
                     self.path,
                     self.found,
-                    is_unread=bool(self.report and self.report.is_unread),
+                    is_unread=bool(self.report and self.report.unread),
                 )
             )
         if self.schema and not note and self.result == "not checked":
@@ -332,7 +332,7 @@ def judge_side_file(path: Path, report: FileReport) -> FileReport:
         verdict=verdict,
         faults=faults,
         notes=list(map(without_login, report.notes)),
-        print=f"{report.print} {broken} {faults}",
+        fingerprint=f"{report.fingerprint} {broken} {faults}",
     )
 
 

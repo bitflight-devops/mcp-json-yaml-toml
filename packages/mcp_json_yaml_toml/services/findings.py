@@ -38,14 +38,14 @@ class Told:
         report: What is wrong with it, or why it was not checked.
         reminder: The first thing that an edit could have corrected.
         notes: What is odd about it. They are no fault, and each is said once.
-        print: The same for the same findings, also if they move to other lines.
+        fingerprint: The same for the same findings, also if they move to other lines.
         odd: What is odd about it, and how often, so that the next check need not say it.
     """
 
     report: str = ""
     reminder: str = ""
     notes: str = ""
-    print: int = 0
+    fingerprint: int = 0
     odd: Mapping[str, int] = field(default_factory=dict)
 
 
@@ -140,7 +140,7 @@ def remind(checked: FileCheck, broken: list[str]) -> str:
 def identity(checked: FileCheck) -> int:
     """Get a number that stays the same as long as the findings do."""
     return hash((
-        checked.report.print if checked.report else "",
+        checked.report.fingerprint if checked.report else "",
         place_of(checked.schema.url, checked.schema.file) if checked.schema else "",
         "" if checked.timed_out or checked.schema_file else checked.message,
         unread_state(checked.found.unread),

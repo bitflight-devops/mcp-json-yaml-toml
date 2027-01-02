@@ -36,6 +36,8 @@ pub struct Answer {
     /// Addresses of all schemas that the schema links to, and those link to, and that the call did not give. If there
     /// is one, the file was not opened, and the other fields say nothing
     pub needs: Vec<str> = []
+    /// The file is too large for its format, so that nobody read it
+    pub unread: bool = false
     /// Something is undecided for another reason than a value that JSON has no type for, such as a date
     pub gap: bool = false
     /// Lines of a `.json` file whose schema does not allow it
@@ -46,11 +48,11 @@ pub struct Answer {
     /// For each note, the names in `odd` of all that it is about
     pub note_ids: Vec<Vec<str>> = []
     /// How often each thing that is odd is in the file, also if the older version has it too. Its name stays the
-    /// same if only the lines change
+    /// same if only the lines change. A comment and a comma have the name of their field
     pub odd: Map<str, u64> = Map.new()
     /// The same for the same faults, also if they move to other lines or to other items of a list. It is about all
     /// of the file, also about what the older version has too
-    pub print: str = ""
+    pub fingerprint: str = ""
 }
 
 /// Why there is no answer, as a sentence
@@ -79,6 +81,8 @@ priv struct Seen {
     /// Why a file without a value is broken, or nothing if it is not
     nothing: str
     large: bool
+    /// It is too large for its format
+    skipped: bool
     comment: u64
     comma: u64
     unread: Vec<str>
@@ -101,7 +105,7 @@ priv struct Seen {
 priv struct Open { said: jyt.words.Said, values: bool, links: bool }
 
 priv fn Seen.new() -> Seen {
-    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, empty: false, nothing: "", large: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, odd: jyt.remark.Odd.new(), twice_sum: 0, twice_known: 0, too_many: "", others: 0, faults: [], open: [] }
+    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, empty: false, nothing: "", large: false, skipped: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, odd: jyt.remark.Odd.new(), twice_sum: 0, twice_known: 0, too_many: "", others: 0, faults: [], open: [] }
 }
 
 /// A schema that is ready, and what it found. Without one that can be used, `given` is false, and nothing is checked
@@ -156,6 +160,7 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
     seen.large = !seen.lines && s.size > jyt.source.MOST_WHOLE
     if seen.large && !(s.format is .Document) {
         seen.parts = 1
+        seen.skipped = true
         if seen.tells(mut remarks, .Unread, 1, 0) { seen.odd.add(.Unread, "", 0) }
         return
     }
@@ -211,8 +216,6 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
     }
 }
 
-priv fn counted(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
-
 /// The first sentences, as far as they have room
 priv fn short(all: Vec<str>, room: u64) -> Vec<str> {
     let out: Vec<str> = []
@@ -248,7 +251,7 @@ priv fn faults_of(seen: Seen, found: jyt.check.Found, room: u64) -> Vec<str> {
     for f in found.faults { all += f.times }
     let (told, like) = (0u64, 0u64)
     for n in shown { let f = seen.faults[n]; told += f.of.len(); for i in f.of { like += found.faults[i].times } }
-    if all > told { out.push("${counted(all - told, if all == like { "more fault of the same kind is" } else { "more fault is" }, if all == like { "more faults of the same kinds are" } else { "more faults are" })} not listed.") }
+    if all > told { out.push("${jyt.words.counted(all - told, if all == like { "more fault of the same kind is" } else { "more fault is" }, if all == like { "more faults of the same kinds are" } else { "more faults are" })} not listed.") }
     out
 }
 
@@ -261,18 +264,18 @@ priv fn open_of(seen: Seen, found: jyt.check.Found, room: u64) -> Vec<str> {
 
 /// How many lines or documents have a fault, and what is not listed because the older version has it
 priv fn summary_of(seen: Seen, found: jyt.check.Found, old: Old) -> str {
-    let (one, more) = if seen.lines { ("line", "lines") } else { ("document", "documents") }
+    let one = if seen.lines { "line" } else { "document" }
     let out: Vec<str> = []
     let unread = seen.unread_count + old.lines.known
     let bad: Vec<str> = []
-    if seen.broken_parts > 0 { bad.push("${counted(seen.broken_parts, "does", "do")} not fit the schema") }
-    if seen.open_parts > 0 { bad.push("${counted(seen.open_parts, "was", "were")} not fully checked") }
+    if seen.broken_parts > 0 { bad.push("${jyt.words.counted(seen.broken_parts, "does", "do")} not fit the schema") }
+    if seen.open_parts > 0 { bad.push("${jyt.words.counted(seen.open_parts, "was", "were")} not fully checked") }
     if unread > 0 { bad.push("$unread cannot be read") }
-    if !bad.is_empty() && seen.parts + unread > 1 { out.push("Of ${seen.parts + unread} $more, ${jyt.words.listed(bad, "and")}.") }
+    if !bad.is_empty() && seen.parts + unread > 1 { out.push("Of ${seen.parts + unread} ${one}s, ${jyt.words.listed(bad, "and")}.") }
     let known: Vec<str> = []
-    if found.since.known > 0 { known.push(counted(found.since.known, "fault", "faults")) }
-    if old.lines.known > 0 { known.push("${counted(old.lines.known, one, more)} that cannot be read") }
-    if seen.yaml && seen.twice_known > 0 { known.push("${counted(seen.twice_known, "key that is", "keys that are")} twice in one object") }
+    if found.since.known > 0 { known.push(jyt.words.counted(found.since.known, "fault")) }
+    if old.lines.known > 0 { known.push("${jyt.words.counted(old.lines.known, one)} that cannot be read") }
+    if seen.yaml && seen.twice_known > 0 { known.push("${jyt.words.counted(seen.twice_known, "key that is", "keys that are")} twice in one object") }
     if !known.is_empty() { out.push("Not listed, because the older version has the same: ${jyt.words.listed(known, "and")}.") }
     if !old.unclear.is_empty() && !found.faults.is_empty() { out.push("It is not known which of these faults are new, because the older version ${old.unclear}.") }
     if old.lines.full && seen.unread_count > 0 { out.push("It is not known which of these lines are new, because the older version has more than ${jyt.since.MOST} lines that cannot be read.") }
@@ -282,7 +285,7 @@ priv fn summary_of(seen: Seen, found: jyt.check.Found, old: Old) -> str {
 
 /// What the schema allows in a `.json` file, although JSON does not
 @derive(Copy)
-priv struct Allowed { comment: bool, comma: bool }
+priv struct Extras { comment: bool, comma: bool }
 
 /// What the schema says about comments or commas, at its top or else in `allOf`. VS Code reads these names.
 priv fn allows(t: jyt.tape.Tape, names: Vec<str>) -> Option<bool> {
@@ -381,7 +384,7 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
         } catch { jyt.schema.Unusable { text } => { undecided.push("The schema cannot be used. $text") } }
     }
     let given = ask.schema is .Some(_) && undecided.is_empty()
-    let allowed = Allowed { comment: allows(own, ["allowComments"]) == .Some(true), comma: allows(own, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) }
+    let extras = Extras { comment: allows(own, ["allowComments"]) == .Some(true), comma: allows(own, ["allowTrailingCommas", "allowsTrailingCommas"]) == .Some(true) }
     let documents: Vec<jyt.rules.Document> = []
     documents.push(jyt.rules.Document { address: ask.address.clone(), given: .Tape(if given { move own } else { move any }) })
     for (address, path) in ask.linked {
@@ -410,16 +413,16 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
         seen.schema_named = move named
         seen.fault = .Some(jyt.source.Fault { text, id })
     } }
-    answer(ask, c, mut seen, old, allowed, move undecided)
+    answer(ask, c, mut seen, old, extras, move undecided)
 }
 
 @overflow(wrap)
-priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, allowed: Allowed, move undecided: Vec<str>) -> Answer {
+priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, extras: Extras, move undecided: Vec<str>) -> Answer {
     let found = c.run.found
     let broken = short(seen.unread, MOST_TEXT)
-    if seen.unread_count > broken.len() { broken.push("${counted(seen.unread_count - broken.len(), "more line", "more lines")} cannot be read.") }
-    let print = seen.unread_sum + found.sum + if seen.yaml { seen.twice_sum } else { 0 }
-    if seen.fault is .Some(f) { broken.push(f.text.clone()); print += f.id }
+    if seen.unread_count > broken.len() { broken.push("${jyt.words.counted(seen.unread_count - broken.len(), "more line")} cannot be read.") }
+    let fingerprint = seen.unread_sum + found.sum + if seen.yaml { seen.twice_sum } else { 0 }
+    if seen.fault is .Some(f) { broken.push(f.text.clone()); fingerprint += f.id }
     let unread = seen.unread_count + old.lines.known
     let json = std.text.ascii_lower_str(ask.file).ends_with(".json")
     // Many programs refuse a YAML file for it, and other programs take one of the values
@@ -435,7 +438,7 @@ priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, allowed: Allowed, m
     if !seen.nothing.is_empty() { broken.push(seen.nothing.clone()) }
     if seen.large && ask.schema is .Some(_) { undecided.push("The file was not checked: it has more than ${jyt.source.MOST_WHOLE} bytes.") }
     if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
-    for text in undecided { print += std.hash.xxh64(std.bytes.of_str(text), 3) }
+    for text in undecided { fingerprint += std.hash.xxh64(std.bytes.of_str(text), 3) }
     let gap = !undecided.is_empty() || found.doubts.any({ (d: jyt.check.Doubt) -> bool => !(d.why is .Date | .Tag(_) | .Number | .Unseen) })
     let room = room_beside(broken, MOST_TEXT)
     let faults = faults_of(seen, found, room)
@@ -444,8 +447,8 @@ priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, allowed: Allowed, m
     let odd = std.mem.take(mut seen.odd.seen)
     if too_many { odd.insert("lines", 1) }
     let (comment, comma) = (Option<u64>.None, Option<u64>.None)
-    if json && seen.comment > 0 && !allowed.comment { odd.insert("comment", 1); if !old.comment { comment = .Some(seen.comment) } }
-    if json && seen.comma > 0 && !allowed.comma { odd.insert("comma", 1); if !old.comma { comma = .Some(seen.comma) } }
-    print += std.hash.xxh64(std.bytes.of_str("${verdict ?? ""} ${seen.empty} $too_many"), 4)
-    Answer { schema_named: seen.schema_named.clone(), empty: seen.empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: move faults, undecided: move undecided, gap, comment, comma, notes: [n.text.clone() for n in notes], note_ids: [n.ids.clone() for n in notes], odd: move odd, print: "$print" }
+    if json && seen.comment > 0 && !extras.comment { odd.insert("comment", 1); if !old.comment { comment = .Some(seen.comment) } }
+    if json && seen.comma > 0 && !extras.comma { odd.insert("comma", 1); if !old.comma { comma = .Some(seen.comma) } }
+    fingerprint += std.hash.xxh64(std.bytes.of_str("${verdict ?? ""} ${seen.empty} $too_many"), 4)
+    Answer { schema_named: seen.schema_named.clone(), empty: seen.empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: move faults, undecided: move undecided, unread: seen.skipped, gap, comment, comma, notes: [n.text.clone() for n in notes], note_ids: [n.ids.clone() for n in notes], odd: move odd, fingerprint: "$fingerprint" }
 }

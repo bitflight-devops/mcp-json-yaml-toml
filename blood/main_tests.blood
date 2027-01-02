@@ -33,7 +33,7 @@ test "a call that is not clear gets the usage" {
         let (code, text, _) = called(with(["--links"]), input)?
         assert code == 2 && text.starts_with("usage: ")
     }
-    for args in [["check"].to_vec(), ["check", "/a.json", "--links"].to_vec(), ["check", "/a.json", "--address", "u"].to_vec(), with(["--before"]), with(["--document", "x"]), with(["--linked", "u"])] {
+    for args in [["check"].to_vec(), ["check", "/a.json", "--links"].to_vec(), ["check", "/a.json", "--address", "u"].to_vec(), with(["--before"]), with(["--document", "x"]), with(["--linked", "u"]), Vec<str>.new(), ["outline"].to_vec(), ["show", "/a.json"].to_vec(), ["outline", "/a.json", "--page", "x"].to_vec(), ["schema", "/s.json", "--document", "0"].to_vec()] {
         let (code, text, _) = called(args, "{}")?
         assert code == 2 && text.starts_with("usage: ")
     }
