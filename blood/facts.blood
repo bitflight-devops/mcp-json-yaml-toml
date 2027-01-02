@@ -92,9 +92,10 @@ pub fn Facts.at(f: Facts, path: str) -> view There from { f } fails { Wants } {
     found
 }
 
-/// The path that somebody meant: as it is written if something is there, or else without its escapes
+/// The path that somebody meant: with its escapes resolved, as an editor reads it, or else as it is written if
+/// only that is there
 pub fn Facts.meant(f: Facts, path: jyt.place.Written) -> str fails { Wants } {
-    if path.plain != path.decoded && f.at(path.plain)?.thing is .Absent { path.decoded.clone() } else { path.plain.clone() }
+    if path.plain != path.decoded && f.at(path.decoded)?.thing is .Absent && !(f.at(path.plain)?.thing is .Absent) { path.plain.clone() } else { path.decoded.clone() }
 }
 
 pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants } {

@@ -27,11 +27,12 @@ priv fn give(mut f: Facts, which: u64) -> bool {
         18 => f.give_catalog("/home/me/.schemas/catalog.json", catalog("http://h/?all", "a/z.json")),
         19 => f.give_side("/home/me/.schemas/config.json", .Absent),
         20 => f.give_folder("/p/b", .{}),
-        21 => f.give_at("/p/%63", .{ real: "/p/%63" }),
+        21 => f.give_at("/p/%63", .{ real: "/p/%63", thing: .Folder }),
         22 => f.give_at("/p/b/.schemas/catalog.json", .{ real: "/p/b/.schemas/catalog.json", thing: .File }),
         23 => f.give_at("/p/a/.schemas/catalog.json", .{ real: "/p/a/.schemas/catalog.json", thing: .File }),
         24 => f.give_at("/p/.schemas/catalog.json", .{ real: "/p/.schemas/catalog.json" }),
         25 => f.give_at("/home/me/.schemas/catalog.json", .{ real: "/home/me/.schemas/catalog.json", thing: .File }),
+        26 => f.give_at("/p/c", .{ real: "/p/c", thing: .Folder }),
         _ => { return false },
     }
     true

@@ -288,15 +288,17 @@ test "a file that is called .schemas holds no catalog" {
     }
 }
 
-test "a path counts as it is written, or else with its escapes resolved" {
+test "a path counts with its escapes resolved, or else as it is written" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("../a%20b/s.json", "x.json"), ("https://h/s.json", "z.json")])?
         put("/p/.schemas/config.json", r#"{"extends": ["../a%20b"], "sources": {"https://h/": "../a%20b"}}"#)?
         for name in ["w", "z"] { put("/p/$name.json", "{}")? }
         put("/p/y.json", r#"{"$schema": "a%20b/s.json"}"#)?
         let paths: Vec<str> = ["/p/x.json", "/p/y.json", "/p/z.json", "/p/w.json"]
+        // If there is none of the two, the answer names the one that an editor would open
+        assert search(["/p/x.json"])?.answers == "file:///p/a%20b/s.json by /p/.schemas/catalog.json: there is no such file"
         // In the second turn, both folders are there
-        for folder in ["a b", "a%20b"] {
+        for folder in ["a%20b", "a b"] {
             put("/p/$folder/s.json", "{}")?
             holds("/p/$folder", [("s.json", "w.json")])?
             let url = folder.replace("%", "%25").replace(" ", "%20")
@@ -306,10 +308,17 @@ file:///p/$url/s.json by /p/y.json
 https://h/s.json by /p/.schemas/catalog.json
 file:///p/$url/.schemas/s.json by /p/$folder/.schemas/catalog.json through /p/.schemas/config.json"
             assert file_of(search(["/p/z.json"])?.first) == "/p/$folder/s.json"
+            // Only a path can have a name with a percent sign as it is
+            let by_url = "file:///p/a%20b/s.json by "
+            assert search(["/p/w.json"], given: "file:///p/a%20b/s.json")?.answers == if folder == "a b" { by_url } else { "$by_url: there is no such file" }
         }
-        provide { Shut("/p/a%20b", .Other { code: std.os.ENAMETOOLONG }) } { assert file_of(search(["/p/y.json"])?.first) == "/p/a b/s.json" }
-        // Only a path can have a name with a percent sign as it is
-        assert search(["/p/w.json"], given: "file:///p/a%20b/s.json")?.answers == "file:///p/a%20b/s.json by "
+    }
+}
+
+test "a name that is too long for the disk is not there" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        put("/p/x.json", "{}")?
+        provide { Shut("/p/a%20b", .Other { code: std.os.ENAMETOOLONG }) } { assert search(["/p/x.json"], given: "a%20b/s.json")?.answers == "file:///p/a%20b/s.json by : there is no such file" }
     }
 }
 
