@@ -38,13 +38,13 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.manager import SchemaManager
     from mcp_json_yaml_toml.schemas.models import SchemaInfo
 
-__all__ = ["FileCheck", "ask", "check_data_file"]
+__all__ = ["CALL_SECONDS", "FileCheck", "ask", "check_data_file"]
 
 T = TypeVar("T")
 
-# For all that the check of a file waits for. A client that waits 60 seconds gets an
-# error, and learns nothing about the file
-CHECK_SECONDS = 50
+# For all that a call waits for. A client that waits 60 seconds gets an error, and learns
+# nothing
+CALL_SECONDS = 50
 
 # What the program has for its last answer when the time to fetch linked schemas ends
 ANSWER_SECONDS = 10
@@ -190,7 +190,7 @@ def check_data_file(
         for_everyone: Whether what is outside the project is left out, and each copy of a
             schema that only this computer has.
         deadline: When ``time.monotonic`` reaches this, the check ends. Without it, the
-            check has CHECK_SECONDS.
+            check has CALL_SECONDS.
         git_deadline: The same for the search in Git repositories, as in ``find_schemas``.
 
     Raises:
@@ -200,7 +200,7 @@ def check_data_file(
     """
     now = time.monotonic()
     if deadline is None:
-        deadline = now + CHECK_SECONDS
+        deadline = now + CALL_SECONDS
     known = FileCheck(
         path, schema_file=schema_file, document=document, seconds=deadline - now
     )

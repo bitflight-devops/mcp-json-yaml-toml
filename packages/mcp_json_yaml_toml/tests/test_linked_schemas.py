@@ -172,7 +172,7 @@ def test_validate_when_a_schema_links_to_hundreds_then_one_call_gets_them_all(
     validate: Callable[..., dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(file_check, "CHECK_SECONDS", file_check.ANSWER_SECONDS + 15)
+    monkeypatch.setattr(file_check, "CALL_SECONDS", file_check.ANSWER_SECONDS + 15)
     links = [f"/{number}.json" for number in range(600)]
     server.schemas = {link: {"type": "integer"} for link in links}
     schema = {"prefixItems": [{"$ref": server.address(link)} for link in links]}
@@ -185,7 +185,7 @@ def test_validate_when_links_take_too_long_then_answers_and_the_next_call_goes_o
     validate: Callable[..., dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(file_check, "CHECK_SECONDS", file_check.ANSWER_SECONDS + 2)
+    monkeypatch.setattr(file_check, "CALL_SECONDS", file_check.ANSWER_SECONDS + 2)
     links = [f"/{number}.json" for number in range(3000)]
     server.schemas = {link: {"type": "integer"} for link in links}
     schema = {"prefixItems": [{"$ref": server.address(link)} for link in links]}
@@ -219,7 +219,7 @@ def test_validate_when_the_cache_cannot_be_written_then_uses_every_linked_schema
 def test_validate_when_the_program_is_too_slow_then_says_that_nothing_was_checked(
     validate: Callable[..., dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(file_check, "CHECK_SECONDS", 0)
+    monkeypatch.setattr(file_check, "CALL_SECONDS", 0)
 
     result = validate({"type": "integer"}, 1)
 

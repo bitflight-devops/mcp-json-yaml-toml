@@ -23,6 +23,7 @@ TAKES = {
     "integer": "a whole number",
     "boolean": "true or false",
     "array": "a list",
+    "object": "an object",
     "null": "null",
 }
 
