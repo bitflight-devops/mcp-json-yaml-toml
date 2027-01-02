@@ -1,9 +1,9 @@
 /// The saved commits of other repositories. Nothing else knows where they are, how long they count, and what Git is
 /// asked for.
 ///
-/// Each repository has a folder. `<digits>.tip` there says where a tag or branch leads, `<commit>.list` which files the
-/// commit has, and `<ID>.<ending>` is the content of one. Each file is written at once, and shows itself whether it is
-/// whole. So two processes can write the same one, and a damaged one counts as not there.
+/// Each repository has a folder. `<digits>.tip` there says to which commit a tag or branch leads, `<commit>.list` which
+/// files the commit has, and `<ID>.<ending>` is the content of one. Each file is written at once, and nobody uses one
+/// that is not whole. So two processes can write the same one, and a damaged one counts as not there.
 namespace jyt.commits
 
 priv const AN_HOUR: i64 = 3_600
@@ -30,13 +30,14 @@ pub fn Commits.look(c: Commits, version: jyt.place.Version) -> Option<Result<jyt
 pub fn Commits.file(c: Commits, commit: jyt.commit.Commit, path: str) -> Option<Result<str, str>> needs { std.sys.Fs, std.sys.Clock } {
     if commit.at(path).no_file() is .Some(why) { return .Some(.Err(why)) }
     let id = commit.content(path)?
-    let file = c.content(commit.top, id, path)
+    let exact = jyt.place.version_of(commit.top)
+    let file = c.content(exact, id, path)
     if holds(file, id) { return .Some(.Ok(file)) }
-    .Some(.Err(jyt.saved.failure(c.list(commit.top))?))
+    .Some(.Err(jyt.saved.failure(c.list(exact))?))
 }
 
 /// What Git has to get: the commit where `version` leads, or only more files of the `known` one, which it led to
-/// before. The files are at `paths` in each commit, without its top
+/// before. `paths` are those of `jyt.place.Shared`
 pub struct Ask { pub version: jyt.place.Version, pub known: Option<jyt.commit.Commit> = .None, pub paths: Vec<str> = [] }
 
 /// Lets Git get it, and saves it. Where nobody can look for a new commit, the saved one counts. `asked` is when somebody
@@ -46,21 +47,22 @@ pub fn Commits.get(c: Commits, ask: Ask, asked: std.time.Timestamp, until: std.t
     let sooner = std.time.add(c.began, std.time.seconds(PATIENCE)) ?? until
     let end = if saved is .Some(_) && std.time.between(sooner, until).ns > 0 { sooner } else { until }
     try { .Ok(c.fetched(ask, saved, end)?) } catch { jyt.git.Failed { why } => {
-        jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.top) } else { c.tip(ask.version) }, why, asked)
+        jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(jyt.place.version_of(commit.top)) } else { c.tip(ask.version) }, why, asked)
         if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) }
     } }
 }
 
 priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, until: std.time.Timestamp) -> jyt.commit.Commit needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { jyt.git.Failed } {
-    let used = if saved is .Some(before) { c.used(before) } else { [] }
+    let wanted = if saved is .Some(before) { c.used(before) } else { [] }
+    wanted.append_cloned(ask.paths)
     let files: Map<str, Vec<str>> = Map.new()
     let got = c.git.get(ask.version, ask.known, { commit =>
-        let paths = ["${commit.top}$path" for path in used]
-        for path in ask.paths { paths.push("${commit.top}$path") }
+        let exact = jyt.place.version_of(commit.top)
+        let paths = [jyt.place.Shared { version: exact.clone(), path: path.clone() }.address() for path in wanted]
         if ask.known is .None { paths.append_move(shared(commit)) }
         for path in paths {
             let .Some(id) = commit.content(path) else { continue }
-            let file = c.content(commit.top, id, path)
+            let file = c.content(exact, id, path)
             if !holds(file, id) { files.push_entry(id, file) }
         }
         files.keys()
@@ -69,9 +71,10 @@ priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, 
     let commit = got.commit
     if ask.known is .Some(_) { return commit }
     // A commit counts from here on, when all of it is there
-    save(c.list(commit.top), with_sum(commit.list.view_of()))?
-    save(c.tip(ask.version), std.bytes.of_str(commit.top))?
-    if saved is .Some(before) && before.top != commit.top { c.forget(before.top) }
+    let exact = jyt.place.version_of(commit.top)
+    save(c.list(exact), with_sum(commit.list.view_of()))?
+    save(c.tip(ask.version), std.bytes.of_str(exact.name))?
+    if saved is .Some(before) && before.top != commit.top { c.forget(jyt.place.version_of(before.top)) }
     commit
 }
 
@@ -85,45 +88,41 @@ priv fn shared(commit: jyt.commit.Commit) -> Vec<str> {
     }
 }
 
-/// The files that were read in a commit, without its top. Somebody will read them in the next one, maybe without a network
+/// The files that were read in a commit, as in `Ask`. Somebody will read them in the next one, maybe without a network
 priv fn Commits.used(c: Commits, commit: jyt.commit.Commit) -> Vec<str> needs { std.sys.Fs } {
     let there: Set<str> = Set.new()
-    for f in std.sys.Fs.list(c.repository(commit.top)) catch { std.sys.IoError { .. } => { return [] } } { there.insert(f.name.split(".")[0].clone()) }
-    let end = commit.top.len()
-    [path[end..path.len()].clone() for path in commit.paths() { id, _ => there.contains(id) }]
+    for f in std.sys.Fs.list(c.repository(jyt.place.version_of(commit.top))) catch { std.sys.IoError { .. } => { return [] } } { there.insert(f.name.split(".")[0].clone()) }
+    [jyt.place.from_top(path) for path in commit.paths() { id, _ => there.contains(id) }]
 }
 
-priv fn Commits.forget(c: Commits, top: str) needs { std.sys.Fs } {
-    let folder = c.repository(top)
-    for f in std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return } } { if f.name.ends_with(".tip") && top_in("$folder/${f.name}") is .Some(other) && other == top { return } }
-    let _ = try std.sys.Fs.remove(c.list(top))
+/// Deletes the list of a commit, unless a tag or branch still leads to it
+priv fn Commits.forget(c: Commits, exact: jyt.place.Version) needs { std.sys.Fs } {
+    let folder = c.repository(exact)
+    for f in std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return } } { if f.name.ends_with(".tip") && (std.sys.Fs.read_text("$folder/${f.name}") ?? "") == exact.name { return } }
+    let _ = try std.sys.Fs.remove(c.list(exact))
 }
 
 priv fn Commits.saved(c: Commits, version: jyt.place.Version) -> Option<jyt.commit.Commit> needs { std.sys.Fs } {
-    let top = top_in(c.tip(version))?
-    let bytes = std.sys.Fs.read(c.list(top)) catch { std.sys.IoError { .. } => { return .None } }
+    let id: Option<str> = try std.sys.Fs.read_text(c.tip(version))
+    let bytes = std.sys.Fs.read(c.list(.{ name: id?, ..version.clone() })) catch { std.sys.IoError { .. } => { return .None } }
     jyt.commit.read(version.repository, std.bytes.Bytes.from_vec(without_sum(bytes)?))
-}
-
-priv fn top_in(tip: str) -> Option<str> needs { std.sys.Fs } {
-    jyt.place.commit_of(std.sys.Fs.read_text(tip) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } })
 }
 
 priv fn save(file: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Clock } fails { jyt.git.Failed } {
     if !jyt.saved.write(file, bytes) { fail jyt.git.Failed { why: "it cannot be saved as $file" } }
 }
 
-priv fn Commits.repository(c: Commits, top: str) -> str { "${c.folder}/${digits(jyt.place.version_of(top).repository)}" }
+priv fn Commits.repository(c: Commits, version: jyt.place.Version) -> str { "${c.folder}/${digits(version.repository)}" }
 
-priv fn Commits.tip(c: Commits, version: jyt.place.Version) -> str { "${c.folder}/${digits(version.repository)}/${digits(version.name)}.tip" }
+priv fn Commits.tip(c: Commits, version: jyt.place.Version) -> str { "${c.repository(version)}/${digits(version.name)}.tip" }
 
-priv fn Commits.list(c: Commits, top: str) -> str { "${c.repository(top)}/${jyt.place.version_of(top).name}.list" }
+priv fn Commits.list(c: Commits, exact: jyt.place.Version) -> str { "${c.repository(exact)}/${exact.name}.list" }
 
-priv fn Commits.content(c: Commits, top: str, id: str, path: str) -> str {
+priv fn Commits.content(c: Commits, exact: jyt.place.Version, id: str, path: str) -> str {
     let ending = std.path.extension_in(.Posix, path) ?? ""
     if !std.bytes.of_str(ending).all({ b => std.text.is_ascii_alnum(b) }) { ending = "" }
     // Windows drops a dot at the end of a name
-    "${c.repository(top)}/${if ending.is_empty() { id } else { "$id.$ending" }}"
+    "${c.repository(exact)}/${if ending.is_empty() { id } else { "$id.$ending" }}"
 }
 
 /// A file system can be unable to tell capital letters from small ones, and a name on it has to be short

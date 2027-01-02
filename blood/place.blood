@@ -49,9 +49,9 @@ pub fn written(folder: str, text: str) -> Written { Written { plain: under(folde
 
 /// The whole path of something below a folder, or beside it with `..`
 pub fn under(folder: str, path: str) -> str {
-    if commit_of(folder) is .Some(top) {
+    if cut(folder) is .Some((top, rest)) {
         // There, a path means the same on each system
-        let inside = std.path.normalize_in(.Posix, std.path.join_in(.Posix, folder[top.len()..folder.len()], escaped(path)))
+        let inside = std.path.normalize_in(.Posix, std.path.join_in(.Posix, rest, escaped(path)))
         return if inside == "." { top.clone() } else { "$top$inside" }
     }
     let flavor = std.path.host_flavor()
@@ -60,8 +60,8 @@ pub fn under(folder: str, path: str) -> str {
 
 /// The folder above, or nothing for the top of the disk or of a commit
 pub fn above(path: str) -> Option<str> {
-    let .Some(top) = commit_of(path) else { return try std.path.parent_in(std.path.host_flavor(), path) }
-    if path == top { .None } else { .Some("$top${std.path.parent_in(.Posix, path[top.len()..path.len()]) ?? ""}") }
+    let .Some((top, rest)) = cut(path) else { return try std.path.parent_in(std.path.host_flavor(), path) }
+    if rest.is_empty() { .None } else { .Some("$top${std.path.parent_in(.Posix, rest) ?? ""}") }
 }
 
 /// Whether a whole path on this disk is this folder or below it

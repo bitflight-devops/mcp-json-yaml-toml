@@ -6,9 +6,10 @@ pub struct Supply {
     pub known: jyt.choice.Facts
     priv began: std.time.Timestamp
     priv commits: Option<jyt.commits.Commits> = .None
-    priv led: Map<str, jyt.place.Version>
-    /// By the top of each commit, why Git could not get more of its files. Nobody asks for others then
-    priv failed: Map<str, str>
+    /// By the exact version of each commit, the first one that led to it
+    priv led: Map<jyt.place.Version, jyt.place.Version>
+    /// By the same, why Git could not get more of its files. Nobody asks for others then
+    priv failed: Map<jyt.place.Version, str>
     priv next: Orders = .{}
     priv ordered: Set<jyt.choice.Fact>
 }
@@ -59,7 +60,7 @@ pub fn Order.get(o: Order, asked: std.time.Timestamp, until: std.time.Timestamp)
 pub fn Supply.take(mut s: Supply, done: Done) -> Vec<jyt.choice.Fact> needs { std.sys.Fs, std.sys.Clock } {
     for fact in done.facts {
         if fact is .Tip(version) { s.lead(version, done.result) } else if fact is .Catalog(path) | .Side(path) | .Beside(path) | .Text(path) {
-            if done.result is .Err(why) && jyt.place.commit_of(path) is .Some(top) { s.failed.insert(top, why.clone()) }
+            if done.result is .Err(why) && jyt.place.commit_of(path) is .Some(top) { s.failed.insert(jyt.place.version_of(top), why.clone()) }
             s.give_shared(fact, path, true)
         }
     }
@@ -80,23 +81,27 @@ priv fn Supply.give_tip(mut s: Supply, version: jyt.place.Version, files: Vec<st
 }
 
 priv fn Supply.lead(mut s: Supply, version: jyt.place.Version, commit: Result<jyt.commit.Commit, str>) {
-    if commit is .Ok(c) && !s.led.contains(c.top) { s.led.insert(c.top.clone(), version.clone()) }
+    if commit is .Ok(c) {
+        let exact = jyt.place.version_of(c.top)
+        if !s.led.contains(exact) { s.led.insert(exact, version.clone()) }
+    }
     s.known.give_tip(version, commit.clone())
 }
 
 priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, tried: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let .Some(commits) = s.commits else { return true }
     let .Some(commit) = s.known.commit(path) else { return true }
+    let exact = jyt.place.version_of(commit.top)
     let paths: Vec<str> = if fact is .Beside(_) { [jyt.place.under(path, name) for name in commit.names(path) if jyt.beside.counts(path, name)] } else { [path.clone()] }
     let files: Vec<Result<str, str>> = []
     let missing: Vec<str> = []
-    let lost: Option<str> = s.failed.lookup(commit.top)
+    let lost: Option<str> = s.failed.lookup(exact)
     if lost is .None && tried { lost = .Some("somebody has removed the saved file") }
     for p in paths {
-        if commits.file(commit, p) is .Some(file) { files.push(file) } else if lost is .Some(why) { files.push(.Err(why.clone())) } else { missing.push(p[commit.top.len()..p.len()].clone()) }
+        if commits.file(commit, p) is .Some(file) { files.push(file) } else if lost is .Some(why) { files.push(.Err(why.clone())) } else { missing.push(jyt.place.from_top(p)) }
     }
     if !missing.is_empty() {
-        s.order(fact, s.led.get(commit.top) ?? jyt.place.version_of(commit.top), .Some(commit.to_owned()), missing)
+        s.order(fact, s.led.get(exact) ?? exact, .Some(commit.to_owned()), missing)
         return false
     }
     match fact {

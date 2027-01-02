@@ -52,10 +52,9 @@ priv fn read_shared(text: str) -> Result<Shared, str> {
     let version = Version { repository: url.text.clone(), name: if name.is_empty() { "HEAD" } else { decoded(name) } }
     // Git reads each of these as something else than the name of a tag or a branch
     if version.name.starts_with("-") || version.name.starts_with("+") || std.bytes.of_str(" ~^:?*[\\").any({ c => std.bytes.of_str(version.name).contains(c) }) { return .Err(FORM.clone()) }
-    let top = version.top()
-    let path = under(top, decoded(inside))
+    let path = under(version.top(), decoded(inside))
     if strays(path) is .Some(where) { return .Err("its path $where") }
-    .Ok(Shared { version, path: path[top.len()..].clone() })
+    .Ok(Shared { version, path: from_top(path) })
 }
 
 pub fn Shared.address(s: Shared) -> str { "${s.version.top()}${s.path}" }
@@ -68,24 +67,29 @@ pub fn Version.is_id(v: Version) -> bool { (v.name.len() == 40 || v.name.len() =
 /// The tag or branch, as the address has it, or `HEAD`. Empty for the ID of a commit.
 pub fn Version.follows(v: Version) -> str { if v.is_id() { "" } else { escaped(v.name) } }
 
+/// The exact version of the commit whose paths start like this, which is its ID
 pub fn version_of(top: str) -> Version {
     let (repository, name) = halves(top[4..top.len() - 1].clone(), "#")
     Version { repository, name: decoded(name) }
 }
 
 /// The start of a path in a commit, up to its colon, or nothing for a path on this disk
-pub fn commit_of(path: str) -> Option<str> {
+pub fn commit_of(path: str) -> Option<str> { .Some(cut(path)?.0) }
+
+/// A path in a commit without that start, as in `Shared`
+pub fn from_top(path: str) -> str { if cut(path) is .Some((_, rest)) { rest } else { path.clone() } }
+
+priv fn cut(path: str) -> Option<(str, str)> {
     if !path.starts_with("git+") { return .None }
     let (repository, rest) = halves(path, "#")
     let (ref, _) = halves(rest, ":")
     let end = repository.len() + ref.len() + 2
-    if end > path.len() { .None } else { .Some(path[0..end].clone()) }
+    if end > path.len() { .None } else { .Some((path[0..end].clone(), path[end..path.len()].clone())) }
 }
 
 /// Where a path in a commit leads if that is out of it, as the end of a sentence, or nothing
 pub fn strays(path: str) -> Option<str> {
-    let top = commit_of(path)?
-    let inside = path[top.len()..path.len()]
+    let (_, inside) = cut(path)?
     if inside.starts_with("/") || inside == ".." || inside.starts_with("../") { .Some("does not lead to a file inside the repository") } else { .None }
 }
 

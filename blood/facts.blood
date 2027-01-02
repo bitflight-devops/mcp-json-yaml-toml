@@ -57,10 +57,10 @@ pub struct Facts {
     priv sides: Map<str, jyt.disk.Read<jyt.side.Side>>
     priv beside: Map<str, Result<jyt.beside.Beside, str>>
     priv texts: Map<str, Result<str, str>>
-    /// Where the paths of its commit start
-    priv tips: Map<jyt.place.Version, Result<str, str>>
-    /// By that start. They say what is at each path there, so nobody has to give the facts `At` of a commit
-    priv commits: Map<str, jyt.commit.Commit>
+    /// The exact version of the commit that each leads to
+    priv tips: Map<jyt.place.Version, Result<jyt.place.Version, str>>
+    /// By their exact versions. They say what is at each path there, so nobody has to give the facts `At` of a commit
+    priv commits: Map<jyt.place.Version, jyt.commit.Commit>
 }
 
 pub fn Facts.new(home: Option<str>) -> Facts { Facts { home: home.clone(), at: Map.new(), folders: Map.new(), catalogs: Map.new(), sides: Map.new(), beside: Map.new(), texts: Map.new(), tips: Map.new(), commits: Map.new() } }
@@ -81,7 +81,11 @@ pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) 
 
 pub fn Facts.give_tip(mut f: Facts, version: jyt.place.Version, move commit: Result<jyt.commit.Commit, str>) {
     match move commit {
-        .Ok(c) => { f.tips.insert(version.clone(), .Ok(c.top.clone())); f.commits.insert(c.top.clone(), move c) },
+        .Ok(c) => {
+            let exact = jyt.place.version_of(c.top)
+            f.tips.insert(version.clone(), .Ok(exact.clone()))
+            f.commits.insert(exact, move c)
+        },
         .Err(why) => f.tips.insert(version.clone(), .Err(why)),
     }
 }
@@ -105,14 +109,14 @@ fn each<T, U>(all: Vec<T>, look: (T) -> Result<U, Wants>) -> Vec<U> fails { Want
 /// The path of a shared file in its commit, or why nobody can get there
 pub fn Facts.tip(f: Facts, shared: jyt.place.Shared) -> Result<str, str> fails { Wants } {
     match f.tips.get_view(shared.version) {
-        .Some(.Ok(top)) => .Ok("$top${shared.path}"),
+        .Some(.Ok(exact)) => .Ok(jyt.place.Shared { version: exact.clone(), path: shared.path.clone() }.address()),
         .Some(.Err(why)) => .Err(why.clone()),
         .None => { fail Wants { facts: [.Tip(shared.version.clone())], files: [shared.clone()] } },
     }
 }
 
 /// The commit that has a path, or nothing for a path on this disk
-pub fn Facts.commit(f: Facts, path: str) -> Option<view jyt.commit.Commit> from { f } { f.commits.get_view(jyt.place.commit_of(path)?) }
+pub fn Facts.commit(f: Facts, path: str) -> Option<view jyt.commit.Commit> from { f } { f.commits.get_view(jyt.place.version_of(jyt.place.commit_of(path)?)) }
 
 pub fn Facts.at(f: Facts, path: str) -> There fails { Wants } {
     if f.commit(path) is .Some(commit) { return There { real: path.clone(), thing: commit.at(path) } }
