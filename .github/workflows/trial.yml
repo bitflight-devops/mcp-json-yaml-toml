@@ -1,14 +1,20 @@
-# A trial on a branch of its own: the end-to-end tests that `test.yml` runs on main only, before the merge
+# A trial on a branch of its own: does a release wait for both systems when `platform` is a called workflow?
 name: Trial
 
 on:
   push:
     branches: [claude/trial-jyt-core]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   platform:
     name: Platform Tests
-    uses: ./.github/workflows/platform.yml
+    uses: ./.github/workflows/one-fails.yml
+
+  release:
+    name: Must be skipped
+    needs: platform
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "This would have started a release"

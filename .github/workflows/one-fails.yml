@@ -1,0 +1,19 @@
+name: One of two systems fails
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  e2e:
+    name: End-to-end
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - name: Fail on one system
+        if: matrix.os == 'ubuntu-latest'
+        run: exit 1
