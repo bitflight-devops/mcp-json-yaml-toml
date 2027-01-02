@@ -67,7 +67,7 @@ priv fn top_of(folders: Vec<str>, known: Facts) -> Option<str> fails { Wants } {
 /// Where a path of a side file leads if that is not in its repository, or nothing. Git follows no link, so a
 /// file behind one would count only on this computer.
 priv fn outside(side: view jyt.side.Side, path: str, known: Facts) -> Option<str> fails { Wants } {
-    if jyt.place.commit_of(side.folder) is .Some(top) { return if jyt.place.is_in(path, top) { .None } else { .Some(jyt.place.NOT_INSIDE.clone()) } }
+    if jyt.place.commit_of(side.folder) is .Some(_) { return jyt.place.strays(path) }
     let .Some(top) = top_of(all_above(side.folder), known)? else { return .None }
     if !jyt.place.is_in(path, top) { return .Some("leads out of the repository $top, to $path") }
     let real = known.at(path)?.real.clone()

@@ -15,12 +15,16 @@ pub enum Fact {
     Beside(str)
     /// The file on this disk with the text of a web address, or of a file in a commit
     Text(str)
-    /// The commit that an address in another Git repository leads to now
-    Tip(jyt.place.Shared)
+    /// The commit that this leads to now
+    Tip(jyt.place.Version)
 }
 
-/// The choice cannot go on without these. All of them can be fetched side by side.
-pub struct Wants { pub facts: Vec<Fact> }
+/// The choice cannot go on without these facts. All of them can be fetched side by side.
+pub struct Wants {
+    pub facts: Vec<Fact>
+    /// Of each `Tip`, the files that are looked at next. Whoever gets the commit can get them in the same connection
+    pub files: Vec<jyt.place.Shared> = []
+}
 
 pub struct There {
     /// Where the path leads through all links
@@ -53,8 +57,8 @@ pub struct Facts {
     priv sides: Map<str, jyt.disk.Read<jyt.side.Side>>
     priv beside: Map<str, Result<jyt.beside.Beside, str>>
     priv texts: Map<str, Result<str, str>>
-    /// For each `Shared.at`, where the paths of its commit start
-    priv tips: Map<str, Result<str, str>>
+    /// Where the paths of its commit start
+    priv tips: Map<jyt.place.Version, Result<str, str>>
     /// By that start. They say what is at each path there, so nobody has to give the facts `At` of a commit
     priv commits: Map<str, jyt.commit.Commit>
 }
@@ -75,34 +79,37 @@ pub fn Facts.give_beside(mut f: Facts, folder: str, move files: Result<jyt.besid
 /// The file that holds the text, or why there is none
 pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) { f.texts.insert(address.clone(), move file) }
 
-/// The commit for a `Shared.at`, or why nobody can get there
-pub fn Facts.give_tip(mut f: Facts, at: str, move commit: Result<jyt.commit.Commit, str>) {
+/// Or why nobody can get there
+pub fn Facts.give_tip(mut f: Facts, version: jyt.place.Version, move commit: Result<jyt.commit.Commit, str>) {
     match move commit {
-        .Ok(c) => { f.tips.insert(at.clone(), .Ok(c.top.clone())); f.commits.insert(c.top.clone(), move c) },
-        .Err(why) => f.tips.insert(at.clone(), .Err(why)),
+        .Ok(c) => { f.tips.insert(version.clone(), .Ok(c.top.clone())); f.commits.insert(c.top.clone(), move c) },
+        .Err(why) => f.tips.insert(version.clone(), .Err(why)),
     }
 }
 
 /// What `look` finds for each of these, or else all that it lacks for any of them, so that this is fetched side by side
 fn each<T, U>(all: Vec<T>, look: (T) -> Result<U, Wants>) -> Vec<U> fails { Wants } {
     let found: Vec<U> = []
-    let lacks: Vec<Fact> = []
+    let lacks = Wants { facts: [] }
     for one in all {
         match move look(one) {
             .Ok(it) => found.push(move it),
-            .Err(wants) => { for fact in wants.facts { if !lacks.contains(fact) { lacks.push(fact.clone()) } } },
+            .Err(wants) => {
+                for fact in wants.facts { if !lacks.facts.contains(fact) { lacks.facts.push(fact.clone()) } }
+                for file in wants.files { if !lacks.files.contains(file) { lacks.files.push(file.clone()) } }
+            },
         }
     }
-    if !lacks.is_empty() { fail Wants { facts: move lacks } }
+    if !lacks.facts.is_empty() { fail lacks }
     found
 }
 
 /// The path of a shared file in its commit, or why nobody can get there
 pub fn Facts.tip(f: Facts, shared: jyt.place.Shared) -> Result<str, str> fails { Wants } {
-    match f.tips.get_view(shared.at) {
+    match f.tips.get_view(shared.version) {
         .Some(.Ok(top)) => .Ok("$top${shared.path}"),
         .Some(.Err(why)) => .Err(why.clone()),
-        .None => { fail Wants { facts: [.Tip(shared.clone())] } },
+        .None => { fail Wants { facts: [.Tip(shared.version.clone())], files: [shared.clone()] } },
     }
 }
 

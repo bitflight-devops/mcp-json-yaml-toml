@@ -2,11 +2,19 @@
 /// `git+https://host/team/orders.git#<id of the commit>:contracts/order%201.json`.
 namespace jyt.place
 
+/// What leads to a commit of another Git repository. Two texts that mean the same are equal
+@derive(std.Eq, std.Hash)
+pub struct Version {
+    /// Its address as Git takes it, such as `https://host/team/orders.git`
+    pub repository: str
+    /// A tag, a branch, or the ID of a commit, as Git takes it. `HEAD` is the default branch
+    pub name: str
+}
+
 /// A file or folder in another Git repository, as somebody wrote it down
 @derive(std.Eq)
 pub struct Shared {
-    /// The repository at a tag, a branch, or a commit, in one spelling: `git+https://host/team/orders.git#v2:`
-    pub at: str
+    pub version: Version
     /// From the top of the repository, with the escapes of an address. Empty for the top
     pub path: str
 }
@@ -15,7 +23,6 @@ priv const FORM: str = "it is not an address in the form git+https://host/team/r
 priv const SCHEME: str = "only https:// and ssh:// addresses can be used after git+. An address such as git@host:team/repository.git is written as ssh://git@host/team/repository.git"
 priv const LOGIN: str = "the address holds a login. Leave it out: Git uses the one that this computer has for the host"
 priv const QUERY: str = "the address has a question mark, and Git takes no query. In the name of a file, write it as %3F. A login belongs in the settings of Git"
-pub const NOT_INSIDE: str = "does not lead to a file inside the repository"
 
 /// Whether a text is meant as an address in another Git repository, also if it cannot be used
 pub fn is_shared(text: str) -> bool { std.text.ascii_lower_str(text).starts_with("git+") }
@@ -43,22 +50,23 @@ priv fn read_shared(text: str) -> Result<Shared, str> {
     let url = std.url.parse(repository) catch { std.Malformed { .. } => { return .Err(FORM.clone()) } }
     // SSH reads a host that starts with `-` as an option
     if url.host.is_empty() || decoded(url.host).starts_with("-") || url.path.len() < 2 { return .Err(FORM.clone()) }
-    let (version, inside) = halves(place, ":")
-    let ref = if version.is_empty() { "HEAD" } else { decoded(version) }
+    let (name, inside) = halves(place, ":")
+    let version = Version { repository: url.text.clone(), name: if name.is_empty() { "HEAD" } else { decoded(name) } }
     // Git reads each of these as something else than the name of a tag or a branch, which can have none of them
-    if ref.starts_with("-") || ref.starts_with("+") || std.bytes.of_str(" ~^:?*[\\").any({ c => std.bytes.of_str(ref).contains(c) }) { return .Err(FORM.clone()) }
-    let path = under("git+#:", decoded(inside))[6..].clone()
-    if !is_in("git+#:$path", "git+#:") { return .Err("its path $NOT_INSIDE") }
-    .Ok(Shared { at: "git+${url.text}#${escaped(ref)}:", path })
+    if version.name.starts_with("-") || version.name.starts_with("+") || std.bytes.of_str(" ~^:?*[\\").any({ c => std.bytes.of_str(version.name).contains(c) }) { return .Err(FORM.clone()) }
+    let top = version.top()
+    let path = under(top, decoded(inside))
+    if strays(path) is .Some(where) { return .Err("its path $where") }
+    .Ok(Shared { version, path: path[top.len()..].clone() })
 }
 
-pub fn Shared.address(s: Shared) -> str { "${s.at}${s.path}" }
+pub fn Shared.address(s: Shared) -> str { "${s.version.top()}${s.path}" }
+
+/// Where the addresses of all its files start
+pub fn Version.top(v: Version) -> str { "git+${v.repository}#${escaped(v.name)}:" }
 
 /// The tag or branch, as the address has it, or `HEAD`. Empty for the ID of a commit, which stays the same.
-pub fn Shared.follows(s: Shared) -> str {
-    let (_, ref) = halves(s.at[0..s.at.len() - 1].clone(), "#")
-    if (ref.len() == 40 || ref.len() == 64) && std.enc.is_lower_hex(ref) { "" } else { ref }
-}
+pub fn Version.follows(v: Version) -> str { if (v.name.len() == 40 || v.name.len() == 64) && std.enc.is_lower_hex(v.name) { "" } else { escaped(v.name) } }
 
 /// The start of a path in a commit, up to its colon, or nothing for a path on this disk
 pub fn commit_of(path: str) -> Option<str> {
@@ -67,6 +75,13 @@ pub fn commit_of(path: str) -> Option<str> {
     let (ref, _) = halves(rest, ":")
     let end = repository.len() + ref.len() + 2
     if end > path.len() { .None } else { .Some(path[0..end].clone()) }
+}
+
+/// Where a path in a commit leads if that is out of it, as the end of a sentence, or nothing
+pub fn strays(path: str) -> Option<str> {
+    let top = commit_of(path)?
+    let inside = path[top.len()..path.len()]
+    if inside.starts_with("/") || inside == ".." || inside.starts_with("../") { .Some("does not lead to a file inside the repository") } else { .None }
 }
 
 /// What is before and behind the first `mark`, or the text and nothing

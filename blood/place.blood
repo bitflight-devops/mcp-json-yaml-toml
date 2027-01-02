@@ -24,7 +24,6 @@ priv const PART: str = "it names a part of a schema, and only a whole schema can
 /// A path starts in `folder`, and `meant` says which one it is. From a folder in a commit, no address leads to this
 /// computer, and no path out of the repository.
 pub fn read(text: str, folder: str, meant: (Written) -> str fails E) -> Place fails { Unclear, E } {
-    let top = commit_of(folder)
     if is_shared(text) {
         let found = shared(text)?
         if found.path.is_empty() { fail Unclear { why: FORM.clone(), text: text.clone() } }
@@ -35,13 +34,13 @@ pub fn read(text: str, folder: str, meant: (Written) -> str fails E) -> Place fa
         let whole = without_part(url.text) catch { Unclear { why, .. } => { fail Unclear { why, text: text.clone() } } }
         if url.scheme == "http" || url.scheme == "https" { return .Web(whole.clone()) }
         if url.scheme == "file" {
-            if top is .Some(_) { fail Unclear { why: "a catalog in another repository names a file on this computer. In its place, it can name a file of its own repository, with a path", text: text.clone() } }
+            if commit_of(folder) is .Some(_) { fail Unclear { why: "a catalog in another repository names a file on this computer. In its place, it can name a file of its own repository, with a path", text: text.clone() } }
             return .File(path_of(url))
         }
         return .Name(whole.clone())
     }
     let path = meant(written(folder, without_part(text)?))?
-    if top is .Some(t) && !is_in(path, t) { fail Unclear { why: "its path $NOT_INSIDE", text: text.clone() } }
+    if strays(path) is .Some(where) { fail Unclear { why: "its path $where", text: text.clone() } }
     .File(path)
 }
 
@@ -65,15 +64,8 @@ pub fn above(path: str) -> Option<str> {
     if path == top { .None } else { .Some("$top${std.path.parent_in(.Posix, path[top.len()..path.len()]) ?? ""}") }
 }
 
-/// Whether a path is this folder or below it. Both are whole.
-pub fn is_in(path: str, folder: str) -> bool {
-    if path == folder { return true }
-    let .Some(top) = commit_of(folder) else { return std.path.is_under_in(std.path.host_flavor(), path, folder) }
-    if !path.starts_with(top) { return false }
-    let inside = path[top.len()..path.len()]
-    if inside.starts_with("/") || inside == ".." || inside.starts_with("../") { return false }
-    folder == top || path.starts_with("$folder/")
-}
+/// Whether a whole path on this disk is this folder or below it
+pub fn is_in(path: str, folder: str) -> bool { path == folder || std.path.is_under_in(std.path.host_flavor(), path, folder) }
 
 /// The URL of a file, or the other address
 pub fn Place.address(p: Place) -> str {

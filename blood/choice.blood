@@ -64,7 +64,7 @@ priv fn Meant.followed(m: Meant, known: Facts) -> Meant fails { Wants } {
     let out = m.clone()
     if m.place is .Ok(.Shared(shared)) {
         match known.tip(shared)? {
-            .Ok(path) => { out.place = .Ok(.File(path.clone())); out.schema.address = path.clone(); out.schema.follows = shared.follows() },
+            .Ok(path) => { out.place = .Ok(.File(path.clone())); out.schema.address = path.clone(); out.schema.follows = shared.version.follows() },
             .Err(why) => { out.place = .Err(why.clone()) },
         }
     }
