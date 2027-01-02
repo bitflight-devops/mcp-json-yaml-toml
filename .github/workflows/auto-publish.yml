@@ -85,11 +85,11 @@ jobs:
         if: steps.version.outputs.tag
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          # This wheel runs on any system. hatch_build.py is a hook that would put jyt-core into it if
+          # an earlier run kept that for this commit
+          HATCH_BUILD_NO_HOOKS: "true"
         run: |
           git tag "$TAG"
-          # This wheel runs on any system. Without a branch, hatch_build.py would put jyt-core into it
-          # if an earlier run kept that for this commit
-          git switch --quiet --create release
           uv build --wheel
 
       - name: Keep the package

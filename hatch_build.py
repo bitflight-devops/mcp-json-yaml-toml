@@ -1,8 +1,8 @@
 """Builds the package with hatchling, and puts ``jyt-core`` into the wheel.
 
-``scripts/build_core.sh`` leaves the program in the source. prek and pre-commit build a commit hook
-from the commit of a release, whose source does not have it. For them, a release keeps the program in
-the repository, as the one file of the commit ``refs/jyt-core/<commit of the release>/<system>``.
+``scripts/build_core.sh`` leaves the program in the source. The source of a release does not have it,
+and prek, pre-commit, and ``uvx --from git+…`` build from that. For them, a release keeps the program
+in the repository, as the one file of the commit ``refs/jyt-core/<commit of the release>/<system>``.
 
 A wheel with the program is only for the kind of system that the program is for. Without the program,
 the wheel is pure Python and runs everywhere, so building the package never needs Blood.
@@ -106,25 +106,25 @@ def find_kept(root: Path) -> list[Path]:
     """Get the program that the release of this commit keeps for this system.
 
     Raises:
-        SystemExit: If nothing answers. The runner then builds the hook again next time. It would
-            keep a package without the program, which checks no file.
+        SystemExit: If nothing answers, and no branch is checked out. A runner then builds the hook
+            again next time. It would keep a package without the program, which checks no file.
     """
     try:
         head = ask_git(root, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
     except OSError:
         return []
     commit, branch = head.decode().split()
-    # A runner checks out a commit. On a branch, a person works on the source
-    if branch != "HEAD":
-        return []
+    # prek, pre-commit, and pip check out a commit. On a branch, a person works on the source, and
+    # their `origin` can ask for a login. uv makes a branch too, and its `origin` is its cache
+    on_branch = branch != "HEAD"
     # A company can have a copy of the repository, and block GitHub
-    for remote in ("origin", PROJECT):
+    for remote in (PROJECT,) if on_branch else ("origin", PROJECT):
         try:
             if programs := fetch_program(root, remote, commit):
                 return programs
         except OSError as error:
             print(error, file=sys.stderr)
-            if remote == PROJECT:
+            if remote == PROJECT and not on_branch:
                 msg = (
                     f"The build could not ask {PROJECT} for the jyt-core of this commit. On a "
                     "branch, such as after `git switch --create try`, it goes on without an answer."

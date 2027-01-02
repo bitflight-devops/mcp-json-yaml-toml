@@ -230,6 +230,20 @@ def test_package_when_pip_installs_it_from_a_release_then_the_program_can_run(
     assert os.access(program, os.X_OK)
 
 
+def test_package_when_uv_installs_it_from_a_git_address_then_has_the_program(
+    project: Path, system: str, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    there = tmp_path / "there"
+
+    settings = ("--offline", "--no-deps", "--python", sys.executable, "--target", there)
+    address = f"git+{project.as_uri()}@v7.9.0"
+    result = run(project, UV, "pip", "install", *settings, address)
+
+    assert result.returncode == 0, result.stderr
+    assert (there / in_package(system)).read_bytes() == STARTS[system]
+
+
 def test_package_when_the_source_has_a_program_then_asks_for_no_other(
     project: Path, system: str
 ) -> None:
@@ -400,6 +414,19 @@ def test_package_when_a_person_builds_their_branch_then_needs_no_answer(
     git(source, "switch", "-q", "-c", "work")
     project.rename(project.with_name("moved"))
 
+    assert built_program(project, source) is None
+
+
+def test_package_when_a_person_builds_their_branch_then_asks_only_this_project(
+    project: Path, tmp_path: Path
+) -> None:
+    copy = tmp_path / "copy"
+    git(tmp_path, "clone", "-q", "--mirror", project.as_uri(), str(copy))
+    publish(copy, *STARTS)
+    source = clone(copy, "v7.9.0")
+    git(source, "switch", "-q", "-c", "work")
+
+    # The server of a person can ask for a login, so its answer must not count
     assert built_program(project, source) is None
 
 
