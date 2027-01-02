@@ -28,7 +28,7 @@ prek update --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
 pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
 ```
 
-Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build asks for it with Git, first in the repository that `repo` names, and then in this repository on GitHub. Each has 30 seconds to answer and 10 minutes to send the program. If neither sends it, the build stops with an error, unless GitHub answers that it has none. After an error, the runner builds the hook again at the next commit. Whoever can write to the repository that `jyt-core` comes from can replace it there, also if your `rev` is a commit ID.
+Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build asks for it with Git, first in the repository that `repo` names, and then in this repository on GitHub. If neither repository sends the program, the build stops with an error, unless GitHub answers that it has none. After an error, the runner builds the hook again at the next commit. Whoever can write to the repository that `jyt-core` comes from can replace it there, also if your `rev` is a commit ID.
 
 If your network blocks github.com, `repo` can name a copy of this repository. The copy has `jyt-core` if you made it with `git clone --mirror`. A plain `git clone` leaves it out.
 

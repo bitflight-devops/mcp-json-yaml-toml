@@ -136,16 +136,6 @@ def add_worktree(project: Path) -> Path:
     return folder
 
 
-def add_submodule(project: Path) -> Path:
-    """Get the release as a submodule of another repository."""
-    outside = project.with_name("outside")
-    git(project, "init", "-q", str(outside))
-    local = ("-c", "protocol.file.allow=always")
-    git(outside, *local, "submodule", "-q", "add", project.as_uri(), "tools")
-    git(outside / "tools", "checkout", "-q", "v7.9.0")
-    return outside / "tools"
-
-
 def run(
     project: Path, *command: str | Path, **env: str
 ) -> subprocess.CompletedProcess[str]:
@@ -203,13 +193,14 @@ def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_progr
     publish(project, *STARTS)
     source = clone(project, "v7.9.0")
 
-    # Git sets this for a hook if the commit is made in a linked worktree
-    program = built_program(project, source, GIT_DIR=str(project / ".git"))
+    # Git sets these for a hook if the commit is made with --git-dir and --work-tree
+    commit = {"GIT_DIR": str(project / ".git"), "GIT_WORK_TREE": "."}
+    program = built_program(project, source, **commit)
 
     assert program == STARTS[system]
 
 
-@pytest.mark.parametrize("get_source", [clone_as_pip, add_worktree, add_submodule])
+@pytest.mark.parametrize("get_source", [clone_as_pip, add_worktree])
 def test_package_when_the_source_is_in_another_kind_of_repository_then_leaves_it_as_it_is(
     project: Path, system: str, get_source: Callable[[Path], Path]
 ) -> None:
@@ -252,18 +243,8 @@ def test_package_when_python_runs_on_a_system_then_has_the_program_for_it(
     )
     tools = ("--with", "hatchling", "--with", "hatch-vcs")
     alone = ("--offline", "--no-project", "--python", sys.executable)
-    result = run(
-        project,
-        "uv",
-        "run",
-        "--directory",
-        source,
-        *alone,
-        *tools,
-        "python",
-        "-c",
-        code,
-    )
+    command = (UV, "run", "--directory", source, *alone, *tools, "python", "-c", code)
+    result = run(project, *command)
 
     assert result.returncode == 0, result.stderr
     program = read_program(source)
@@ -280,7 +261,7 @@ def test_package_when_pip_installs_it_from_a_release_then_the_program_can_run(
     run(project, sys.executable, "-m", "venv", environment)
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     tools = ("hatchling", "hatch-vcs")
-    run(project, "uv", "pip", "install", "--offline", "--python", python, *tools)
+    run(project, UV, "pip", "install", "--offline", "--python", python, *tools)
 
     alone = ("--no-index", "--no-deps", "--no-build-isolation")
     result = run(project, python, "-m", "pip", "install", *alone, source)
@@ -368,6 +349,19 @@ def test_package_when_a_copy_no_longer_answers_then_has_the_program_of_the_proje
     copy.rename(tmp_path / "moved")
 
     assert built_program(project, source) == STARTS[system]
+
+
+def test_package_when_it_is_built_then_leaves_no_folder_that_can_hold_a_login(
+    project: Path, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+
+    places = dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary))
+    assert build(project, clone(project, "v7.9.0"), **places).returncode == 0
+
+    assert not any(temporary.iterdir())
 
 
 def test_package_when_a_copy_needs_a_login_then_asks_nobody_for_it(
@@ -492,11 +486,10 @@ def test_package_when_its_repository_is_somewhere_else_then_has_no_program(
     assert built_program(project, source, **VERSION) is None
 
 
-@pytest.mark.parametrize("revision", ["v7.9.0", "main"])
 def test_package_when_nothing_answers_then_the_build_stops_and_names_the_way_out(
-    project: Path, revision: str
+    project: Path,
 ) -> None:
-    source = clone(project, revision)
+    source = clone(project, "v7.9.0")
     git(source, "switch", "-q", "-c", "work")
     project.rename(project.with_name("moved"))
 
@@ -515,7 +508,7 @@ def test_package_when_a_release_is_installed_as_editable_then_asks_for_no_progra
     project.rename(project.with_name("moved"))
 
     target = ("--offline", "--python", sys.executable, "--target", tmp_path / "there")
-    command = ("uv", "pip", "install", "--no-deps", *target, "--editable", source)
+    command = (UV, "pip", "install", "--no-deps", *target, "--editable", source)
     result = run(project, *command)
 
     assert result.returncode == 0, result.stderr

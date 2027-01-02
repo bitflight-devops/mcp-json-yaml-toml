@@ -91,13 +91,13 @@ def fetch_program(address: str, commit: str) -> Path | None:
     folder = TemporaryDirectory(ignore_cleanup_errors=True)
     atexit.register(folder.cleanup)
     kept = Path(folder.name)
-    ask_git(kept, "init", "--quiet", "--bare")
+    ask_git(kept, "init")
     ask_git(kept, "remote", "add", "kept", address)
     # Git before 2.28 refuses the filter without this
     ask_git(kept, "config", "extensions.partialClone", "kept")
     # Only the names. `cat-file` gets the one file. At 50 kbit/s, they took 8 and 210 seconds
     wanted = ("--filter=blob:none", "kept", f"refs/jyt-core/{commit}/*:refs/kept/*")
-    ask_git(kept, "fetch", "--quiet", "--no-tags", *wanted, limit=30)
+    ask_git(kept, "fetch", "--no-tags", *wanted, limit=30)
     for ref in ask_git(kept, "for-each-ref", "--format=%(refname)").decode().split():
         if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
             name = ask_git(kept, "ls-tree", "--name-only", ref).decode().strip()
@@ -139,9 +139,8 @@ class CoreHook(BuildHookInterface):
         """Change what the wheel holds, and its tag."""
         if version == "editable":
             return
-        root = Path(self.root)
-        built = (root / "packages" / BINARIES).glob("jyt-core*")
-        if program := next(built, None) or find_kept(root / ".git"):
+        built = Path(self.root, "packages", BINARIES).glob("jyt-core*")
+        if program := next(built, None) or find_kept(Path(self.root, ".git")):
             build_data["pure_python"] = False
             build_data["tag"] = f"py3-none-{find_platform(program)}"
             build_data["force_include"][str(program)] = f"{BINARIES}/{program.name}"
