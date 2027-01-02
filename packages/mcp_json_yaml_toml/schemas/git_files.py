@@ -83,8 +83,8 @@ ASKS_AGAIN = (
     'action="refresh", or after a minute)'
 )
 TOOK_TOO_LONG = (
-    f"the Git server took too long {ASKS_AGAIN}. If only a check after an edit was too "
-    "slow, validate asks again at once"
+    f"the Git server took too long {ASKS_AGAIN}. If only an outline or a check after an "
+    "edit was too slow, validate asks again at once"
 )
 
 # A release arrives within this time. A refresh takes about a second
