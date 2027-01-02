@@ -204,6 +204,32 @@ def test_validate_when_links_take_too_long_then_answers_and_the_next_call_goes_o
         assert "the time for a check was over" in result["schema_message"]
 
 
+def test_validate_when_each_linked_schema_links_to_more_then_the_downloads_end(
+    server: SchemaServer,
+    validate: Callable[..., dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(file_check, "MAX_LINKED", 10)
+    server.schemas = {
+        f"/{number}.json": {
+            "properties": {
+                "a": {"$ref": f"/{2 * number}.json"},
+                "b": {"$ref": f"/{2 * number + 1}.json"},
+            }
+        }
+        for number in range(1, 200)
+    }
+    schema = {"$ref": server.address("/1.json")}
+
+    for _ in "first", "again":
+        result = validate(schema, {"a": {"a": {"a": {"a": {"a": 1}}}}})
+
+        assert result["schema_check"] == "not checked"
+        assert "a check uses at most 10 linked schemas" in result["schema_message"]
+        # The saved ones count too, or each check would go on where the last one ended
+        assert len(server.asked) == 10
+
+
 def test_validate_when_the_cache_cannot_be_written_then_uses_every_linked_schema(
     tmp_path: Path, server: SchemaServer, validate: Callable[..., dict[str, Any]]
 ) -> None:

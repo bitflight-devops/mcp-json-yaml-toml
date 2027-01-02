@@ -52,6 +52,10 @@ ANSWER_SECONDS = 10
 # Each download mostly waits for its server
 MAX_DOWNLOADS = 16
 
+# Linked schemas of one check. The schema for templates of Azure leads to about 2,800. In
+# one that leads to ever more, this ends the requests
+MAX_LINKED = 5000
+
 # A side file can have a mistake in every entry
 MAX_FAULTS = 10
 
@@ -260,8 +264,12 @@ def learn(
         if not report.needs:
             known.report = report
             return
+        left = max(0, MAX_LINKED - len(known.linked))
         known.linked |= fetch_links(
-            report.needs, schema_manager, deadline - ANSWER_SECONDS
+            report.needs[:left], schema_manager, deadline - ANSWER_SECONDS
+        )
+        known.linked |= dict.fromkeys(
+            report.needs[left:], f"a check uses at most {MAX_LINKED:,} linked schemas"
         )
 
 
