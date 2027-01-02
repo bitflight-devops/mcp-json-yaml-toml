@@ -111,10 +111,10 @@ An address leads to a file if the schema in it has the address as its `$id`, or 
 
 #### Mistakes in a schema
 
-If the server cannot use a schema, such as one with `"type": "objekt"`, the file is `not checked`, and `schema_message` says why. It does not look for other mistakes in a schema. A misspelled rule, such as `requird`, checks nothing, so a file can be `valid` without it. Tools for the author of a schema find such mistakes:
+If a schema breaks the JSON Schema standard, such as with `"type": "objekt"`, the file is `not checked`, and `schema_message` says what is wrong. How to write a schema is up to its author. The standard allows words that it does not know, so the server says nothing about a misspelled rule such as `requird`.
 
-- [`jsonschema lint --only unknown_keywords_prefix schema.json`](https://github.com/sourcemeta/jsonschema/blob/main/docs/lint.markdown) of Sourcemeta names each word that is not a rule of JSON Schema. Some of them are harmless additions for editors.
-- The pre-commit hook [`check-metaschema`](https://github.com/python-jsonschema/check-jsonschema/blob/main/docs/precommit_usage.rst) of check-jsonschema finds wrong values in each commit, but no misspelled rules.
+- [Getting started step by step](https://json-schema.org/learn/getting-started-step-by-step) of the JSON Schema project shows people and agents how to write a schema.
+- [`jsonschema lint --only unknown_keywords_prefix schema.json`](https://github.com/sourcemeta/jsonschema/blob/main/docs/lint.markdown) of Sourcemeta names each word that is not a rule of the standard. Some of them are harmless additions for editors.
 
 ### Schemas in other repositories
 
