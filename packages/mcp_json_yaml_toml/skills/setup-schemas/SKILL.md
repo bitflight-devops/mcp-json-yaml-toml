@@ -12,13 +12,13 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
 
 1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the implied one is for another tool. On a rerun, keep the schema associations that work.
 
-2. **Find** a schema for each listed file: one in the project, one in another repository of the team, one from the action `find`, or one from the tool's documentation. `find` with only the file's path lists the schemas that fit it. With the name of a tool or format as `schema_name`, it searches all that the server knows. To read one, call `data` with `data_type` `schema` and its URL as `schema_url`. For files that the team's projects share, ask the user which repository has the schemas, and which tag or branch to follow. Try a schema with `validate` and `schema_url`, as a web address, an absolute path, or `git+https://<host>/<repository>.git#<tag or branch>:<path of the schema>`. If there is none, such as for a format of the project itself, offer to write one.
+2. **Find** a schema for each listed file: one in the project, one in another repository of the team, one from the action `find`, or one from the tool's documentation. `find` with only the file's path lists the schemas that fit it. With the name of a tool or format as `schema_name`, it searches all that the server knows. To read one, call `data` with `data_type` `schema` and its URL as `schema_url`. For files that the team's projects share, ask the user which repository has the schemas, and which tag or branch to follow. Try a schema with `validate` and `schema_url`, as a web address, an absolute path, or `git+https://<host>/<repository>.git#<tag or branch>:<path of the schema>`. If there is none, such as for a format of the project itself, plan to write one.
 
 3. **Confirm.** Show the user a table of the listed files: the schema you recommend or would write, where it would go, and how many errors `validate` gives with one that exists. Ask whether to write it as shown or to change something, and wait for the answer.
 
 4. **Give** each file its schema.
 
-   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects share it, save it in the `.schemas` folder of the repository that holds their schemas instead, with an entry in the `catalog.json` there.
+   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects share it, save it in the `.schemas` folder of the repository that holds their schemas instead, with an entry in the `catalog.json` there. Keep it in one file, because the server looks for a linked schema only on the web.
 
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
@@ -55,7 +55,7 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
    }
    ```
 
-   Each project that shares a schema needs this `extends`. Tell the user which ones you did not connect. A push to the other repository can change the check of all of them, so first ask the user to confirm the repository and the branch or tag. If the projects name a tag that never moves, such as `v2.1.0`, make a new tag and name it in `catalog`. After the push, call the action `refresh`, because the server can otherwise take an hour to see it.
+   Before you push a schema to that repository, `validate` the file with the path of the schema as `schema_url`, and ask the user, because other projects can follow the same tag or branch. After the push, name in `catalog` a tag, branch or commit that has the schema, and call the action `refresh`, because the server can otherwise take an hour to see it.
 
    If files have no schema and get the implied one of another tool, turn implied schemas off for them in the same `.schemas/config.json`. `explicitOnly` has globs like `fileMatch`:
 
