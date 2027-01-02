@@ -140,8 +140,14 @@ priv fn receive(move program: Program, mut room: std.bytes.Bytes, wait: u64) -> 
     match move program {
         .Runs { child } => {
             let c = move child
-            // It goes on if the time is up, or if the caller was cancelled
-            let goes_on = try { c.read_stdout_within(mut room, wait)? > 0 } catch { std.sys.IoError { kind, .. } => kind is .TimedOut || kind == .Other { code: std.os.EINTR } }
+            let goes_on = try { c.read_stdout_within(mut room, wait)? > 0 } catch {
+                std.sys.IoError { kind, .. } => {
+                    // The time is up, or the caller was cancelled
+                    if kind is .TimedOut || kind == (.Other { code: std.os.EINTR }) { return .Runs { child: move c } }
+                    (move c).abort()
+                    return .Ended { why: "the answers of the program that downloads could not be read" }
+                }
+            }
             if goes_on { return .Runs { child: move c } }
             (move c).abort()
             .Ended { why: "the program that downloads ended too early" }

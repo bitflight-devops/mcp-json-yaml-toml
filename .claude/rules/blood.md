@@ -4,7 +4,11 @@ paths:
   - "hatch_build.py"
   - "scripts/*.sh"
   - "packages/mcp_json_yaml_toml/backends/core.py"
+  - "packages/mcp_json_yaml_toml/certificates.py"
   - "packages/mcp_json_yaml_toml/fetch.py"
+  - "packages/mcp_json_yaml_toml/openssl.py"
+  - "packages/mcp_json_yaml_toml/systems/**"
+  - "packages/mcp_json_yaml_toml/tests/test_fetch.py"
   - "packages/mcp_json_yaml_toml/tests/test_outline.py"
 ---
 
@@ -39,7 +43,8 @@ An outline never compares numbers as floats, and lists a value as it stands in t
 Code that needs a file from the web asks the service `Web` in `web.blood`. `Web.Helper` gets it from a program, whose command it is given. `fetch.py` is written to be that program, because the HTTPS of Blood ignores the proxy settings. `Web.Canned` holds the files of a test. The head of `web.blood` says what a caller has to know, and both layers keep to it. How many downloads run at once, and that another program makes them, stays behind `Web`, so that a layer in Blood can take its place.
 
 - The reason for a failed download never quotes the address, because it can hold a login.
-- `fetch.py` imports nothing that it does not need, because a caller waits for its start. The rules for certificates are in `certificates.py`, which `downloads.py` uses too.
+- `fetch.py` imports nothing that it does not need, because a caller waits for its start. `Trust` in `certificates.py` opens its connections, and those of `downloads.py`.
+- What OpenSSL trusts on every system is in `openssl.py`. What only one system has is in its file in `systems/`. `system` in `systems/current.py` is the file of this computer, so that the code for downloads never asks which system it is.
 - `web_tests.blood` tests the pipe to a program of a few lines, and `test_fetch.py` tests `fetch.py` against a server on this computer.
 
 ## Memory

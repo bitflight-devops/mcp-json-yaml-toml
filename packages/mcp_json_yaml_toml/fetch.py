@@ -23,11 +23,10 @@ import httpx2
 
 from mcp_json_yaml_toml.certificates import (
     RefusedError,
+    Trust,
     UntrustedError,
     find_refusal,
-    open_with_trust,
     proxies_with_tls,
-    trusting_context,
 )
 
 if TYPE_CHECKING:
@@ -55,8 +54,9 @@ class Downloads:
 
     def __init__(self) -> None:
         """Start without a client."""
+        self.trust = Trust()
         self.lock = threading.Lock()
-        self.clients: dict[type[ssl.SSLContext], httpx2.Client] = {}
+        self.clients: dict[ssl.SSLContext, httpx2.Client] = {}
 
     def fetch(self, address: str, end: float) -> tuple[int, bytes]:
         """Download a file until its time is up, or say why there is none.
@@ -64,7 +64,8 @@ class Downloads:
         The reason never quotes the address, which can hold a login.
         """
 
-        def fetch_with(client: httpx2.Client) -> tuple[int, bytes]:
+        def fetch_with(context: ssl.SSLContext) -> tuple[int, bytes]:
+            client = self.client(context)
             try:
                 return fetch_once(client, address, end)
             except (httpx2.ReadError, httpx2.RemoteProtocolError):
@@ -72,7 +73,7 @@ class Downloads:
                 return fetch_once(client, address, end)
 
         try:
-            return open_with_trust(fetch_with, self.client)
+            return self.trust.open(fetch_with)
         except (httpx2.InvalidURL, httpx2.UnsupportedProtocol, UnicodeError):
             problem = "the web address, or one that it redirects to, is not valid"
         except ProxySettingsError:
@@ -84,9 +85,7 @@ class Downloads:
         except httpx2.DecodingError:
             problem = "the server sent a compressed file that cannot be read"
         except httpx2.ProtocolError as error:
-            problem = str(error)
-            if not problem.startswith(QUOTES_NOTHING):
-                problem = "the server sent an answer that is not valid HTTP"
+            problem = reason_without_quotes(error)
         except (httpx2.NetworkError, httpx2.TooManyRedirects, UntrustedError) as error:
             # Words of the system or of certificates.py, which name no more than a host
             problem = str(error)
@@ -95,12 +94,22 @@ class Downloads:
             problem = "the download failed for a reason that is not known"
         return 0, problem.encode()
 
-    def client(self, way: type[ssl.SSLContext]) -> httpx2.Client:
-        """Give the client that checks certificates in this way."""
+    def client(self, context: ssl.SSLContext) -> httpx2.Client:
+        """Give the client that checks certificates with this context."""
         with self.lock:
-            if way not in self.clients:
-                self.clients[way] = make_client(trusting_context(way))
-            return self.clients[way]
+            if context not in self.clients:
+                self.clients[context] = make_client(context)
+            return self.clients[context]
+
+
+def reason_without_quotes(error: httpx2.ProtocolError) -> str:
+    """Say what was wrong with a request or an answer, without a part of either."""
+    if isinstance(error, httpx2.LocalProtocolError):
+        return "the program that downloads made a request that cannot be sent"
+    reason = str(error)
+    if reason.startswith(QUOTES_NOTHING):
+        return reason
+    return "the server sent an answer that cannot be used"
 
 
 def make_client(context: ssl.SSLContext) -> httpx2.Client:
