@@ -17,8 +17,8 @@ pub fn look(address: str) -> Option<Result<str, str>> needs { std.sys.Fs, std.sy
 }
 
 /// Saves what came of a download, and says what counts now. A copy that is older than a day still counts
-/// if the download failed.
-pub fn keep(address: str, move body: Result<std.bytes.Bytes, str>) -> Result<str, str> needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+/// if the download failed. `asked` is when somebody asked for it.
+pub fn keep(address: str, move body: Result<std.bytes.Bytes, str>, asked: std.time.Timestamp) -> Result<str, str> needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let .Some(path) = path_of(address) else { return .Err(if body is .Err(why) { why.clone() } else { jyt.saved.NO_FOLDER.clone() }) }
     let why = match move body {
         .Err(why) => why,
@@ -32,7 +32,7 @@ pub fn keep(address: str, move body: Result<std.bytes.Bytes, str>) -> Result<str
             "it cannot be saved as $path"
         },
     }
-    jyt.saved.remember_failure(path, why)
+    jyt.saved.remember_failure(path, why, asked)
     if jyt.saved.age(path) is .Some(_) { .Ok(path) } else { .Err(why) }
 }
 

@@ -12,13 +12,14 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
     // The files that wait for a fact, and for how many facts each file waits
     let open: Map<jyt.choice.Fact, Vec<u64>> = Map.new()
     let lacks: Vec<u64> = [0 for _ in subjects]
-    // What Git gets runs beside this. Each task takes one order, and gives back what came of it
-    let orders: std.sync.Channel<jyt.supply.Order> = std.sync.Channel.unbounded()
+    // What Git gets runs beside this. Each task takes one order, with the time when somebody asked, and gives back what
+    // came of it
+    let orders: std.sync.Channel<(jyt.supply.Order, std.time.Timestamp)> = std.sync.Channel.unbounded()
     let done: std.sync.Channel<jyt.supply.Done> = std.sync.Channel.unbounded()
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        // The addresses without an answer, and how many tasks still run
-        let asked: Set<str> = Set.new()
+        // Since when each address has no answer, and how many tasks still run
+        let asked: Map<str, std.time.Timestamp> = Map.new()
         let running: u64 = 0
         loop {
             loop {
@@ -30,23 +31,23 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
             }
             if open.is_empty() { break }
             let next = supply.orders()
+            let now = std.sys.Clock.wall()
             if !next.web.is_empty() { jyt.web.Web.ask(next.web) }
-            for address in next.web { asked.insert(address.clone()) }
+            for address in next.web { asked.insert(address.clone(), now) }
             for order in next.git {
-                let _ = orders.try_send(order.clone())
+                let _ = orders.try_send((order.clone(), now))
                 running += 1
-                tasks.push_linear(fork { if orders.try_recv() is .Ok(order) { let _ = done.try_send(order.get(until)) } })
+                tasks.push_linear(fork { if orders.try_recv() is .Ok((order, since)) { let _ = done.try_send(order.get(since, until)) } })
             }
             let facts: Vec<jyt.choice.Fact> = []
             if !asked.is_empty() {
-                let now = std.sys.Clock.wall()
                 let turn = if running == 0 { until } else { std.time.add(now, std.time.millis(TURN)) ?? until }
                 let answers: Vec<jyt.web.Answer> = []
                 match jyt.web.Web.next(turn) {
                     .Some(answer) => answers.push(answer),
-                    .None => if running == 0 || std.time.between(now, until).ns <= 0 { for address in asked.items_view() { answers.push(.{ address: address.clone(), body: .Err("it took too long") }) } },
+                    .None => if running == 0 || std.time.between(now, until).ns <= 0 { for address in asked.keys_view() { answers.push(.{ address: address.clone(), body: .Err("it took too long") }) } },
                 }
-                for answer in answers { asked.remove(answer.address); facts.push(supply.take_download(answer)) }
+                for answer in answers { if asked.remove(answer.address) is .Some(since) { facts.push(supply.take_download(answer, since)) } }
             }
             if running > 0 && done.recv_timeout(if asked.is_empty() { std.u64.MAX } else { 0 }) is .Ok(d) { running -= 1; facts.append_move(supply.take(d)) }
             for fact in facts { for i in open.take_or(fact, []) { lacks[i] -= 1; if lacks[i] == 0 { ready.push(i) } } }

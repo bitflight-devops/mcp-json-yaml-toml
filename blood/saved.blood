@@ -1,8 +1,10 @@
 /// The files that this program saves for all processes of this user, and how long a failure counts.
 namespace jyt.saved
 
-/// A server that does not answer costs each new process its whole wait, so a failure counts too
+/// A server that does not answer costs each new process its whole wait, so such a failure counts too
 priv const A_MINUTE: i64 = 60
+/// In nanoseconds. To ask again after a try that took no longer costs little, and what was missing can be there now
+priv const QUICK: i64 = 2_000_000_000
 
 /// Why nothing can be saved without the folder
 pub const NO_FOLDER: str = "it cannot be saved, because no home folder is known"
@@ -30,7 +32,7 @@ pub fn write(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Clock }
     } catch { std.sys.IoError { .. } | std.NotFound { .. } => false }
 }
 
-/// Why nobody could get what belongs into this file, if the last try was less than a minute ago
+/// Why nobody could get what belongs into this file, if the last slow try was less than a minute ago
 pub fn failure(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     let ago = age(failure_of(path))?
     if ago >= A_MINUTE { return .None }
@@ -38,7 +40,10 @@ pub fn failure(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
     .Some("$why ($ago seconds ago, and the next try is a minute after that one)")
 }
 
-/// If that cannot be saved either, the next process asks again.
-pub fn remember_failure(path: str, why: str) needs { std.sys.Fs, std.sys.Clock } { let _ = write(failure_of(path), std.bytes.of_str(why)) }
+/// `asked` is when somebody asked for it. After a quick failure, and if this cannot be saved either, the next process
+/// asks again.
+pub fn remember_failure(path: str, why: str, asked: std.time.Timestamp) needs { std.sys.Fs, std.sys.Clock } {
+    if std.time.between(asked, std.sys.Clock.wall()).ns > QUICK { let _ = write(failure_of(path), std.bytes.of_str(why)) }
+}
 
 priv fn failure_of(path: str) -> str { "$path.failed" }

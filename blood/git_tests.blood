@@ -65,6 +65,15 @@ priv fn Bed.orders(b: Bed, schema: str = "order.json") -> str needs { std.sys.Pr
 /// Searches for the schema of `x.json` in the project
 priv fn Bed.check(b: Bed, wait: i64 = 30) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } { search(["${b.top}/p/x.json"], .{ wait })? }
 
+/// One call in which each look at the clock is 3 seconds after the one before
+priv fn slowly(paths: Vec<str>) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } {
+    std.sys.Clock.Test.set_step(std.time.seconds(3))
+    defer std.sys.Clock.Test.set_step(std.time.seconds(0))
+    search(paths, .{ wait: 1_000 })?
+}
+
+priv fn Bed.check_slowly(b: Bed) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } { slowly(["${b.top}/p/x.json"])? }
+
 /// The commands that the program ran since the last call, in their order, and what it asked the servers for
 priv fn Bed.ran(b: Bed) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists("${b.top}/trace")? { return ([], []) }
@@ -140,50 +149,111 @@ test "a saved commit counts for an hour, and a new one brings each file that was
     }
 }
 
-test "if a repository cannot be reached, the reason counts for a minute, and a saved commit counts without a word" {
+test "a tag that is pushed after a check counts for the next one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let _ = bed.orders()?
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v2"]}"#)?
+        provide { std.sys.Env.Fixed(bed.variables()), std.sys.Clock.Test } {
+            assert bed.check()?.answers.ends_with("couldn't find remote ref v2")
+            let _ = bed.publish("orders", [], "v2")?
+            assert text_of(bed.check()?) == "{\"title\": \"one\"}"
+        }
+    }
+}
+
+test "a repository that took long to fail is asked again after a minute, and a saved commit counts without a word" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
         defer bed.remove()
         let _ = bed.orders()?
         let (there, gone) = ("${bed.top}/hosts/orders.git", "${bed.top}/hosts/gone.git")
-        provide { std.sys.Env.Fixed(bed.variables()) } {
+        provide { std.sys.Env.Fixed(bed.variables()), std.sys.Clock.Test } {
             std.sys.Fs.rename(there, gone)?
-            let why = bed.check()?.answers
+            let why = bed.check_slowly()?.answers
             assert why.starts_with(" by git+https://h/orders.git#v1:.schemas/catalog.json through ${bed.top}/p/.schemas/config.json: ") && why.contains("does not appear to be a git repository")
-            let _ = bed.ran()?
-            provide { Later(50) } { assert bed.check()?.answers.ends_with(" seconds ago, and the next try is a minute after that one)") && bed.names()? == "" }
             std.sys.Fs.rename(gone, there)?
-            let found = ""
-            provide { Later(70) } { found = bed.check()?.answers }
+            let _ = bed.ran()?
+            let again = bed.check()?.answers
+            assert again.starts_with("$why (") && again.ends_with(" seconds ago, and the next try is a minute after that one)") && bed.names()? == ""
+            std.sys.Clock.Test.advance(std.time.seconds(60))
+            let found = bed.check()?.answers
             assert found.contains(":.schemas/order.json by ")
+            // Now there is a saved one
+            std.sys.Clock.Test.advance(std.time.seconds(4_000))
             std.sys.Fs.rename(there, gone)?
             let _ = bed.ran()?
-            provide { Later(4000) } { assert bed.check()?.answers == found && bed.names()? == "fetch ls-remote" }
-            provide { Later(4050) } { assert bed.check()?.answers == found && bed.names()? == "" }
+            for _ in 0..2 { assert bed.check()?.answers == found && bed.names()? == "fetch ls-remote" }
+            assert bed.check_slowly()?.answers == found
+            std.sys.Fs.rename(gone, there)?
+            let _ = bed.ran()?
+            assert bed.check()?.answers == found && bed.names()? == ""
         }
     }
 }
 
-test "if more files of a saved commit cannot be fetched, the reason counts for a minute too" {
+test "if more files of a saved commit cannot be fetched, the next check asks again, or a later one if that took long" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
         defer bed.remove()
         let id = bed.orders()?
-        put("${bed.top}/p/y.json", "{}")?
+        let y = "${bed.top}/p/y.json"
+        put(y, "{}")?
         put("${bed.top}/p/.schemas/catalog.json", catalog([("git+https://h/orders.git#v1:settings", "y.json")]))?
         let (there, gone) = ("${bed.top}/hosts/orders.git", "${bed.top}/hosts/gone.git")
-        provide { std.sys.Env.Fixed(bed.variables()) } {
+        provide { std.sys.Env.Fixed(bed.variables()), std.sys.Clock.Test } {
             let first = bed.check()?
             std.sys.Fs.rename(there, gone)?
             let _ = bed.ran()?
-            let why = search(["${bed.top}/p/y.json"], wait: 30)?.answers
-            assert why.starts_with("git+https://h/orders.git#$id:settings by ${bed.top}/p/.schemas/catalog.json: ") && why.contains("does not appear to be a git repository")
-            assert bed.names()? == "fetch ls-remote"
-            provide { Later(50) } { assert search(["${bed.top}/p/y.json"], wait: 30)?.answers.ends_with(" seconds ago, and the next try is a minute after that one)") && bed.names()? == "" }
-            // What is saved counts all the same
-            assert bed.check()?.answers == first.answers
+            for _ in 0..2 {
+                let why = search([y.clone()], wait: 30)?.answers
+                assert why.starts_with("git+https://h/orders.git#$id:settings by ${bed.top}/p/.schemas/catalog.json: ") && why.contains("does not appear to be a git repository")
+                assert bed.names()? == "fetch ls-remote"
+            }
+            let _ = slowly([y.clone()])?
             std.sys.Fs.rename(gone, there)?
-            provide { Later(70) } { assert search(["${bed.top}/p/y.json"], wait: 30)?.first.outcome is .One { .. } && bed.names()? == "fetch cat-file" }
+            let _ = bed.ran()?
+            assert search([y.clone()], wait: 30)?.answers.ends_with(" seconds ago, and the next try is a minute after that one)")
+            // What is saved counts all the same
+            assert bed.check()?.answers == first.answers && bed.names()? == ""
+            std.sys.Clock.Test.advance(std.time.seconds(60))
+            assert search([y.clone()], wait: 30)?.first.outcome is .One { .. } && bed.names()? == "fetch cat-file"
+        }
+    }
+}
+
+test "after a failure, nobody asks for more files of the same commit in one run" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let _ = bed.orders()?
+        // The search looks beside one catalog after the other
+        bed.publish("orders", [(".schemas/catalog.json", catalog([("https://w/s.json", "*.json")])), (".schemas/config.json", r#"{"extends": ["../more"]}"#), ("more/.schemas/catalog.json", catalog([])), ("more/.schemas/b.json", "[]")])?
+        provide { std.sys.Env.Fixed(bed.variables()), std.sys.Clock.Test } {
+            let _ = bed.check()?
+            for path in bed.saved()? { if ["{\"title\": \"one\"}", "[]"].to_vec().contains(std.sys.Fs.read_text(path)?) { std.sys.Fs.remove(path)? } }
+            std.sys.Fs.rename("${bed.top}/hosts/orders.git", "${bed.top}/hosts/gone.git")?
+            let _ = bed.ran()?
+            let seen = search(["${bed.top}/p/x.json"], wait: 30, web: [("https://w/s.json", .Ok("{}"))])?
+            assert seen.answers.split("Topic.NotRead").len() == 3 && bed.names()? == "fetch ls-remote"
+        }
+    }
+}
+
+test "how long one server takes does not count for another one that is asked later" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", "{}")?
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/product.git#v1"]}"#)?
+        bed.publish("product", [(".schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)])?
+        put("${bed.top}/q/y.json", r#"{"$schema": "https://w/s.json"}"#)?
+        provide { std.sys.Env.Fixed(bed.variables()), std.sys.Clock.Test } {
+            let seen = search(["${bed.top}/p/x.json", "${bed.top}/q/y.json"], wait: 30, web: [("https://w/s.json", .Ok("{}"))], takes: 3)?
+            assert seen.answers.contains("does not appear to be a git repository")
+            bed.publish("orders", [(".schemas/catalog.json", catalog([("s.json", "x.json")])), (".schemas/s.json", "{}")])?
+            assert text_of(bed.check()?) == "{}"
         }
     }
 }
@@ -323,8 +393,9 @@ test "no login from a setting of Git gets into an answer or a saved file" {
             let bed = bed("[url \"$address\"]\n\tinsteadOf = https://login/\n")?
             defer bed.remove()
             put("${bed.top}/p/x.json", r#"{"$schema": "git+https://login/r.git#v1:a.json"}"#)?
-            provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "https")])) } {
-                let seen = bed.check()?
+            provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "https")])), std.sys.Clock.Test } {
+                // Only then is the reason saved
+                let seen = bed.check_slowly()?
                 assert seen.answers.ends_with("a setting of Git puts a login or a query into the address. git ls-remote shows it") && !seen.answers.contains("hunter2")
                 let saved = bed.saved()?
                 assert saved.len() == 1 && !std.sys.Fs.read_text(saved[0])?.contains("hunter2")

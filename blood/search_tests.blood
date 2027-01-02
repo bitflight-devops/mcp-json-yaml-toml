@@ -1,13 +1,16 @@
 /// Each test puts files on a computer of its own, searches, and reads the answers.
 namespace jyt.search
 
-/// Writes down each address that somebody asks for.
-priv layer jyt.web.Web.Heard(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>): jyt.web.Web needs { jyt.web.Web } {
+/// Writes down each address that somebody asks for, and lets each answer take some seconds.
+priv layer jyt.web.Web.Heard(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>, takes: i64): jyt.web.Web needs { jyt.web.Web, std.sys.Clock } {
     fn ask(addresses: Vec<str>) {
         std.sync.Shared.with_mutex(heard) { mut h => h.append_move(addresses.clone()) }
         jyt.web.Web.ask(addresses)
     }
-    ..
+    fn next(until: std.time.Timestamp) -> Option<jyt.web.Answer> {
+        std.sys.Clock.sleep(std.time.seconds(takes))
+        jyt.web.Web.next(until)
+    }
 }
 
 /// Everyone can add files to `/tmp`, and another user owns what is in `others`.
@@ -31,6 +34,8 @@ priv struct With {
     upto: Upto = .Text
     /// How many seconds it can take
     wait: i64 = 0
+    /// How many seconds each answer from the web takes
+    takes: i64 = 0
     /// What belongs to another user
     others: Vec<str> = []
 }
@@ -43,7 +48,7 @@ priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, st
     let heard = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move heard)
     provide { jyt.web.Web.Canned(canned) } {
-        provide { jyt.web.Web.Heard(heard), jyt.users.Users.Told(with.others) } {
+        provide { jyt.web.Web.Heard(heard, with.takes), jyt.users.Users.Told(with.others) } {
             let found = find(subjects, with.reach, with.upto, std.time.add(std.sys.Clock.wall(), std.time.seconds(with.wait)) ?? std.sys.Clock.wall())
             Seen { first: found[0].clone(), answers: std.text.join([shown(a) for a in found], "\n"), asked: std.sync.Shared.with_mutex(heard) { mut h => std.text.join(h, " ") } }
         }
@@ -400,11 +405,11 @@ test "only a search for the text asks the web" {
 }
 
 /// The text that counts for one address, or why there is none, and whether somebody asked for it. Without
-/// a body, the server is silent.
-priv fn fetched(body: Option<Result<str, str>>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
+/// a body, the server is silent. `takes` is as in `With`.
+priv fn fetched(body: Option<Result<str, str>>, takes: i64 = 0) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
     put("/p/x.json", "{}")?
     let web: Vec<(str, Result<str, str>)> = if body is .Some(b) { [("http://h/a.json", b.clone())] } else { [] }
-    let seen = search(["/p/x.json"], web: web, given: "http://h/a.json")?
+    let seen = search(["/p/x.json"], web: web, given: "http://h/a.json", wait: takes, takes: takes)?
     let text = match seen.first.outcome { .One { schema } => std.sys.Fs.read_text(schema.file)?, .Unusable { why, .. } => why.clone(), _ => "" }
     if seen.asked == "" { text } else { "$text, asked" }
 }
@@ -416,15 +421,17 @@ test "a saved schema counts for a day, and longer if the server fails" {
         assert fetched(.Some(.Ok("2")))? == "1"
         std.sys.Clock.Test.advance(std.time.seconds(1))
         assert fetched(.Some(.Err("gone")))? == "1, asked"
+        assert fetched(.Some(.Err("gone")), 3)? == "1, asked"
         assert fetched(.Some(.Ok("2")))? == "1"
         std.sys.Clock.Test.advance(std.time.seconds(60))
         assert fetched(.Some(.Ok("2")))? == "2, asked"
     }
 }
 
-test "a failed download counts for a minute" {
+test "a server that failed is asked again by the next check, or after a minute if it took longer than 2 seconds" {
     provide { Computer, std.sys.Env.Fixed(me()) } {
-        assert fetched(.Some(.Err("gone")))? == "gone, asked"
+        assert fetched(.Some(.Err("gone")), 2)? == "gone, asked"
+        assert fetched(.Some(.Err("gone")), 3)? == "gone, asked"
         std.sys.Clock.Test.advance(std.time.seconds(59))
         assert fetched(.Some(.Ok("1")))? == "gone (59 seconds ago, and the next try is a minute after that one)"
         std.sys.Clock.Test.advance(std.time.seconds(1))
@@ -441,7 +448,8 @@ test "without a home folder, nothing is saved" {
 
 test "the end of the wait is a failed download" {
     provide { Computer, std.sys.Env.Fixed(me()) } {
-        assert fetched(.None)? == "it took too long, asked"
+        assert fetched(.None, 3)? == "it took too long, asked"
+        assert fetched(.Some(.Ok("1")))? == "it took too long (0 seconds ago, and the next try is a minute after that one)"
         std.sys.Clock.Test.advance(std.time.seconds(60))
         assert fetched(.Some(.Ok("1")))? == "1, asked"
         std.sys.Clock.Test.advance(std.time.seconds(86_400))

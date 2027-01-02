@@ -39,13 +39,14 @@ pub fn Commits.file(c: Commits, commit: jyt.commit.Commit, path: str) -> Option<
 /// before. The files are at `paths` in each commit, without its top
 pub struct Ask { pub version: jyt.place.Version, pub known: Option<jyt.commit.Commit> = .None, pub paths: Vec<str> = [] }
 
-/// Lets Git get it, and saves it. Where nobody can look for a new commit, the saved one counts.
-pub fn Commits.get(c: Commits, ask: Ask, until: std.time.Timestamp) -> Result<jyt.commit.Commit, str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+/// Lets Git get it, and saves it. Where nobody can look for a new commit, the saved one counts. `asked` is when somebody
+/// asked for it, and can be before this starts
+pub fn Commits.get(c: Commits, ask: Ask, asked: std.time.Timestamp, until: std.time.Timestamp) -> Result<jyt.commit.Commit, str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let saved: Option<jyt.commit.Commit> = if ask.known is .None { c.saved(ask.version) } else { .None }
     let end = until
     if saved is .Some(_) && (try std.time.add(c.began, std.time.seconds(PATIENCE))) is .Ok(sooner) && std.time.between(sooner, until).ns > 0 { end = sooner }
     try { .Ok(c.fetched(ask, saved, end)?) } catch { jyt.git.Failed { why } => {
-        jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.top) } else { c.tip(ask.version) }, why)
+        jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.top) } else { c.tip(ask.version) }, why, asked)
         if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) }
     } }
 }
