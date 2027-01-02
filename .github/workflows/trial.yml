@@ -1,0 +1,222 @@
+name: Trial of the commit hook's program
+
+# Temporary, for the branch claude/trial-jyt-core only. Never merge it.
+# It makes no release, no tag, and no package. It pushes refs/jyt-core/<this commit>/* and deletes them at the end.
+# The steps of `keep`, `hook` and `again` are those of auto-publish.yml, without a change.
+on:
+  push:
+    branches: [claude/trial-jyt-core]
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build the wheel with jyt-core (ubuntu-latest)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      UV_PYTHON: "3.15"
+    outputs:
+      sha: ${{ github.sha }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Build the wheel
+        timeout-minutes: 10
+        uses: ./.github/actions/build-wheel
+
+      - name: Keep the wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-ubuntu-latest
+          path: dist/*.whl
+          if-no-files-found: error
+
+  keep:
+    name: Keep jyt-core for the commit hook
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the wheel for every system
+        uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: dist
+
+      # A run that failed can have left refs for this commit. Nobody uses them before the tag exists,
+      # so --force replaces them.
+      - name: Push jyt-core to where hatch_build.py looks for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          git init --quiet programs
+          cd programs
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          refs=()
+          for wheel in ../dist/*/*.whl; do
+            system=${wheel##*-}
+            system=${system%.whl}
+            unzip -j "$wheel" '*/binaries/jyt-core*' -d "$system"
+            git add "$system"
+            tree=$(git write-tree --prefix="$system/")
+            commit=$(git commit-tree "$tree" -m "jyt-core of $SHA for $system")
+            refs+=("$commit:refs/jyt-core/$SHA/$system")
+          done
+          git -c credential.helper='!gh auth git-credential' \
+            push --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "${refs[@]}"
+
+  hook:
+    name: Check a file with the commit hook
+    needs: [build, keep]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Get the commit as prek and pre-commit do
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          git init --quiet hook
+          git -C hook remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -C hook fetch --quiet --depth=1 origin "$SHA"
+          git -C hook checkout --quiet FETCH_HEAD
+
+      - name: Build the hook and check a file, which fails without jyt-core
+        run: |
+          echo '{}' > data.json
+          uvx --from ./hook mcp-json-yaml-toml check -- data.json
+
+      # Only in the trial: a right and a broken file, with the hook from above and then with prek itself
+      - name: Check a right and a broken file
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          mkdir user
+          cd user
+          git init --quiet
+          echo '{"properties": {"port": {"type": "integer"}}}' > port.schema.json
+          echo '{"$schema": "./port.schema.json", "port": 80}' > right.json
+          echo '{"$schema": "./port.schema.json", "port": "80"}' > broken.json
+          cat > .pre-commit-config.yaml <<EOF
+          repos:
+            - repo: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY
+              rev: $SHA
+              hooks:
+                - id: check-data
+          EOF
+          git add .
+          for run in "uvx --from ../hook mcp-json-yaml-toml check --" "uvx prek run check-data --files"; do
+            echo "== $run"
+            $run right.json
+            if $run broken.json > broken.log 2>&1; then
+              cat broken.log
+              echo "::error::The broken file passed."
+              exit 1
+            fi
+            cat broken.log
+            grep --quiet 'broken.json: ' broken.log
+          done
+
+  again:
+    name: The same upload once more
+    needs: [build, hook]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the wheel for every system
+        uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: dist
+
+      # A run that failed can have left refs for this commit. Nobody uses them before the tag exists,
+      # so --force replaces them.
+      - name: Push jyt-core to where hatch_build.py looks for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          git init --quiet programs
+          cd programs
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          refs=()
+          for wheel in ../dist/*/*.whl; do
+            system=${wheel##*-}
+            system=${system%.whl}
+            unzip -j "$wheel" '*/binaries/jyt-core*' -d "$system"
+            git add "$system"
+            tree=$(git write-tree --prefix="$system/")
+            commit=$(git commit-tree "$tree" -m "jyt-core of $SHA for $system")
+            refs+=("$commit:refs/jyt-core/$SHA/$system")
+          done
+          git -c credential.helper='!gh auth git-credential' \
+            push --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "${refs[@]}"
+
+  look:
+    name: What everyone can see
+    needs: [build, again]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: List the refs without a login
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          address=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
+          echo "== git ls-remote"
+          git ls-remote "$address" 'refs/jyt-core/*' | tee listed
+          grep --quiet "refs/jyt-core/$SHA/" listed
+          echo "== refs/jyt-core in a normal clone, which should have none"
+          git clone --quiet "$address" normal
+          git -C normal for-each-ref refs/jyt-core | tee normal.txt
+          test ! -s normal.txt
+          du -sh normal/.git
+          echo "== refs/jyt-core in a copy made with --mirror"
+          git clone --quiet --mirror "$address" mirror
+          git -C mirror for-each-ref refs/jyt-core | tee mirror.txt
+          grep --quiet "refs/jyt-core/$SHA/" mirror.txt
+
+  clean:
+    name: Delete the refs of this trial
+    needs: [build, keep, hook, again, look]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete refs/jyt-core of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          address=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
+          git ls-remote "$address" "refs/jyt-core/$SHA/*" > left
+          cat left
+          if [ ! -s left ]; then
+            echo "Nothing to delete"
+            exit 0
+          fi
+          mapfile -t refs < <(cut -f2 left)
+          git init --quiet empty
+          git -C empty -c credential.helper='!gh auth git-credential' push "$address" --delete "${refs[@]}"
+          git ls-remote "$address" "refs/jyt-core/$SHA/*" > left
+          test ! -s left
