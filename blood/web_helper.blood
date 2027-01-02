@@ -33,9 +33,11 @@ priv fn waiting() -> std.sync.Shared<std.sync.Mutex<Helper>> {
 }
 
 priv fn end(move helper: std.sync.Shared<std.sync.Mutex<Helper>>) needs { std.sys.Process } {
-    std.sync.Shared.release_mutex_with(move helper) { move h =>
-        match move h.program { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
-    }
+    std.sync.Shared.release_mutex_with(move helper) { move h => abort(move h.program) }
+}
+
+priv fn abort(move program: Program) needs { std.sys.Process } {
+    match move program { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
 }
 
 priv fn Helper.ask(mut h: Helper, command: Vec<str>, addresses: Vec<str>) needs { std.sys.Process } {
@@ -80,7 +82,7 @@ priv fn Helper.settle(mut h: Helper) {
 }
 
 priv fn Helper.stop(mut h: Helper, why: str) needs { std.sys.Process } {
-    match move std.mem.replace(mut h.program, .Ended { why: why.clone() }) { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
+    abort(move std.mem.replace(mut h.program, .Ended { why: why.clone() }))
     h.settle()
 }
 
