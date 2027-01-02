@@ -72,7 +72,7 @@ jobs:
           CODSPEED_SIMULATION_TRACK_SUBPROCESS: "true"
         with:
           mode: simulation
-          run: uv run pytest benchmarks/test_tools.py --codspeed --no-cov -n 0
+          run: uv run pytest benchmarks/test_tools.py benchmarks/test_shared_schemas.py --codspeed --no-cov -n 0
 
   start:
     name: Start of the program (${{ matrix.program }})

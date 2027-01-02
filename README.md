@@ -154,7 +154,7 @@ uv run pytest benchmarks/ --no-cov -n 0
 uv run pytest benchmarks/ --codspeed --no-cov -n 0
 ```
 
-`benchmarks/test_tools.py` measures the tools with the work of `jyt-core`, `benchmarks/test_start.py` the start of the program, and `benchmarks/test_internals.py` the steps in Python. CodSpeed counts instructions in a simulated processor, so its values are good for comparing commits. On your computer, the same command measures real time.
+`benchmarks/test_tools.py` measures the tools with the work of `jyt-core`, `benchmarks/test_shared_schemas.py` a check with a shared catalog, `benchmarks/test_start.py` the start of the program, and `benchmarks/test_internals.py` the steps in Python. CodSpeed counts instructions in a simulated processor, so its values are good for comparing commits. On your computer, the same command measures real time.
 
 ### Check your changes
 
