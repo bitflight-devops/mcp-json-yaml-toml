@@ -37,7 +37,7 @@ The tools never write to your data files. Your files stay on your computer. The 
 
 > [!NOTE]
 >
-> **JSON with comments**: `.json` and `.jsonc` files can have comments and trailing commas. So can a schema and a project's [schema catalog](docs/schema-choice.md#project-schema-associations).
+> **JSON with comments**: The server reads comments and trailing commas in `.json` and `.jsonc` files. It [reports them](docs/tools.md#json-with-comments) in a `.json` file, unless the schema or `.gitattributes` allows them. It also reads them in a schema and in a project's [schema catalog](docs/schema-choice.md#project-schema-associations).
 >
 > **JSON Lines**: In `.jsonl` and `.ndjson` files, such as logs, each line is checked by itself. See [JSON Lines](docs/tools.md#json-lines).
 
