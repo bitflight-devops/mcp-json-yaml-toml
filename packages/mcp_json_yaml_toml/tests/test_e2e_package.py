@@ -10,27 +10,51 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from packaging.tags import platform_tags
 
 pytestmark = pytest.mark.e2e
 
 CHECKOUT = Path(__file__).parents[3]
-IN_WHEEL = "mcp_json_yaml_toml/binaries/jyt-core"
+PROJECT = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
+IN_PACKAGE = "mcp_json_yaml_toml/binaries"
+NAME = "jyt-core.exe" if os.name == "nt" else "jyt-core"
 
-# How a program for Linux on x86_64 starts. Each system can build a wheel for it
-LINUX_PROGRAM = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
-PUBLISHED = LINUX_PROGRAM + b"published"
-OWN = LINUX_PROGRAM + b"own"
+# How a program starts, by the system in the name of its wheel
+STARTS = {
+    "manylinux_2_17_x86_64.musllinux_1_2_x86_64": (
+        b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
+    ),
+    "manylinux_2_17_aarch64.musllinux_1_2_aarch64": (
+        b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00"
+    ),
+    "macosx_15_0_x86_64": b"\xcf\xfa\xed\xfe\x07\x00\x00\x01",
+    "macosx_15_0_arm64": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01",
+    "win_amd64": b"MZ" + bytes(58) + b"\x40\x00\x00\x00PE\0\0\x64\x86",
+}
 
 
-def git(folder: Path, *arguments: str) -> None:
+def git(folder: Path, *arguments: str, given: bytes = b"") -> str:
     settings = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
-    subprocess.run(["git", *settings, *arguments], cwd=folder, check=True)
+    command = ["git", *settings, *arguments]
+    result = subprocess.run(
+        command, cwd=folder, input=given, stdout=subprocess.PIPE, check=True
+    )
+    return result.stdout.decode().strip()
 
 
 @pytest.fixture
-def origin(tmp_path: Path) -> Path:
-    """Make a repository of this package with the release 7.9.0, and a commit after it."""
-    repository = tmp_path / "origin"
+def system() -> str:
+    """Name this system as the wheel for it does."""
+    for name in STARTS:
+        if set(name.split(".")) & set(platform_tags()):
+            return name
+    pytest.skip("No release has a program for this system")
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    """Make the repository of this project, with the release 7.9.0 and a commit after it."""
+    repository = tmp_path / "project"
     for name in (
         "hatch_build.py",
         "pyproject.toml",
@@ -47,159 +71,197 @@ def origin(tmp_path: Path) -> Path:
     return repository
 
 
-@pytest.fixture
-def index(tmp_path: Path) -> Path:
-    """Make a folder for the packages that are published."""
-    folder = tmp_path / "index"
-    folder.mkdir()
-    return folder
+def publish(project: Path, *systems: str) -> None:
+    """Keep the program of the release for each system where the release does."""
+    release = git(project, "rev-parse", "v7.9.0^{commit}")
+    for system in systems:
+        name = "jyt-core.exe" if system.startswith("win") else "jyt-core"
+        blob = git(project, "hash-object", "-w", "--stdin", given=STARTS[system])
+        tree = git(project, "mktree", given=f"100755 blob {blob}\t{name}\n".encode())
+        kept = git(project, "commit-tree", tree, "-m", "x")
+        git(project, "update-ref", f"refs/jyt-core/{release}/{system}", kept)
 
 
-def publish(index: Path, program: bytes | None) -> None:
-    """Publish the release 7.9.0, for a system that it has the program for or for another."""
-    about = "mcp_json_yaml_toml-7.9.0.dist-info"
-    files = {
-        f"{about}/METADATA": b"Metadata-Version: 2.1\nName: mcp-json-yaml-toml\nVersion: 7.9.0\n",
-        f"{about}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-    }
-    if program:
-        files[IN_WHEEL] = program
-    files[f"{about}/RECORD"] = "".join(f"{name},,\n" for name in files).encode()
-    with ZipFile(index / "mcp_json_yaml_toml-7.9.0-py3-none-any.whl", "w") as wheel:
-        for name, content in files.items():
-            wheel.writestr(name, content)
-
-
-def clone(origin: Path, revision: str) -> Path:
+def clone(repository: Path, revision: str) -> Path:
     """Get a revision as both runners do. The clone has no tag and no branch."""
-    folder = origin.with_name("clone")
+    folder = repository.with_name("clone")
     folder.mkdir()
     git(folder, "init", "-q")
-    git(folder, "remote", "add", "origin", origin.as_uri())
+    git(folder, "remote", "add", "origin", repository.as_uri())
     git(folder, "fetch", "-q", "--depth=1", "origin", revision)
     git(folder, "checkout", "-q", "FETCH_HEAD")
     return folder
 
 
-def uv(
-    index: Path, *command: str | Path, **env: str
+def run(
+    project: Path, *command: str | Path, **env: str
 ) -> subprocess.CompletedProcess[str]:
-    """Run uv with the index and what it has from the last build of this checkout."""
-    settings = ("--offline", "--python", sys.executable, "--find-links", index)
+    """Run a command for which the repository is the one of this project on GitHub."""
+    stand_in = {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"url.{project.as_uri()}.insteadOf",
+        "GIT_CONFIG_VALUE_0": PROJECT,
+    }
     return subprocess.run(
-        ["uv", *command, *settings],
-        env=os.environ | env,
+        command,
+        env=os.environ | stand_in | env,
         capture_output=True,
         encoding="utf-8",
         check=False,
     )
 
 
-def built_program(index: Path, source: Path, *options: str, **env: str) -> bytes | None:
+def build(project: Path, source: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    """Build the package with what uv has from the last build of this checkout.
+
+    A hook has to build without the package of its release. The index of a person can lack it,
+    and a setting such as ``exclude-newer`` hides it while it is new.
+    """
+    settings = ("--offline", "--python", sys.executable, "--out-dir", source / "built")
+    return run(project, "uv", "build", "--wheel", source, *settings, **env)
+
+
+def built_program(project: Path, source: Path, **env: str) -> bytes | None:
     """Build the package, and get the program if its wheel has one."""
-    folder = index.with_name("built")
-    command = ("build", "--wheel", source, "--out-dir", folder)
-    result = uv(index, *command, *options, **env)
+    result = build(project, source, **env)
     assert result.returncode == 0, result.stderr
-    [wheel] = folder.glob("*.whl")
+    [wheel] = (source / "built").glob("*.whl")
     with ZipFile(wheel) as files:
-        program = files.read(IN_WHEEL) if IN_WHEEL in files.namelist() else None
-    system = "manylinux_2_17_x86_64.musllinux_1_2_x86_64" if program else "any"
+        names = [name for name in files.namelist() if name.startswith(IN_PACKAGE)]
+        if not names:
+            assert wheel.name.endswith("-py3-none-any.whl")
+            return None
+        assert names == [f"{IN_PACKAGE}/{NAME}"]
+        program = files.read(names[0])
+    [system] = [system for system, start in STARTS.items() if program.startswith(start)]
     assert wheel.name.endswith(f"-py3-none-{system}.whl")
     return program
 
 
 def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_program(
-    origin: Path, index: Path
+    project: Path, system: str
 ) -> None:
-    publish(index, PUBLISHED)
-    source = clone(origin, "v7.9.0")
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
 
     # Git sets this for a hook if the commit is made in a linked worktree
-    program = built_program(index, source, GIT_DIR=str(origin / ".git"))
+    program = built_program(project, source, GIT_DIR=str(project / ".git"))
 
-    assert program == PUBLISHED
+    assert program == STARTS[system]
+
+
+def test_package_when_pip_installs_it_from_a_release_then_the_program_can_run(
+    project: Path, system: str, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+    environment = tmp_path / "environment"
+    run(project, sys.executable, "-m", "venv", environment)
+    python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    tools = ("hatchling", "hatch-vcs")
+    run(project, "uv", "pip", "install", "--offline", "--python", python, *tools)
+
+    alone = ("--no-index", "--no-deps", "--no-build-isolation")
+    result = run(project, python, "-m", "pip", "install", *alone, source)
+
+    assert result.returncode == 0, result.stderr
+    [program] = environment.rglob(f"{IN_PACKAGE}/{NAME}")
+    assert program.read_bytes() == STARTS[system]
+    assert os.access(program, os.X_OK)
 
 
 def test_package_when_the_source_has_a_program_then_asks_for_no_other(
-    origin: Path, index: Path
+    project: Path, system: str
 ) -> None:
-    source = clone(origin, "v7.9.0")
-    own = source / "packages" / IN_WHEEL
+    source = clone(project, "v7.9.0")
+    own = source / "packages" / IN_PACKAGE / NAME
     own.parent.mkdir()
-    own.write_bytes(OWN)
-    origin.rename(origin.with_name("moved"))
+    own.write_bytes(STARTS[system] + b"own")
+    project.rename(project.with_name("moved"))
 
-    assert built_program(index, source) == OWN
+    assert built_program(project, source) == STARTS[system] + b"own"
 
 
 def test_package_when_the_commit_is_no_release_then_has_no_program(
-    origin: Path, index: Path
+    project: Path,
 ) -> None:
-    publish(index, PUBLISHED)
+    publish(project, *STARTS)
 
-    assert built_program(index, clone(origin, "main")) is None
+    assert built_program(project, clone(project, "main")) is None
 
 
 def test_package_when_the_release_has_no_program_for_the_system_then_has_none(
-    origin: Path, index: Path
+    project: Path, system: str
 ) -> None:
-    publish(index, None)
+    publish(project, *(STARTS.keys() - {system}))
 
-    assert built_program(index, clone(origin, "v7.9.0")) is None
+    assert built_program(project, clone(project, "v7.9.0")) is None
+
+
+def test_package_when_a_fork_has_the_commit_of_a_release_then_has_its_program(
+    project: Path, system: str, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    fork = tmp_path / "fork"
+    git(tmp_path, "clone", "-q", project.as_uri(), str(fork))
+
+    assert built_program(project, clone(fork, "v7.9.0")) == STARTS[system]
+
+
+def test_package_when_a_fork_has_a_release_of_the_same_number_then_has_no_program(
+    project: Path, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    fork = tmp_path / "fork"
+    git(tmp_path, "clone", "-q", project.as_uri(), str(fork))
+    git(fork, "commit", "-qm", "z", "--allow-empty")
+    git(fork, "tag", "-f", "v7.9.0")
+
+    assert built_program(project, clone(fork, "v7.9.0")) is None
 
 
 def test_package_when_only_a_folder_around_it_has_git_then_has_no_program(
-    origin: Path, index: Path
+    project: Path,
 ) -> None:
-    publish(index, PUBLISHED)
-    project = clone(origin, "v7.9.0")
-    source = project / "copy"
-    shutil.copytree(project, source, ignore=shutil.ignore_patterns(".git", "copy"))
+    publish(project, *STARTS)
+    around = clone(project, "v7.9.0")
+    source = around / "copy"
+    shutil.copytree(around, source, ignore=shutil.ignore_patterns(".git", "copy"))
 
     version = {"SETUPTOOLS_SCM_PRETEND_VERSION": "7.9.0"}
-    assert built_program(index, source, **version) is None
+    assert built_program(project, source, **version) is None
 
 
-def test_package_when_another_release_is_installed_then_does_not_take_its_program(
-    origin: Path, index: Path, tmp_path: Path
+def test_package_when_nothing_answers_for_a_release_then_the_build_says_why(
+    project: Path,
 ) -> None:
-    publish(index, PUBLISHED)
-    source = clone(origin, "main")
-    installed = tmp_path / "installed"
-    packages = ("hatchling", "hatch-vcs", "mcp-json-yaml-toml==7.9.0")
-    uv(index, "pip", "install", "--target", installed, *packages)
-    assert (installed / IN_WHEEL).read_bytes() == PUBLISHED
+    source = clone(project, "v7.9.0")
+    project.rename(project.with_name("moved"))
 
-    program = built_program(
-        index, source, "--no-build-isolation", PYTHONPATH=str(installed)
-    )
+    result = build(project, source)
 
-    assert program is None
+    assert result.returncode != 0
+    assert project.as_posix() in result.stderr
 
 
-def test_package_when_it_cannot_get_the_program_of_a_release_then_the_build_says_why(
-    origin: Path, index: Path
+def test_package_when_a_person_builds_their_branch_then_needs_no_answer(
+    project: Path,
 ) -> None:
-    source = clone(origin, "v7.9.0")
+    source = clone(project, "main")
+    git(source, "switch", "-q", "-c", "work")
+    project.rename(project.with_name("moved"))
 
-    unpublished = uv(index, "build", "--wheel", source)
-    origin.rename(origin.with_name("moved"))
-    unreachable = uv(index, "build", "--wheel", source)
-
-    assert unpublished.returncode != 0
-    assert "mcp-json-yaml-toml==7.9.0" in unpublished.stderr
-    assert unreachable.returncode != 0
-    assert origin.as_posix() in unreachable.stderr
+    assert built_program(project, source) is None
 
 
 def test_package_when_a_release_is_installed_as_editable_then_asks_for_no_program(
-    origin: Path, index: Path, tmp_path: Path
+    project: Path, tmp_path: Path
 ) -> None:
-    source = clone(origin, "v7.9.0")
-    origin.rename(origin.with_name("moved"))
+    source = clone(project, "v7.9.0")
+    project.rename(project.with_name("moved"))
 
-    target = ("--no-deps", "--target", tmp_path / "installed")
-    result = uv(index, "pip", "install", *target, "--editable", source)
+    target = ("--offline", "--python", sys.executable, "--target", tmp_path / "there")
+    command = ("uv", "pip", "install", "--no-deps", *target, "--editable", source)
+    result = run(project, *command)
 
     assert result.returncode == 0, result.stderr
