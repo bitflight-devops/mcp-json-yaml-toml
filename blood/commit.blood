@@ -21,7 +21,6 @@ pub fn read(repository: str, move list: std.bytes.Bytes) -> Option<Commit> {
     .Some(Commit { top: jyt.place.Version { repository: repository.clone(), name: id }.top(), list: move list })
 }
 
-/// Nothing in a commit leads to another place.
 pub fn Commit.at(c: Commit, path: str) -> jyt.disk.Thing {
     let name = c.name(path)
     if name.is_empty() { return .Folder }
@@ -50,7 +49,6 @@ pub fn Commit.names(c: Commit, folder: str) -> Vec<str> {
     let at = std.bytes.find(list, 0, list.len, start)
     while at < list.len {
         let end = std.bytes.find_byte(list, at + start.len(), list.len, 0)
-        // A name that is no UTF-8 cannot be written down in a catalog
         let file = std.text.from_utf8_slice(list[at + start.len()..end]) ?? ""
         if !file.is_empty() && !file.contains("/") { out.push(file) }
         at = std.bytes.find(list, end, list.len, start)
@@ -77,7 +75,6 @@ pub fn Commit.paths(c: Commit, keep: (str, str) -> bool) -> Vec<str> {
 
 @derive(Copy) priv struct Range { start: u64, end: u64 }
 
-/// Where the list has the entry of a file, without its name
 priv fn Commit.entry(c: Commit, name: str) -> Option<Range> {
     let list = c.list.view_of()
     if name.contains("\0") { return .None }
@@ -88,5 +85,4 @@ priv fn Commit.entry(c: Commit, name: str) -> Option<Range> {
     .Some(Range { start, end })
 }
 
-/// What Git calls a path
 priv fn Commit.name(c: Commit, path: str) -> str { jyt.place.decoded(path[c.top.len()..path.len()].clone()) }

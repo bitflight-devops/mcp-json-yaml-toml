@@ -1,7 +1,6 @@
 /// Each test puts files on a computer of its own, searches, and reads the answers.
 namespace jyt.search
 
-/// Writes down each address that somebody asks for, and lets each answer take some seconds.
 priv layer jyt.web.Web.Heard(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>, takes: i64): jyt.web.Web needs { jyt.web.Web, std.sys.Clock } {
     fn ask(addresses: Vec<str>) {
         std.sync.Shared.with_mutex(heard) { mut h => h.append_move(addresses.clone()) }
@@ -19,7 +18,6 @@ layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
     fn share(folder: str) -> bool { folder == "/tmp" }
 }
 
-/// A computer without files and without Git
 layer Computer = { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemProcess, std.sys.Random.Live, std.tasks.PoolTasks }
 
 /// One answer on each line, and the addresses in the order of the questions
@@ -32,9 +30,7 @@ priv struct With {
     given: str = ""
     reach: Reach = .Computer
     upto: Upto = .Text
-    /// How many seconds it can take
     wait: i64 = 0
-    /// How many seconds each answer from the web takes
     takes: i64 = 0
     /// What belongs to another user
     others: Vec<str> = []
@@ -405,7 +401,7 @@ test "only a search for the text asks the web" {
 }
 
 /// The text that counts for one address, or why there is none, and whether somebody asked for it. Without
-/// a body, the server is silent. `takes` is as in `With`.
+/// a body, the server is silent.
 priv fn fetched(body: Option<Result<str, str>>, takes: i64 = 0) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
     put("/p/x.json", "{}")?
     let web: Vec<(str, Result<str, str>)> = if body is .Some(b) { [("http://h/a.json", b.clone())] } else { [] }

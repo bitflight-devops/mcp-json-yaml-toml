@@ -6,7 +6,6 @@ priv const A_MINUTE: i64 = 60
 /// In nanoseconds. To ask again after a try that took no longer costs little, and what was missing can be there now
 priv const QUICK: i64 = 2_000_000_000
 
-/// Why nothing can be saved without the folder
 pub const NO_FOLDER: str = "it cannot be saved, because no home folder is known"
 
 /// Where all of them are, or nothing if no variable names the home folder

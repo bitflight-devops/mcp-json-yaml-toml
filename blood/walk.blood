@@ -1,9 +1,7 @@
 /// The catalogs that count for a file, one distance after the other.
 namespace jyt.choice
 
-/// What is at a place, and what led to it
 priv struct Origin {
-    /// Its path or its address
     at: str
     /// The side file that names the catalog, or empty if that is the one of a folder above the file
     extended_by: str = ""
@@ -11,19 +9,16 @@ priv struct Origin {
     follows: str = ""
 }
 
-/// What counts at one distance
 priv enum Shelf {
     /// A catalog. The one of a folder above the file also if it cannot be read: what is beside it still counts,
     /// because the user can correct it
     Catalog(Origin)
-    /// What nobody can use, and why: a catalog, an address, or a side file that should have led to one
     Lost { origin: Origin, why: str }
 }
 
 /// The notes of an answer
 priv struct Told {
     notes: Vec<jyt.search.Note>
-    /// What counted, also if nobody could use it
     read: Set<str>
 }
 
@@ -109,7 +104,6 @@ priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> f
     each(found) { s => try s.opened(known) }?
 }
 
-/// What a side file brings in for a file, or for all files. Nobody asks a repository that is for other files.
 priv fn brought_in(by: Origin, path: Option<str>, known: Facts) -> Vec<Shelf> fails { Wants } {
     match known.side(by.at)? {
         .Absent => [],
@@ -121,7 +115,6 @@ priv fn brought_in(by: Origin, path: Option<str>, known: Facts) -> Vec<Shelf> fa
     }
 }
 
-/// What an entry of `extends` names. A path leads to the commit of the side file, and so follows what that one follows.
 priv fn named(side: view jyt.side.Side, i: u64, by: Origin, known: Facts) -> Shelf fails { Wants } {
     let path = match side.extends[i].catalog {
         .Shared(shared) => {
@@ -146,8 +139,6 @@ fn Shelf.side_file(s: Shelf) -> Option<Origin> {
     .Some(Origin { at: jyt.side.of(from.at)?, ..from.clone() })
 }
 
-/// The same, but lost if nobody finds the catalog or can read it. It can have only a side file, and then it has no
-/// entries.
 fn Shelf.opened(s: Shelf, known: Facts) -> Shelf fails { Wants } {
     let .Catalog(from) = s else { return s.clone() }
     let why = match known.catalog(from.at)? {

@@ -85,8 +85,6 @@ priv fn once(all: Vec<Placed>) -> Vec<Placed> {
 }
 
 priv enum Assigned {
-    /// The schemas that fit most closely, and how many fit. Nobody has looked up where a tag or branch leads, because
-    /// one that does not count is named without that
     Counts { all: Vec<Placed>, fitting: u64 }
     /// A catalog cannot be read, so nobody knows
     Broken { schema: jyt.search.Schema, why: str }

@@ -79,7 +79,6 @@ pub fn Facts.give_beside(mut f: Facts, folder: str, move files: Result<jyt.besid
 /// The file that holds the text, or why there is none
 pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) { f.texts.insert(address.clone(), move file) }
 
-/// Or why nobody can get there
 pub fn Facts.give_tip(mut f: Facts, version: jyt.place.Version, move commit: Result<jyt.commit.Commit, str>) {
     match move commit {
         .Ok(c) => { f.tips.insert(version.clone(), .Ok(c.top.clone())); f.commits.insert(c.top.clone(), move c) },
@@ -87,7 +86,6 @@ pub fn Facts.give_tip(mut f: Facts, version: jyt.place.Version, move commit: Res
     }
 }
 
-/// What `look` finds for each of these, or else all that it lacks for any of them, so that this is fetched side by side
 fn each<T, U>(all: Vec<T>, look: (T) -> Result<U, Wants>) -> Vec<U> fails { Wants } {
     let found: Vec<U> = []
     let lacks = Wants { facts: [] }
@@ -137,7 +135,6 @@ pub fn Facts.catalog(f: Facts, path: str) -> jyt.disk.Read<view jyt.catalog.Cata
 
 pub fn Facts.side(f: Facts, path: str) -> jyt.disk.Read<view jyt.side.Side> from { f } fails { Wants } { f.content(f.sides, .Side(path.clone()), path)? }
 
-/// What a file holds. Its commit says so if there is none.
 priv fn Facts.content<T>(f: Facts, files: Map<str, jyt.disk.Read<T>>, fact: Fact, path: str) -> jyt.disk.Read<view T> from { files } fails { Wants } {
     if f.commit(path) is .Some(commit) && commit.at(path).unread<view T>() is .Some(none) { return none }
     let .Some(found) = files.get_view(path) else { fail Wants { facts: [fact.clone()] } }

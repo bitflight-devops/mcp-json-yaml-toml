@@ -9,16 +9,12 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
     let found: Vec<Option<jyt.search.Answer>> = [.None for _ in subjects]
     // The files whose choice can go on. The first one is the last here
     let ready = [subjects.len() - 1 - i for i in 0..subjects.len()]
-    // The files that wait for a fact, and for how many facts each file waits
     let open: Map<jyt.choice.Fact, Vec<u64>> = Map.new()
     let lacks: Vec<u64> = [0 for _ in subjects]
-    // What Git gets runs beside this. Each task takes one order, with the time when somebody asked, and gives back what
-    // came of it
     let orders: std.sync.Channel<(jyt.supply.Order, std.time.Timestamp)> = std.sync.Channel.unbounded()
     let done: std.sync.Channel<jyt.supply.Done> = std.sync.Channel.unbounded()
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        // Since when each address has no answer, and how many tasks still run
         let asked: Map<str, std.time.Timestamp> = Map.new()
         let running: u64 = 0
         loop {

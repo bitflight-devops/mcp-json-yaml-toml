@@ -50,7 +50,7 @@ priv fn read_shared(text: str) -> Result<Shared, str> {
     if url.host.is_empty() || decoded(url.host).starts_with("-") || url.path.len() < 2 { return .Err(FORM.clone()) }
     let (name, inside) = halves(place, ":")
     let version = Version { repository: url.text.clone(), name: if name.is_empty() { "HEAD" } else { decoded(name) } }
-    // Git reads each of these as something else than the name of a tag or a branch, which can have none of them
+    // Git reads each of these as something else than the name of a tag or a branch
     if version.name.starts_with("-") || version.name.starts_with("+") || std.bytes.of_str(" ~^:?*[\\").any({ c => std.bytes.of_str(version.name).contains(c) }) { return .Err(FORM.clone()) }
     let top = version.top()
     let path = under(top, decoded(inside))
@@ -63,13 +63,11 @@ pub fn Shared.address(s: Shared) -> str { "${s.version.top()}${s.path}" }
 /// Where the addresses of all its files start
 pub fn Version.top(v: Version) -> str { "git+${v.repository}#${escaped(v.name)}:" }
 
-/// Whether it is the ID of a commit, which stays the same
 pub fn Version.is_id(v: Version) -> bool { (v.name.len() == 40 || v.name.len() == 64) && std.enc.is_lower_hex(v.name) }
 
 /// The tag or branch, as the address has it, or `HEAD`. Empty for the ID of a commit.
 pub fn Version.follows(v: Version) -> str { if v.is_id() { "" } else { escaped(v.name) } }
 
-/// The version with this top
 pub fn version_of(top: str) -> Version {
     let (repository, name) = halves(top[4..top.len() - 1].clone(), "#")
     Version { repository, name: decoded(name) }

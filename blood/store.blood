@@ -36,8 +36,6 @@ pub fn keep(address: str, move body: Result<std.bytes.Bytes, str>, asked: std.ti
     if jyt.saved.age(path) is .Some(_) { .Ok(path) } else { .Err(why) }
 }
 
-/// Where the text of an address is saved, or nothing if nothing can be saved. Many files have the same name on the
-/// web, such as `schema.json`, so the address decides too.
 priv fn path_of(address: str) -> Option<str> needs { std.sys.Env } {
     let folder = jyt.saved.folder()?
     let name = ""

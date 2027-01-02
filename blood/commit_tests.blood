@@ -5,7 +5,6 @@ namespace jyt.choice
 priv const ID: str = "0123456789012345678901234567890123456789"
 priv const TOP: str = "git+https://h/r.git#0123456789012345678901234567890123456789:"
 
-/// The repository of the tests at a tag, a branch, or a commit
 priv fn at(name: str) -> jyt.place.Version { .{ repository: "https://h/r.git", name: name.clone() } }
 
 priv const NEVER: jyt.place.Version = .{ repository: "https://h/never.git", name: "v1" }
@@ -15,7 +14,6 @@ priv struct Other {
     entries: Vec<(str, str)> = []
     side: jyt.side.Side = .{ folder: "" }
     beside: Result<Vec<jyt.beside.Own>, str> = .Ok([])
-    /// Whether nobody can get to the first of its two tags
     v1_is_lost: bool = false
 }
 
@@ -228,8 +226,6 @@ fn has(known: Facts, fact: Fact) -> bool {
     }
 }
 
-/// What a search asks another repository or the web for, one line for each time that it has to wait. Behind a tag are
-/// the files that it needs there
 priv fn asked(file: jyt.search.Subject, other: Other) -> str {
     let known = Facts.new(.Some("/home/me"))
     let asked: Vec<str> = []

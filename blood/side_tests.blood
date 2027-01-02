@@ -376,7 +376,6 @@ test "a catalog that a side file names and that cannot be read has nothing for a
             put("/p/a/.schemas/catalog.json", "[]")?
             let seen = search(["/p/x.json"])?
             assert seen.asked == "https://h/s.json" && seen.answers.contains("(Topic.NotRead /p/a/.schemas/catalog.json: This file is not a catalog")
-            // The user can correct the catalog of the project itself, so what is beside it still counts
             assert file_of(search(["/p/a/x.json"])?.first) == file
         }
     }

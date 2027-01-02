@@ -33,7 +33,6 @@ pub fn counts(folder: str, name: str) -> bool {
     stem_of(name) is .Some(_) && !(jyt.side.of(catalog) is .Some(side) && (path == catalog || path == side))
 }
 
-/// Folders further down do not count.
 pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Users } {
     let found = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return .Err("the folder $folder cannot be listed") } }
     let files: Vec<Own> = []

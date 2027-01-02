@@ -26,7 +26,6 @@ test "only the whole ID of a commit stays the same, and any other version can le
     ] { assert "$version: ${jyt.place.shared("git+https://h/r.git#$version:a.json")?.version.follows()}" == "$version: $follows" }
 }
 
-/// What is wrong with an address, in the words that somebody needs to correct it
 priv fn told(answer: str) -> str {
     for (words, what) in [("in the form", "form"), ("only https:// and ssh://", "scheme"), ("holds a login", "login"), ("as %3F", "query"), ("a part of a schema", "part"), ("inside the repository", "outside"), ("no Git here", "no Git")] { if answer.contains(words) { return what.clone() } }
     answer.clone()
@@ -81,7 +80,6 @@ test "an address that no repository can have is refused, and no answer repeats a
             ("https://dev:443/SECRET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "login"),
             ("https://dev:SEC?RET@h/r.git#v1:a.json", "https://...@?...", "query"),
             ("https://dev:SEC#RET@h/r.git#v1:a.json", "https://...@h/r.git#v1:a.json", "part"),
-            // The name of a user is no secret for SSH, but what follows it can be
             ("ssh://git@h/r.git#v1:../a.json", "", "outside"),
             ("ssh://git@h/r.git#schemas@1.2.0:../a.json", "ssh://git@...@1.2.0:../a.json", "outside"),
             ("ssh://git:SECRET@h/r.git#v1:a.json", "ssh://...@h/r.git#v1:a.json", "login"),

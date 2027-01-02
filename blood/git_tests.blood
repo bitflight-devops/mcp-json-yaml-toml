@@ -1,13 +1,10 @@
-/// Searches that take files from other repositories with the Git of this computer. Without a Git, these tests fail.
 namespace jyt.search
 
-/// The time of this computer and some seconds
 priv layer Later(seconds: i64): std.sys.Clock needs { std.sys.Clock } {
     fn wall() -> std.time.Timestamp { std.time.add(std.sys.Clock.wall(), std.time.seconds(seconds)) ?? std.sys.Clock.wall() }
     ..
 }
 
-/// A folder with all that a test has: the repositories of `https://h/` in `hosts`, a home folder, and the project `p`
 priv struct Bed { top: str, env: Vec<(str, str)> }
 
 priv fn bed(settings: str = "") -> Bed needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
@@ -24,7 +21,6 @@ priv fn bed(settings: str = "") -> Bed needs { std.sys.Fs, std.sys.Env, std.sys.
 
 priv fn Bed.remove(b: Bed) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(b.top) }
 
-/// What the program finds in its environment. Git writes down in `trace` what it does
 priv fn Bed.variables(b: Bed, more: Vec<(str, str)> = []) -> std.sys.EnvMap {
     let all: Vec<(str, str)> = [("GIT_TRACE", "${b.top}/trace"), ("GIT_TRACE_PACKET", "${b.top}/trace")]
     all.append_cloned(b.env)
@@ -40,7 +36,6 @@ priv fn Bed.git(b: Bed, folder: str, args: Vec<str>) -> str needs { std.sys.Proc
     std.sys.Process.run(c)?.stdout.trim()
 }
 
-/// Commits files to a repository, lets a tag lead there, and gives the ID
 priv fn Bed.publish(b: Bed, name: str, files: Vec<(str, str)>, tag: str = "v1", init: Vec<str> = []) -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
     let folder = "${b.top}/hosts/$name.git"
     for (path, text) in files { put("$folder/$path", text)? }
@@ -55,17 +50,14 @@ priv fn Bed.publish(b: Bed, name: str, files: Vec<(str, str)>, tag: str = "v1", 
     b.git(folder, ["rev-parse", "HEAD"])?
 }
 
-/// A project, and the repository whose catalog it uses. The path of the schema starts in `.schemas`
 priv fn Bed.orders(b: Bed, schema: str = "order.json") -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
     put("${b.top}/p/x.json", "{}")?
     put("${b.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)?
     b.publish("orders", [(".schemas/catalog.json", catalog([(schema.clone(), "*.json")])), (".schemas/$schema", "{\"title\": \"one\"}"), ("settings", "{}")])?
 }
 
-/// Searches for the schema of `x.json` in the project
 priv fn Bed.check(b: Bed, wait: i64 = 30) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } { search(["${b.top}/p/x.json"], .{ wait })? }
 
-/// One call in which each look at the clock is 3 seconds after the one before
 priv fn slowly(paths: Vec<str>) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } {
     std.sys.Clock.Test.set_step(std.time.seconds(3))
     defer std.sys.Clock.Test.set_step(std.time.seconds(0))
@@ -74,7 +66,6 @@ priv fn slowly(paths: Vec<str>) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys
 
 priv fn Bed.check_slowly(b: Bed) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } { slowly(["${b.top}/p/x.json"])? }
 
-/// The commands that the program ran since the last call, in their order, and what it asked the servers for
 priv fn Bed.ran(b: Bed) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists("${b.top}/trace")? { return ([], []) }
     let commands: Vec<str> = []
@@ -90,10 +81,8 @@ priv fn Bed.ran(b: Bed) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { std
     (commands, wants)
 }
 
-/// Only the names of the commands
 priv fn Bed.names(b: Bed) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.join([c.split(" ")[0].clone() for c in b.ran()?.0], " ") }
 
-/// The files that the program saved of other repositories
 priv fn Bed.saved(b: Bed) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let top = "${b.top}/home/.cache/mcp-json-yaml-toml/git"
     let out: Vec<str> = []
@@ -101,7 +90,6 @@ priv fn Bed.saved(b: Bed) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErr
     out
 }
 
-/// What is in the file that holds the schema of the first answer
 priv fn text_of(seen: Seen) -> str needs { std.sys.Fs } {
     let .One { schema } = seen.first.outcome else { return "" }
     std.sys.Fs.read_text(schema.file) ?? ""
@@ -140,10 +128,8 @@ test "a saved commit counts for an hour, and a new one brings each file that was
                 assert seen.answers.starts_with("git+https://h/orders.git#$id:parts/order.json by ") && text_of(seen) == "{\"title\": \"two\"}"
                 assert bed.names()? == "fetch diff-tree fetch cat-file"
             }
-            // The tag did not move
             provide { Later(7400) } { assert text_of(bed.check()?) == "{\"title\": \"two\"}" && bed.names()? == "fetch diff-tree" }
             provide { Later(7500) } { assert text_of(bed.check()?) == "{\"title\": \"two\"}" && bed.names()? == "" }
-            // Nothing leads to the list of the old commit any more
             assert bed.saved()?.filter({ path => path.ends_with(".list") }).len() == 1
         }
     }
@@ -180,7 +166,6 @@ test "a repository that took long to fail is asked again after a minute, and a s
             std.sys.Clock.Test.advance(std.time.seconds(60))
             let found = bed.check()?.answers
             assert found.contains(":.schemas/order.json by ")
-            // Now there is a saved one
             std.sys.Clock.Test.advance(std.time.seconds(4_000))
             std.sys.Fs.rename(there, gone)?
             let _ = bed.ran()?
@@ -215,7 +200,6 @@ test "if more files of a saved commit cannot be fetched, the next check asks aga
             std.sys.Fs.rename(gone, there)?
             let _ = bed.ran()?
             assert search([y.clone()], wait: 30)?.answers.ends_with(" seconds ago, and the next try is a minute after that one)")
-            // What is saved counts all the same
             assert bed.check()?.answers == first.answers && bed.names()? == ""
             std.sys.Clock.Test.advance(std.time.seconds(60))
             assert search([y.clone()], wait: 30)?.first.outcome is .One { .. } && bed.names()? == "fetch cat-file"
@@ -228,7 +212,6 @@ test "after a failure, nobody asks for more files of the same commit in one run"
         let bed = bed()?
         defer bed.remove()
         let _ = bed.orders()?
-        // The search looks beside one catalog after the other
         bed.publish("orders", [(".schemas/catalog.json", catalog([("https://w/s.json", "*.json")])), (".schemas/config.json", r#"{"extends": ["../more"]}"#), ("more/.schemas/catalog.json", catalog([])), ("more/.schemas/b.json", "[]")])?
         provide { std.sys.Env.Fixed(bed.variables()), std.sys.Clock.Test } {
             let _ = bed.check()?
@@ -258,13 +241,12 @@ test "how long one server takes does not count for another one that is asked lat
     }
 }
 
-/// Lets each server do this in the folder of the bed before it sends files. Git runs it with a shell on each system
+/// Git runs the command with a shell on each system
 priv fn Bed.serve(b: Bed, command: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let settings = "${b.top}/settings"
     put(settings, "${std.sys.Fs.read_text(settings)?}[uploadpack]\n\tpackObjectsHook = \"(cd '${b.top}' && $command) &&\"\n")?
 }
 
-/// A server that only gives a sign of life, until somebody ends it
 priv const HANGS: str = "for i in `seq 600`; do echo >> alive; sleep 0.05; done"
 
 priv fn Bed.server_goes_on(b: Bed) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
@@ -328,13 +310,11 @@ test "a damaged file in the cache counts as not there" {
             for path in saved {
                 let whole = std.sys.Fs.read(path)?
                 let half = whole.len() / 2
-                // As after a loss of power, and with one other byte
                 let zeros = whole[0..half].to_vec()
                 while zeros.len() < whole.len() { zeros.push(0) }
                 let other = whole.clone()
                 other[half] = if other[half] == 'a' { 'b' } else { 'a' }
                 for damaged in [Vec.new<u8>(), whole[0..half].to_vec(), zeros, other] {
-                    // The time of the file stays the one of the last fetch
                     std.sys.Fs.write(path, damaged)?
                     let _ = bed.ran()?
                     let seen = bed.check()?
@@ -353,7 +333,6 @@ test "an old server that sends nothing by its ID sends the whole commit, also fo
             let bed = bed(settings)?
             defer bed.remove()
             let _ = bed.orders()?
-            // Now only the tag leads to the commit, and no branch
             bed.publish("orders", [("settings", "[]")], "v2")?
             put("${bed.top}/p/y.json", r#"{"$schema": "git+https://h/orders.git#v1:settings"}"#)?
             provide { std.sys.Env.Fixed(bed.variables()) } {
@@ -378,7 +357,6 @@ test "a repository with long IDs works like the others, by a tag and by the ID, 
                     let seen = bed.check()?
                     assert seen.answers.starts_with("git+https://h/long.git#$id:a.json by ") && text_of(seen) == "{\"title\": \"long\"}"
                 }
-                // An ID always leads to the same commit
                 let _ = bed.ran()?
                 provide { Later(1_000_000) } { assert bed.check()?.first.outcome is .One { .. } && bed.names()? == "" }
             }
@@ -387,14 +365,12 @@ test "a repository with long IDs works like the others, by a tag and by the ID, 
 }
 
 test "no login from a setting of Git gets into an answer or a saved file" {
-    // Nobody listens there
     for address in ["https://me:hunter2@127.0.0.1:1/", "https://hunter2@127.0.0.1:1/", "https://127.0.0.1:1/?key=hunter2&path=", "https://127.0.0.1:1/me:hunter2@"] {
         provide { std.sys.Host, std.tasks.PoolTasks } {
             let bed = bed("[url \"$address\"]\n\tinsteadOf = https://login/\n")?
             defer bed.remove()
             put("${bed.top}/p/x.json", r#"{"$schema": "git+https://login/r.git#v1:a.json"}"#)?
             provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "https")])), std.sys.Clock.Test } {
-                // Only then is the reason saved
                 let seen = bed.check_slowly()?
                 assert seen.answers.ends_with("a setting of Git puts a login or a query into the address. git ls-remote shows it") && !seen.answers.contains("hunter2")
                 let saved = bed.saved()?
@@ -417,7 +393,6 @@ test "SSH is told to ask nobody, and what it says is in the reason" {
     }
 }
 
-/// All files below a folder, with what they hold
 priv fn contents(folder: str) -> Map<str, Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Map<str, Vec<u8>> = Map.new()
     let folders: Vec<str> = [folder.clone()]
@@ -439,7 +414,6 @@ test "in a hook of Git, the repository of the hook stays as it is" {
         bed.git(project, ["commit", "-q", "-m", "x"])?
         let git = "$project/.git"
         let before = contents(git)?
-        // Git sets these for a hook, or for what runs in a receiving repository
         let hook: Vec<(str, str)> = [("GIT_DIR", git.clone()), ("GIT_WORK_TREE", project.clone()), ("GIT_INDEX_FILE", "$git/index"), ("GIT_COMMON_DIR", git.clone()), ("GIT_OBJECT_DIRECTORY", "$git/objects"), ("GIT_ALTERNATE_OBJECT_DIRECTORIES", "$git/objects"), ("GIT_SHALLOW_FILE", "$git/shallow"), ("GIT_PREFIX", "data/")]
         provide { std.sys.Env.Fixed(bed.variables(hook)) } { assert text_of(bed.check()?) == "{\"title\": \"one\"}" }
         let after = contents(git)?
@@ -459,7 +433,6 @@ test "the values in a file do not change what Git is asked for" {
             provide { std.sys.Env.Fixed(bed.variables()) } { assert text_of(bed.check()?) == "{\"title\": \"one\"}" }
             let (commands, wants) = bed.ran()?
             assert commands.len() == 4 && wants.len() > 1
-            // Each bed has its own commit
             records.push((commands, wants.slice(1, wants.len())))
         }
     }
@@ -521,7 +494,6 @@ test "only the files that are needed, and those in its folders .schemas, come fr
         bed.publish("other", [("parts/catalog.json", catalog([("../settings", "y.json")])), (".schemas/catalog.json", catalog([])), ("settings", "{}")])?
         provide { std.sys.Env.Fixed(bed.variables()) } {
             assert text_of(bed.check()?) == "{\"title\": \"one\"}"
-            // The catalog and the schema of one, and both catalogs of the other
             assert bed.saved()?.filter({ path => path.ends_with(".json") }).len() == 4
         }
     }
@@ -540,7 +512,6 @@ test "a project can name many repositories, and the search goes on when it has a
     }
 }
 
-/// An address that is asked for while Git runs. It is answered as soon as there is a file `git`
 priv layer jyt.web.Web.Beside(top: str): jyt.web.Web needs { std.sys.Fs, std.sys.Clock } {
     let open: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
     fn ask(addresses: Vec<str>) { std.sync.Shared.with_mutex(open) { mut o => o.append_cloned(addresses) } }
@@ -564,7 +535,6 @@ test "a download and a repository are fetched at the same time" {
         let _ = bed.orders()?
         // In the project of `x.json`, the address could be in the shared catalog, so nobody would ask the web yet
         put("${bed.top}/q/y.json", r#"{"$schema": "https://w/s.json"}"#)?
-        // The first repository leads to the second one
         put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/product.git#v1"]}"#)?
         bed.publish("product", [(".schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)])?
         // The download is only there when Git gets the second one, and Git does not go on until the download was taken
@@ -584,7 +554,6 @@ test "two processes that start at once give one answer" {
         let bed = bed()?
         defer bed.remove()
         let _ = bed.orders()?
-        // Each server waits until both are at work
         bed.serve("echo >> both; for i in `seq 100`; do test `wc -l < both` -ge 2 && break; sleep 0.05; done")?
         let answers: std.sync.Channel<str> = std.sync.Channel.unbounded()
         scope {
@@ -629,14 +598,12 @@ test "the side file of a repository leads to another one, and the file beside th
             let first = bed.check()?
             assert first.answers == "$address by $catalog"
             assert first.first.outcome is .One { schema } && schema.copy_of == "git+https://h/orders.git#$id:.schemas/my%20order.json"
-            // What the file says is not known any more, and nobody can get it again
             for path in bed.saved()? { if std.sys.Fs.read_text(path)? == "{\"$$id\": \"$address\"}" { std.sys.Fs.remove(path)? } }
             std.sys.Fs.rename(orders, "${bed.top}/hosts/gone.git")?
             let seen = search(["${bed.top}/p/x.json"], wait: 30, web: [(address.clone(), .Ok("{}"))])?
             assert seen.answers.starts_with("$address by $catalog (Topic.NotRead git+https://h/orders.git#$id:.schemas: ") && seen.answers.contains("does not appear to be a git repository")
             std.sys.Fs.rename("${bed.top}/hosts/gone.git", orders)?
         }
-        // A link, as Git keeps it on each system
         bed.git(orders, ["update-index", "--cacheinfo", "120000,${bed.git(orders, ["rev-parse", "HEAD:.schemas/more/b.json"])?},.schemas/my order.json"])?
         bed.git(orders, ["commit", "-q", "-m", "x"])?
         bed.git(orders, ["tag", "-f", "v1"])?

@@ -33,7 +33,6 @@ priv fn give(mut f: Facts, which: u64) -> bool {
         24 => f.give_at("/p/.schemas/catalog.json", .{ real: "/p/.schemas/catalog.json" }),
         25 => f.give_at("/home/me/.schemas/catalog.json", .{ real: "/home/me/.schemas/catalog.json", thing: .File }),
         26 => f.give_at("/p/c", .{ real: "/p/c", thing: .Folder }),
-        // Only the folder that is written with an escape is there
         27 => f.give_at("/p/b", .{ real: "/p/b" }),
         28 => f.give_at("/p/%62", .{ real: "/p/%62", thing: .Folder }),
         _ => { return false },
@@ -47,8 +46,6 @@ priv fn catalog(url: str, pattern: str) -> jyt.disk.Read<jyt.catalog.Catalog> {
 
 priv fn chosen(path: str, known: Facts) -> str fails { Wants } { std.json.encode(choose(.{ path: path.clone() }, .Computer, .Text, known)?) }
 
-/// Whether an answer stays the same without a fact, or else wants it and nothing else. All others are known, and
-/// `lacks` has this one alone. So no order in which the facts arrive can change an answer.
 fn waits(answer: Result<str, Wants>, expected: str, lacks: Facts) -> bool {
     match answer {
         .Ok(text) => text == expected,
