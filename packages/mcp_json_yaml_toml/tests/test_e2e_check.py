@@ -41,15 +41,14 @@ def run(folder: Path, *command: str, **env: str) -> subprocess.CompletedProcess[
     )
 
 
-@pytest.mark.parametrize("name", ["jyt", "mcp-json-yaml-toml"])
 @pytest.mark.parametrize("argument", ["--hoo", "chekc"])
 def test_command_when_an_argument_is_unknown_then_starts_no_server(
-    tmp_path: Path, name: str, argument: str
+    tmp_path: Path, argument: str
 ) -> None:
-    result = run(tmp_path, *server_command(name), argument)
+    result = run(tmp_path, *server_command(), argument)
 
     assert result.returncode == 2
-    assert f"usage: {name} " in result.stderr
+    assert "usage: jyt " in result.stderr
     assert argument in result.stderr
 
 
@@ -102,7 +101,7 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
     # A build of the package from Git would download all its dependencies
     [[hook]] = load_yaml_documents(HOOKS.read_text(encoding="utf-8"))
     [program, *arguments] = hook["entry"].split()
-    assert program == "mcp-json-yaml-toml"
+    assert program == "jyt"
     [server, *start] = server_command()
     # prek reads a backslash in the entry as the start of an escape
     hook |= {"language": "system", "entry": Path(server).as_posix()}

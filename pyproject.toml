@@ -1,5 +1,5 @@
 [project]
-name = "mcp-json-yaml-toml"
+name = "jyt"
 description = "MCP server that shows the structure of JSON, YAML, and TOML files and checks them against their schemas"
 readme = "README.md"
 dynamic = ["version"]
@@ -52,7 +52,6 @@ telemetry = [
 
 [project.scripts]
 jyt = "mcp_json_yaml_toml.cli:main"
-mcp-json-yaml-toml = "mcp_json_yaml_toml.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/bitflight-devops/mcp-json-yaml-toml"

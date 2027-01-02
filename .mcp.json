@@ -3,7 +3,7 @@
     "json-yaml-toml": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "mcp-json-yaml-toml"],
+      "args": ["run", "jyt"],
       "env": {}
     }
   }

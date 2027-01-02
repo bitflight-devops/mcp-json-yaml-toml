@@ -1,6 +1,6 @@
 # Check data files in CI
 
-The command `mcp-json-yaml-toml check` works as one step of a CI job. It finds what got past the [check before a commit](commit-hook.md), for example because someone has no hook in their clone.
+The command `jyt check` works as one step of a CI job. It finds what got past the [check before a commit](commit-hook.md), for example because someone has no hook in their clone.
 
 If your CI already runs all hooks with `prek run --all-files` or `pre-commit run --all-files`, set up the [hook](commit-hook.md) instead. It then runs in CI too.
 
@@ -30,7 +30,7 @@ jobs:
       - shell: bash
         run: |
           git ls-files -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml' |
-            xargs -0 uvx mcp-json-yaml-toml@latest check --
+            xargs -0 uvx jyt@latest check --
 ```
 
 If your default branch has another name, replace `main`. Keep `shell: bash`: with it, the step also fails if `git ls-files` fails.
@@ -47,21 +47,21 @@ check-data-files:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     - set -o pipefail
-    - pip install mcp-json-yaml-toml
+    - pip install jyt
     - >-
       git ls-files -z -- ':(icase)*.json' ':(icase)*.jsonc' ':(icase)*.jsonl' ':(icase)*.ndjson' ':(icase)*.yaml' ':(icase)*.yml' ':(icase)*.toml'
-      | xargs -0 mcp-json-yaml-toml check --
+      | xargs -0 jyt check --
 ```
 
 The image needs Git. `python:3.13` has it, and `python:3.13-slim` does not. With `set -o pipefail`, the job also fails if `git ls-files` fails.
 
 ## Any other CI
 
-Run the same command where Git, Python 3.11 or newer, and the package are there. The job can also check only the files that a change touches. Give their names to `mcp-json-yaml-toml check --`.
+Run the same command where Git, Python 3.11 or newer, and the package are there. The job can also check only the files that a change touches. Give their names to `jyt check --`.
 
 The command downloads [yq](environment-variables.md) and the schemas that it needs. If a schema cannot be downloaded, the job says so and does not fail.
 
-A new release can find more errors than the one before it. To choose yourself when that happens, name a version, such as `mcp-json-yaml-toml@3.3.0` for `uvx` or `mcp-json-yaml-toml==3.3.0` for `pip`.
+A new release can find more errors than the one before it. To choose yourself when that happens, name a version, `jyt@<version>` for `uvx` or `jyt==<version>` for `pip`.
 
 ### Schemas in private repositories
 

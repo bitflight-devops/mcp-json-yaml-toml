@@ -10,5 +10,5 @@ trap 'rm -rf "${folder}"' EXIT
 cd "$(dirname "$0")/../bundle"
 cp icon.png pyproject.toml server.py "${folder}"
 jq --arg version "${version}" '.version = $version' manifest.json >"${folder}/manifest.json"
-uv add --quiet --frozen --project "${folder}" "mcp-json-yaml-toml==${version}"
+uv add --quiet --frozen --project "${folder}" "jyt==${version}"
 npx -y @anthropic-ai/mcpb pack "${folder}" "${file}"

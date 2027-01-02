@@ -41,12 +41,12 @@ from typing import Any
 RESPONSE_TIMEOUT: float = 30.0
 
 
-def server_command(name: str = "mcp-json-yaml-toml") -> list[str]:
+def server_command() -> list[str]:
     # Absolute paths, because the server's own PATH may lead to neither program
     directory = os.environ.get("MCP_SERVER_DIR")
     if directory is None:
-        return [shutil.which("uv") or "uv", "run", "--no-sync", name]
-    server = shutil.which(name, path=directory)
+        return [shutil.which("uv") or "uv", "run", "--no-sync", "jyt"]
+    server = shutil.which("jyt", path=directory)
     if server is None:
         raise FileNotFoundError(f"No server in MCP_SERVER_DIR ({directory!r})")
     return [server]

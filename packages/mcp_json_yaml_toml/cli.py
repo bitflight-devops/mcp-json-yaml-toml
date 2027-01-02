@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import sys
 from importlib import import_module
-from pathlib import Path
 
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.refresh import refresh_schemas
@@ -15,9 +14,8 @@ __all__ = ["main"]
 
 def main() -> None:  # pragma: no cover
     """Check files, fetch new versions of schemas, or start the MCP server."""
-    called = Path(sys.argv[0]).stem
     parser = argparse.ArgumentParser(
-        prog=called if called == "jyt" else "mcp-json-yaml-toml",
+        prog="jyt",
         description="Without a command, start the MCP server on standard input and output.",
         allow_abbrev=False,
     )
