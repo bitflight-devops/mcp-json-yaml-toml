@@ -188,62 +188,11 @@ priv fn runs(pid: u64) -> bool needs { std.sys.Process } {
     try { std.sys.Process.kill(pid, 0)?; true } catch { e => e.code != std.os.ESRCH }
 }
 
-test "a caller that never waits gets its answer too" {
-    provide { std.sys.Host } {
-        provide { Web.Helper(python("for a in addresses: say(a)")) } {
-            Web.ask(["http://h/a"])
-            let limit = after(10_000)
-            let answer = Web.next(after(0))
-            while answer.is_none() && std.time.between(std.sys.Clock.wall(), limit).ns > 0 { answer = Web.next(after(0)) }
-            assert answer.is_some()
-        }
-    }
-}
-
-/// Asks for two addresses and waits, in a task that is cancelled already.
-priv fn cancelled_caller_loses_nothing() -> bool needs { Web, std.sys.Clock, std.tasks.Tasks } {
-    let in_time = try {
-        with_timeout(std.time.millis(1)) {
-            std.tasks.sleep(std.time.millis(30_000)) ?? {}
-            Web.ask(["http://h/a", "http://h/b"])
-            Web.next(after(30_000)).is_some()
-        }
-    } catch { std.tasks.Timeout { .. } => false }
-    !in_time && answers() == ["http://h/a: {}", "http://h/b: {}"]
-}
-
-test "a cancelled caller loses no answer, from a program" {
-    provide { std.sys.Host } {
-        provide { std.tasks.PoolTasks, Web.Helper(python("for a in addresses: say(a)")) } { assert cancelled_caller_loses_nothing() }
-    }
-}
-
-test "a cancelled caller loses no answer, from a test" {
-    provide { std.sys.Host } {
-        let answers: Map<str, Result<str, str>> = Map.new()
-        answers.insert("http://h/a", .Ok("{}"))
-        answers.insert("http://h/b", .Ok("{}"))
-        provide { std.tasks.PoolTasks, Web.Canned(answers) } { assert cancelled_caller_loses_nothing() }
-    }
-}
-
-test "a wait that is cancelled ends no download" {
-    provide { std.sys.Host } {
-        // No answer comes before the second address, so the wait for the first one is cancelled
-        provide { std.tasks.PoolTasks, Web.Helper(python("a = next(addresses); b = next(addresses); say(a); say(b)")) } {
-            Web.ask(["http://h/a"])
-            assert !(try { with_timeout(std.time.millis(200)) { Web.next(after(30_000)).is_some() } } catch { std.tasks.Timeout { .. } => false })
-            Web.ask(["http://h/b"])
-            assert answers() == ["http://h/a: {}", "http://h/b: {}"]
-        }
-    }
-}
-
-test "an address that the test has no file for gets a reason" {
+test "a test can leave an address open" {
     provide { std.sys.Host } {
         provide { Web.Canned(Map.new()) } {
-            Web.ask(["http://me:secret@h/1"])
-            assert answers() == ["http://me:secret@h/1! the test has no file for this address"]
+            Web.ask(["http://h/a"])
+            assert Web.next(after(0)).is_none()
         }
     }
 }

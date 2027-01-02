@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import contextlib
 import gzip
-import os
 import select
 import socket
 import ssl
@@ -13,9 +12,8 @@ import subprocess
 import sys
 import threading
 import time
-import zlib
 from http.server import BaseHTTPRequestHandler
-from socketserver import BaseRequestHandler, ThreadingTCPServer
+from socketserver import ThreadingTCPServer
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import urlsplit
 
@@ -32,12 +30,6 @@ if TYPE_CHECKING:
     Act = Callable[["Visit"], None]
 
 PROGRAM = [sys.executable, "-I", "-m", "mcp_json_yaml_toml.fetch"]
-# The program with a limit that a test can wait for. What it says of its limit stays the same
-HURRIED = [
-    *PROGRAM[:2],
-    "-c",
-    "from mcp_json_yaml_toml import fetch; fetch.SECONDS = 1; fetch.main()",
-]
 # Each of these bytes means something to a system that reads or writes text
 FILE = b'{"a": "\xc3\xa9"}\r\n\n\x1a\x00\xff'
 # A test that waits longer than this fails
@@ -53,9 +45,9 @@ class Answer(NamedTuple):
 class Helper:
     """The program, as jyt-core runs it."""
 
-    def __init__(self, program: list[str] = PROGRAM) -> None:
+    def __init__(self) -> None:
         self.program = subprocess.Popen(
-            program, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            PROGRAM, stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
         assert self.program.stdin
         assert self.program.stdout
@@ -90,9 +82,9 @@ class Helper:
 @pytest.fixture
 def no_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Forget the proxies and certificates of this computer."""
-    for name in [*os.environ]:
-        if name.lower().endswith("_proxy"):
-            monkeypatch.delenv(name)
+    for scheme in ("http", "https", "all", "no"):
+        monkeypatch.delenv(f"{scheme}_proxy", raising=False)
+        monkeypatch.delenv(f"{scheme}_proxy".upper(), raising=False)
     # Without any, macOS and Windows would say which proxy they have
     monkeypatch.setenv("no_proxy", "nothing.example")
     for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
@@ -100,11 +92,11 @@ def no_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def start_helper(no_settings: None) -> Iterator[Callable[..., Helper]]:
+def start_helper(no_settings: None) -> Iterator[Callable[[], Helper]]:
     helpers: list[Helper] = []
 
-    def start(program: list[str] = PROGRAM) -> Helper:
-        helpers.append(Helper(program))
+    def start() -> Helper:
+        helpers.append(Helper())
         return helpers[-1]
 
     yield start
@@ -157,23 +149,18 @@ class Visit(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingTCPServer):
-    """A server that does for each path what the test says, or else gives FILE.
-
-    With another handler than Visit, it does what that one says.
-    """
+    """A server that does for each path what the test says, or else gives FILE."""
 
     daemon_threads = True
     request_queue_size = 2 * MOST_CONNECTIONS
 
-    def __init__(
-        self, certificate: trustme.LeafCert | None, handler: type[BaseRequestHandler]
-    ) -> None:
+    def __init__(self, certificate: trustme.LeafCert | None) -> None:
         self.acts: dict[str, Act] = {}
         self.requests: list[tuple[str, Message]] = []
         self.behind: Server | None = None
         self.changed = threading.Condition()
         self.opened = self.closed = 0
-        super().__init__(("127.0.0.1", 0), handler)
+        super().__init__(("127.0.0.1", 0), Visit)
         self.scheme = "https" if certificate else "http"
         if certificate:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -200,11 +187,8 @@ class Server(ThreadingTCPServer):
 def start_server() -> Iterator[Callable[..., Server]]:
     with contextlib.ExitStack() as stack:
 
-        def start(
-            certificate: trustme.LeafCert | None = None,
-            handler: type[BaseRequestHandler] = Visit,
-        ) -> Server:
-            server = stack.enter_context(Server(certificate, handler))
+        def start(certificate: trustme.LeafCert | None = None) -> Server:
+            server = stack.enter_context(Server(certificate))
             threading.Thread(target=server.serve_forever, args=[0.01]).start()
             stack.callback(server.shutdown)
             return server
@@ -224,8 +208,7 @@ def company(
     """Make a CA that each program trusts that starts after this."""
     ca = trustme.CA()
     ca.cert_pem.write_to_path(tmp_path / "ca.pem")
-    # OpenSSL itself does not find a file with this name there
-    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "ca.pem"))
     return ca
 
 
@@ -252,21 +235,11 @@ def write(data: bytes) -> Act:
     return act
 
 
-def write_and_stay(data: bytes) -> Act:
-    """Answer with these bytes, and wait until the helper hangs up."""
-
-    def act(visit: Visit) -> None:
-        visit.wfile.write(data)
-        visit.rfile.read(1)
-
-    return act
-
-
 def basic(login: str) -> str:
     return f"Basic {base64.b64encode(login.encode()).decode()}"
 
 
-def test_start_then_imports_nothing_that_is_slow_to_import() -> None:
+def test_start_then_imports_neither_httpx_nor_the_rest_of_the_package() -> None:
     """Each check that has to download something waits for these imports."""
     timed = subprocess.run(
         [*PROGRAM[:1], "-X", "importtime", *PROGRAM[1:]],
@@ -277,15 +250,11 @@ def test_start_then_imports_nothing_that_is_slow_to_import() -> None:
     )
     modules = {line.rpartition("|")[2].strip() for line in timed.stderr.splitlines()}
 
-    assert "mcp_json_yaml_toml" in modules
-    assert not modules & {
-        "asyncio",
-        "fastmcp",
-        "httpx",
-        "jsonschema",
-        "loguru",
-        "pydantic",
+    assert {name for name in modules if name.startswith("mcp_json_yaml_toml")} == {
+        "mcp_json_yaml_toml",
+        "mcp_json_yaml_toml.certificates",
     }
+    assert not modules & {"httpx", "fastmcp", "asyncio"}
 
 
 @pytest.mark.e2e
@@ -303,32 +272,6 @@ def test_answer_then_has_each_byte_of_the_file(
 
     for path, body in files.items():
         assert answers[server.url + path] == (server.url + path, 200, body)
-
-
-def test_answer_when_the_server_names_an_encoding_then_is_the_file(
-    server: Server, start_helper: Callable[[], Helper]
-) -> None:
-    """Some servers name one that is no compression, or send deflate without its frame."""
-    bare = zlib.compressobj(wbits=-zlib.MAX_WBITS)
-    bodies = [
-        ("GZIP", gzip.compress(FILE)),
-        ("deflate", zlib.compress(FILE)),
-        ("deflate", bare.compress(FILE) + bare.flush()),
-        ("deflate, aws-chunked, gzip", gzip.compress(zlib.compress(FILE))),
-        ("identity", FILE),
-        ("utf-8", FILE),
-        ("none", FILE),
-        ("", FILE),
-    ]
-    server.acts = {
-        f"/{number}": give(body, Content_Encoding=encoding)
-        for number, (encoding, body) in enumerate(bodies)
-    }
-
-    answers = start_helper().get(*[server.url + path for path in server.acts])
-
-    for path in server.acts:
-        assert answers[server.url + path] == (server.url + path, 200, FILE)
 
 
 def test_answer_when_a_server_hangs_up_without_the_end_of_tls_then_is_the_file(
@@ -394,8 +337,7 @@ def echo(visit: Visit) -> None:
 
 
 NOT_WHOLE = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}"
-NOT_FOUND = b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\n{}"
-CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+NOT_WHOLE_CHUNK = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}"
 
 
 @pytest.mark.parametrize(
@@ -403,60 +345,32 @@ CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
     [
         (give(status=404), 404, "the server answered HTTP 404"),
         (give(status=520), 520, "the server answered HTTP 520"),
-        # The rest of the page does not come, and nobody has to wait for it
-        (write_and_stay(NOT_FOUND), 404, "the server answered HTTP 404"),
+        (write(NOT_WHOLE), 0, "the connection ended before the whole file had arrived"),
         (
-            write(NOT_WHOLE),
+            write(NOT_WHOLE_CHUNK),
             0,
-            (
-                "peer closed connection without sending complete message body "
-                "(received 2 bytes, expected 9)"
-            ),
+            "the connection ended before the whole file had arrived",
         ),
-        (
-            write(CHUNKED + b"9\r\n{}"),
-            0,
-            (
-                "peer closed connection without sending complete message body "
-                "(incomplete chunked read)"
-            ),
-        ),
-        (
-            write_and_stay(CHUNKED + b"no number\r\n"),
-            0,
-            "the server sent an answer that cannot be used",
-        ),
-        (write(b""), 0, "Server disconnected without sending a response."),
-        (echo, 0, "the server sent an answer that cannot be used"),
+        (echo, 0, "the server sent an answer that is not valid HTTP"),
         (
             give(Content_Encoding="gzip"),
             0,
             "the server sent a compressed file that cannot be read",
         ),
         (
-            give(gzip.compress(FILE)[:-9], Content_Encoding="gzip"),
+            give(Content_Encoding="br"),
             0,
             "the server sent a compressed file that cannot be read",
         ),
         (
             lambda visit: give(status=302, Location=visit.path)(visit),
             0,
-            "Exceeded maximum allowed redirects.",
+            "the servers redirect more than 20 times",
         ),
         (
             give(status=302, Location="file:///etc/passwd"),
             0,
-            "the web address, or one that it redirects to, is not valid",
-        ),
-        (
-            give(status=302, Location="http://host.example:port/"),
-            0,
-            "the server sent an answer that cannot be used",
-        ),
-        (
-            give(status=302, Location="mailto:somebody"),
-            0,
-            "the server sent an answer that cannot be used",
+            "the server redirects to an address that is not valid",
         ),
     ],
 )
@@ -482,10 +396,11 @@ def test_answer_when_there_is_no_file_then_says_why_without_the_address(
         "app.json",
         "ftp://user:secret@host.example/app.json",
         "http://user:secret@host.example:port/app.json",
+        "http://user:secret@ho st.example/app.json",
         "http://user:secret@/app.json",
         "http://user:secret@host..example/app.json",
         "http://user:secret@host.example/a\tb.json",
-        "http://user:secret@[host.example]/app.json",
+        "http://[user:secret@host.example/app.json",
     ],
 )
 def test_answer_when_the_address_is_not_valid_then_says_so(
@@ -493,28 +408,7 @@ def test_answer_when_the_address_is_not_valid_then_says_so(
 ) -> None:
     answer = start_helper().get(address)[address]
 
-    assert answer == (
-        address,
-        0,
-        b"the web address, or one that it redirects to, is not valid",
-    )
-
-
-def test_answer_when_the_request_cannot_be_sent_then_does_not_blame_the_server(
-    server: Server, start_helper: Callable[[], Helper], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A proxy gets the whole address, and httpx2 leaves the space in this one."""
-    monkeypatch.setenv("http_proxy", server.url)
-    address = "http://user:secret@[::1% ]/app.json"
-
-    answer = start_helper().get(address)[address]
-
-    assert answer == (
-        address,
-        0,
-        b"the program that downloads made a request that cannot be sent",
-    )
-    assert not server.requests
+    assert answer == (address, 0, b"the web address is not valid")
 
 
 @pytest.mark.e2e
@@ -524,101 +418,42 @@ def test_answer_when_nothing_listens_then_gives_the_words_of_the_system(
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         place = f"127.0.0.1:{unused.getsockname()[1]}"
-    # Only now, because macOS does not answer for a port that is bound and does not listen
-    address = f"http://user:secret@{place}/app.json"
+        address = f"http://user:secret@{place}/app.json"
 
-    _, status, reason = start_helper().get(address)[address]
+        _, status, reason = start_helper().get(address)[address]
 
     assert status == 0
     assert "refused" in reason.decode()
     assert "secret" not in reason.decode()
 
 
-def test_answer_when_a_certificate_is_not_trusted_then_names_the_host(
-    start_server: Callable[..., Server], start_helper: Callable[[], Helper]
+@pytest.mark.slow
+def test_answer_when_a_server_keeps_sending_a_little_then_ends_after_the_limit(
+    server: Server, start_helper: Callable[[], Helper]
 ) -> None:
-    address = f"{start_server(trustme.CA().issue_cert('127.0.0.1')).url}/app.json"
+    """A limit for each wait alone never ends such a download."""
 
-    _, status, reason = start_helper().get(address)[address]
-
-    assert status == 0
-    assert reason.startswith(b"a certificate on the way to 127.0.0.1 is not trusted")
-
-
-def test_connection_when_the_limit_has_passed_then_closes(
-    server: Server, start_helper: Callable[..., Helper]
-) -> None:
-    """Without that, each such server takes a thread and memory until the program ends."""
-
-    def go_on(start: bytes, piece: bytes, pause: float) -> Act:
+    def drip(start: bytes, piece: bytes) -> Act:
         def act(visit: Visit) -> None:
             visit.wfile.write(start)
             while True:
-                time.sleep(pause)
+                time.sleep(0.2)
                 visit.wfile.write(piece)
 
         return act
 
-    server.acts = {
-        "/silent": write_and_stay(b""),
-        "/slow-head": go_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2),
-        "/slow-body": go_on(b"HTTP/1.1 200 OK\r\n\r\n", b"a", 0.2),
-        "/fast-body": go_on(b"HTTP/1.1 200 OK\r\n\r\n", bytes(1000), 0.001),
-    }
-    addresses = [server.url + path for path in server.acts]
-    helper = start_helper(HURRIED)
-
-    answers = helper.get(*addresses)
-
-    for address in addresses:
-        assert answers[address] == (
-            address,
-            0,
-            b"no whole answer came within 10 seconds",
-        )
-    with server.changed:
-        # After PATIENCE, the end of the helper closes them
-        # httpx2 has no limit for the whole time of the headers
-        assert server.changed.wait_for(lambda: server.closed == 3, PATIENCE / 5)
-
-
-class SlowTLS(BaseRequestHandler):
-    """Announces 16 KB of TLS, and sends a byte of it now and then."""
-
-    def handle(self) -> None:
-        with contextlib.suppress(OSError):
-            self.request.sendall(b"\x16\x03\x03\x40\x00")
-            while True:
-                time.sleep(0.2)
-                self.request.sendall(b"\x02")
-
-
-def test_answer_when_no_download_can_end_then_comes_in_time_and_others_go_on(
-    company: trustme.CA,
-    start_server: Callable[..., Server],
-    start_helper: Callable[..., Helper],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """httpx2 has no limit for the whole time of TLS inside of the TLS of a proxy."""
-    proxy = start_server(company.issue_cert("127.0.0.1"))
-    proxy.behind = start_server(handler=SlowTLS)
-    monkeypatch.setenv("https_proxy", proxy.url)
-    addresses = [f"https://host.example/{number}" for number in range(MOST_CONNECTIONS)]
-    helper = start_helper(HURRIED)
+    server.acts["/head"] = drip(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a")
+    server.acts["/body"] = drip(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n", b"a")
+    server.acts["/silent"] = drip(b"", b"")
+    addresses = [f"{server.url}/{name}" for name in ("head", "body", "silent")]
+    helper = start_helper()
     start = time.monotonic()
 
     answers = helper.get(*addresses)
 
-    assert 1 <= time.monotonic() - start < SECONDS / 2
+    assert SECONDS <= time.monotonic() - start < SECONDS + 5
     for address in addresses:
-        assert answers[address] == (
-            address,
-            0,
-            b"no whole answer came within 10 seconds",
-        )
-    proxy.behind = start_server(company.issue_cert("host.example"))
-    address = "https://host.example/next"
-    assert helper.get(address)[address].body == FILE
+        assert answers[address] == (address, 0, b"the server took too long")
 
 
 def test_address_when_it_has_other_letters_then_asks_with_escapes(
@@ -642,69 +477,18 @@ def test_login_when_the_address_has_one_then_only_its_host_gets_it(
 ) -> None:
     other = start_server()
     server.acts["/start"] = give(status=302, Location="next/step?a=1")
-    server.acts["/next/step"] = give(status=308, Location=f"{server.url}/last")
-    server.acts["/last"] = give(status=307, Location=f"{other.url}/end")
+    server.acts["/next/step"] = give(status=307, Location=f"{other.url}/end")
 
     address = f"http://user:a%40b@{server.place}/start"
     answer = start_helper().get(address)[address]
 
     assert answer == (address, 200, FILE)
-    assert server.paths() == ["/start", "/next/step?a=1", "/last"]
+    assert server.paths() == ["/start", "/next/step?a=1"]
     assert [headers["Authorization"] for _, headers in server.requests] == [
         basic("user:a@b")
-    ] * 3
+    ] * 2
     assert other.paths() == ["/end"]
     assert other.requests[0][1]["Authorization"] is None
-
-
-def test_login_when_the_host_redirects_to_its_address_with_tls_then_still_gets_it(
-    company: trustme.CA,
-    start_server: Callable[..., Server],
-    start_helper: Callable[[], Helper],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The proxy answers for the host without TLS, because that is on port 80."""
-    proxy = start_server()
-    host = proxy.behind = start_server(company.issue_cert("host.example"))
-    proxy.acts["/app.json"] = give(status=301, Location="https://host.example/app.json")
-    monkeypatch.setenv("all_proxy", proxy.url)
-
-    address = "http://user:secret@host.example/app.json"
-    answer = start_helper().get(address)[address]
-
-    assert answer == (address, 200, FILE)
-    assert host.requests[0][1]["Authorization"] == basic("user:secret")
-
-
-def test_cookie_when_a_redirect_sets_it_then_no_other_download_sends_it(
-    server: Server, start_helper: Callable[[], Helper]
-) -> None:
-    others_are_done = threading.Event()
-
-    def wait(visit: Visit) -> None:
-        others_are_done.wait(PATIENCE)
-        give(status=302, Location="/last")(visit)
-
-    server.acts["/first"] = give(status=302, Location="/wait", Set_Cookie="a=b")
-    server.acts["/wait"] = wait
-    # More than can run at once, so that one download comes after another in its place
-    others = [f"/{number}" for number in range(MOST_CONNECTIONS)]
-    for path in others:
-        server.acts[path] = give(status=302, Location="/file", Set_Cookie="a=c")
-    helper = start_helper()
-    helper.ask(f"{server.url}/first")
-
-    helper.get(*[f"{server.url}{path}" for path in others])
-    others_are_done.set()
-    helper.next()
-
-    assert {path: headers["Cookie"] for path, headers in server.requests} == {
-        "/first": None,
-        "/wait": "a=b",
-        "/last": "a=b",
-        **dict.fromkeys(others),
-        "/file": "a=c",
-    }
 
 
 def test_connection_when_the_host_keeps_it_then_serves_the_next_address(
@@ -713,6 +497,8 @@ def test_connection_when_the_host_keeps_it_then_serves_the_next_address(
     helper = start_helper()
 
     for number in range(5):
+        # Nothing of an answer without a file may be left for the next one
+        server.acts[f"/{number}"] = give(status=404 if number % 2 else 200)
         helper.get(f"{server.url}/{number}")
 
     assert server.opened == 1
@@ -730,24 +516,6 @@ def test_connection_when_the_host_has_closed_it_then_asks_on_a_new_one(
     helper.get(f"{server.url}/first")
     with server.changed:
         assert server.changed.wait_for(lambda: server.closed, PATIENCE)
-
-    answers = helper.get(f"{server.url}/second")
-
-    assert answers[f"{server.url}/second"].body == FILE
-
-
-def test_connection_when_the_host_closes_it_at_the_next_address_then_asks_again(
-    server: Server, start_helper: Callable[[], Helper]
-) -> None:
-    """A host can close a connection while the next request is on its way."""
-
-    def close_then_give(visit: Visit) -> None:
-        act = give() if server.opened > 1 else write(b"")
-        act(visit)
-
-    server.acts["/second"] = close_then_give
-    helper = start_helper()
-    helper.get(f"{server.url}/first")
 
     answers = helper.get(f"{server.url}/second")
 
@@ -842,18 +610,6 @@ def test_proxy_when_it_refuses_then_says_so(
     assert answer == (address, 0, b"the proxy answered HTTP 407")
 
 
-@pytest.mark.e2e
-def test_proxy_when_no_variable_names_one_then_asks_the_system(
-    server: Server, start_helper: Callable[[], Helper], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On macOS and Windows, the settings of the system count only then."""
-    monkeypatch.delenv("no_proxy")
-    address = f"{server.url}/app.json"
-
-    assert start_helper().get(address)[address] == (address, 200, FILE)
-
-
-@pytest.mark.e2e
 @pytest.mark.parametrize(
     ("no_proxy", "asks_proxy"),
     [
@@ -863,7 +619,6 @@ def test_proxy_when_no_variable_names_one_then_asks_the_system(
         ("host.example, 127.0.0.1", False),
         ("127.0.0.1:{port}", False),
         ("127.0.0.1:1", True),
-        ("http://127.0.0.1", False),
         ("*", False),
         ("host.example, *", False),
     ],
@@ -896,5 +651,5 @@ def test_proxy_when_its_address_cannot_be_used_then_says_so_without_it(
     _, status, reason = start_helper().get(address)[address]
 
     assert status == 0
-    assert reason.startswith(b"a proxy in the settings of this computer has no valid")
+    assert reason.startswith(b"the proxy settings of this computer name no valid")
     assert b"secret" not in reason

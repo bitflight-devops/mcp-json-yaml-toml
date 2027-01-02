@@ -22,7 +22,7 @@ from mcp_json_yaml_toml.services.git_reads import EDIT_CHECK_ATTRIBUTE, read_att
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["check_files", "show_any_character"]
+__all__ = ["check_files"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +41,11 @@ def check_files(names: Sequence[str]) -> int:
     Returns:
         The exit code: 1 if something is certainly wrong with one of the files.
     """
-    show_any_character()
+    # Not a check of the class, because colorama wraps the output on Windows
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        # A name or a value can have characters that the output cannot show
+        reconfigure(errors="backslashreplace")
     if not names:
         print("No files to check.")
         return 0
@@ -74,14 +78,6 @@ def check_files(names: Sequence[str]) -> int:
     listed = ", ".join(f"{count} {words}" for words, count in counts.items())
     print(f"{len(names)} {'file' if len(names) == 1 else 'files'}: {listed}.")
     return int(any(outcome.fails for outcome in outcomes))
-
-
-def show_any_character() -> None:
-    """Print a character that the output cannot show as an escape, and not as an error."""
-    # Not a check of the class, because colorama wraps the output on Windows
-    reconfigure = getattr(sys.stdout, "reconfigure", None)
-    if callable(reconfigure):
-        reconfigure(errors="backslashreplace")
 
 
 def check_file(name: str, told: dict[str, str]) -> Outcome:

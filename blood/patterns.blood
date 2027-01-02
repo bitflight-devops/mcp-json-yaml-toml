@@ -1,0 +1,130 @@
+/// The patterns of `fileMatch`: `*`, `?`, and `[ab]` stay within one name, `**` is any number of folders,
+/// and `!(a|b)` is anything but a or b.
+namespace jyt.patterns
+
+/// Whether a pattern fits a path. Both start in the same folder. A pattern that ends with a slash fits
+/// nothing, because no file has the empty name behind it. Capital letters differ from small ones on each
+/// system, so that everyone gets the same answer.
+pub fn fits(pattern: str, path: str) -> bool {
+    let p = start(pattern)
+    let t = start(path)
+    // Where to go on if the names behind the last ** do not fit: with one more folder in it
+    let after: Option<u64> = .None
+    let from: u64 = 0
+    loop {
+        // Past the last name, a place is one behind the end
+        let p_ends = p > pattern.len()
+        let t_ends = t > path.len()
+        if p_ends && t_ends { return true }
+        if !p_ends {
+            let end = end_of(pattern, p)
+            let part = pattern[p..end]
+            if part == "**" {
+                p = end + 1
+                after = .Some(p)
+                from = t
+                continue
+            }
+            if !t_ends && name_fits(part, path[t..end_of(path, t)]) {
+                p = end + 1
+                t = end_of(path, t) + 1
+                continue
+            }
+        }
+        let .Some(again) = after else { return false }
+        if from > path.len() { return false }
+        from = end_of(path, from) + 1
+        t = from
+        p = again
+    }
+}
+
+/// Whether a pattern spells out a folder, and not only the name of the file
+pub fn names_folder(pattern: str) -> bool {
+    let spelled = false
+    for i in start(pattern)..pattern.len() {
+        let c = pattern.byte(i)
+        if separator(c) { if spelled { return true } } else if c != '*' && c != '?' { spelled = true }
+    }
+    false
+}
+
+priv fn separator(c: u8) -> bool { c == '/' || c == '\\' }
+
+/// Where the first part starts
+priv fn start(text: str) -> u64 {
+    let at: u64 = if text.starts_with("./") { 2 } else { 0 }
+    while at < text.len() && separator(text.byte(at)) { at += 1 }
+    at
+}
+
+priv fn end_of(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && !separator(text.byte(at)) { at += 1 }
+    at
+}
+
+priv fn name_fits(part: str, name: str) -> bool {
+    let open = part.find("!(") catch { NotFound { .. } => { return text_fits(part, name) } }
+    let close = part.find_from(")", open) catch { NotFound { .. } => { return text_fits(part, name) } }
+    let head = part[0..open]
+    let tail = part[close + 1..part.len()]
+    if !text_fits("$head*$tail", name) { return false }
+    let others = part[open + 2..close].clone()
+    !others.split("|").any() { other => text_fits("$head$other$tail", name) }
+}
+
+priv fn text_fits(pattern: str, name: str) -> bool {
+    let p: u64 = 0
+    let t: u64 = 0
+    // Where to go on if what follows the last * does not fit: with one more character in it
+    let after: Option<u64> = .None
+    let from: u64 = 0
+    while t < name.len() {
+        let here = std.text.decode_char(name, t)
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            p += 1
+            after = .Some(p)
+            from = t
+            continue
+        }
+        if p < pattern.len() && one_fits(pattern, p, here.c) is .Some(next) {
+            p = next
+            t += here.len
+            continue
+        }
+        let .Some(again) = after else { return false }
+        from += std.text.decode_char(name, from).len
+        t = from
+        p = again
+    }
+    while p < pattern.len() && pattern.byte(p) == '*' { p += 1 }
+    p == pattern.len()
+}
+
+/// Where the pattern goes on behind what stands for this character, or nothing if it is for others
+priv fn one_fits(pattern: str, p: u64, c: std.text.Char) -> Option<u64> {
+    let first = std.text.decode_char(pattern, p)
+    if pattern.byte(p) == '?' { return .Some(p + 1) }
+    if pattern.byte(p) == '[' {
+        let negated = p + 1 < pattern.len() && pattern.byte(p + 1) == '!'
+        let at = if negated { p + 2 } else { p + 1 }
+        // A bracket that stands first is one of the characters
+        let close = pattern.find_from("]", std.num.min(at + 1, pattern.len())) catch { NotFound { .. } => pattern.len() }
+        if close < pattern.len() {
+            let found = false
+            while at < close {
+                let low = std.text.decode_char(pattern, at)
+                let high = low
+                at += low.len
+                if at + 1 < close && pattern.byte(at) == '-' {
+                    high = std.text.decode_char(pattern, at + 1)
+                    at += 1 + high.len
+                }
+                if low.c <= c && c <= high.c { found = true }
+            }
+            return if found != negated { .Some(close + 1) } else { .None }
+        }
+    }
+    if first.c == c { .Some(p + first.len) } else { .None }
+}

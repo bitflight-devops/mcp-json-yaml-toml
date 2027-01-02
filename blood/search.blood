@@ -1,0 +1,101 @@
+/// Which schema applies to a data file, for all files of a call at once.
+namespace jyt.search
+
+/// All that a search knows of a data file, which need not exist
+pub struct Subject {
+    pub path: str
+    /// The schema that the caller wants for this call, or empty
+    pub given: str = ""
+    pub names: Option<jyt.source.Named> = .None
+}
+
+/// How far to go: which schema, or also its text
+@derive(Copy)
+pub enum Upto { Choice, Text }
+
+/// Whose catalogs count
+@derive(Copy)
+pub enum Reach {
+    /// Only what everyone with the same project has, as for a check in a commit hook
+    Everyone
+    /// Also the folders outside the project
+    Computer
+}
+
+/// What links a file to its schema
+@derive(Copy, std.Json)
+pub enum Layer {
+    Call
+    /// This program reads the file, a side file, so no other schema can say what it may hold. The schema
+    /// has no address here
+    Program
+    File
+    Project
+    /// A folder outside the project
+    Computer
+}
+
+@derive(std.Json)
+pub struct Schema {
+    /// The URL of a file, a web address, a URN, or an address in another Git repository, there with the commit as
+    /// soon as somebody knows it. Or the text as it was written if it is none of them, without what can be a login
+    /// for another repository. Empty if the file in `named_by` cannot be read, or if nobody can get there
+    pub address: str = ""
+    /// The tag or branch that leads to the commit in `address`, or in `named_by` if `address` is empty. `HEAD` is
+    /// the default branch. Empty if nothing leads there, such as with the ID of a commit
+    pub follows: str = ""
+    pub layer: Layer
+    /// The file that links to the schema, unless it is the call
+    pub named_by: str = ""
+    /// The side file that names this catalog, unless it is that of a folder above the data file
+    pub extended_by: str = ""
+    /// What the catalog says about it
+    pub name: str = ""
+    pub description: str = ""
+    pub pattern: str = ""
+    /// The file that holds its text, which can be another one than that of `address`. Empty if it is not on this
+    /// disk and nobody asked for it
+    pub file: str = ""
+    /// The file in a commit of another Git repository that `file` is a copy of, or empty if it is none
+    pub copy_of: str = ""
+}
+
+@derive(std.Json)
+pub enum Outcome {
+    One { schema: Schema }
+    /// They fit equally, so none counts
+    Several { schemas: Vec<Schema> }
+    /// It counts and cannot be used, and nothing takes its place
+    Unusable { schema: Schema, why: str }
+    /// `stop` is what ended the search, or empty if nothing fits
+    Nothing { stop: str }
+}
+
+/// What a note is about
+@derive(Copy, std.Eq, std.Json, std.Show)
+pub enum Topic {
+    /// A catalog that does not count, because of its owner
+    NotTrusted
+    /// A catalog or a folder that a side file names and nobody can use. For a side file, these are all that
+    /// it names, and for another file, those that could have had the address of its schema
+    NotRead
+    /// A side file, and where it has keys that mean nothing
+    UnknownKeys
+    /// The address of a schema that a folder outside the project assigns, and the catalog that names it
+    LeftOut
+}
+
+/// What a reader has to know about a search, whatever came of it
+@derive(std.Json)
+pub struct Note { pub topic: Topic, pub about: str, pub text: str }
+
+/// `fitting` counts the schemas that fit in the step that decided, also those that fit less well
+@derive(std.Json)
+pub struct Answer { pub outcome: Outcome, pub fitting: u64 = 0, pub notes: Vec<Note> = [] }
+
+/// The answers stand in the order of the subjects. What goes wrong is the answer of the files that need
+/// it, and of no other. In a call, each address is asked for at most once, and each file is read at most once as
+/// what it can be: a data file, a catalog, a side file, or a schema. No address is open any more when it returns.
+pub fn find(subjects: Vec<Subject>, reach: Reach, upto: Upto, until: std.time.Timestamp) -> Vec<Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } {
+    jyt.gather.answers(subjects, reach, upto, until)
+}

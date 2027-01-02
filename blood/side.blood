@@ -1,0 +1,145 @@
+/// The side file of a catalog, which has what the format of SchemaStore.org has no place for. Its form is
+/// that of `side-file.schema.json`.
+namespace jyt.side
+
+/// Where a project keeps it
+pub const PATH: str = ".schemas/config.json"
+
+/// Where the side file of a catalog would be, if it can have one. In a folder with another name, a
+/// `config.json` can be any file.
+pub fn of(catalog: str) -> Option<str> {
+    let folder = jyt.place.above(catalog)?
+    let side = jyt.place.under(jyt.place.above(folder)?, PATH)
+    if jyt.place.above(side) is .Some(f) && f == folder { .Some(side) } else { .None }
+}
+
+priv const GIT: str = "git+https://host/team/repository.git#version"
+priv const START: str = "https://schemas.example.com/product/contracts/"
+
+/// Where another catalog is
+pub enum Target {
+    /// In another Git repository
+    Shared(jyt.place.Shared)
+    /// An address there that must not be used. The form of the side file is right, so the rest of it counts
+    Refused(jyt.place.Unclear)
+    File(jyt.place.Written)
+    /// Below this folder, where a project keeps it
+    Folder(jyt.place.Written)
+}
+
+/// Another catalog, which counts for the files that one of the patterns fits
+pub struct Extended { pub catalog: Target, pub files: Vec<str> }
+
+/// The folder of all schemas whose addresses start alike. `start` begins with `https` and ends with a slash
+pub struct SchemaFolder { pub start: str, pub folder: jyt.place.Written }
+
+pub struct Side {
+    /// Where its paths start
+    pub folder: str
+    /// Whether no folder further away counts
+    pub root: bool = false
+    pub extends: Vec<Extended> = []
+    pub sources: Vec<SchemaFolder> = []
+    /// The patterns of the files for which no public schema counts
+    pub explicit_only: Vec<str> = []
+    /// Where it has keys that this program does not know
+    pub unknown: Vec<str> = []
+}
+
+/// The text is in `file`, and `path` says where the side file is. The two differ for one in a commit.
+pub fn read(file: str, path: str) -> Side needs { std.sys.Fs } fails { jyt.source.Fault } {
+    jyt.source.whole(.{ path: file.clone() }) { t => try { .Ok(side(t, jyt.place.above(path) ?? "")?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }) } }?
+}
+
+priv fn side(t: jyt.tape.Tape, folder: str) -> Side fails { jyt.source.Fault } {
+    if !(t.rows[0].type is .Object) { fail expected("$$", "an object such as {\"extends\": [\"$GIT\"]}") }
+    let out = Side { folder: folder.clone(), unknown: unknown(t, 0, "$$", ["$$schema", "root", "extends", "sources", "explicitOnly"]) }
+    if t.member(0, "$$schema") is .Some(i) && !(t.rows[i].type is .String) { fail expected("$$.$$schema", "a text") }
+    if t.member(0, "root") is .Some(i) {
+        if !(t.rows[i].type is .Boolean) { fail expected("$$.root", "true or false") }
+        out.root = std.bytes.eq(t.value(i), "true")
+    }
+    if t.member(0, "extends") is .Some(list) {
+        if !(t.rows[list].type is .List) { fail expected("$$.extends", "a list such as [\"$GIT\"]") }
+        for i in t.items(list) {
+            let place = "$$.extends[${out.extends.len()}]"
+            if t.rows[i].type is .Object {
+                let .Some(named) = t.member(i, "catalog") else { fail expected(place, "the key catalog") }
+                let files = if t.member(i, "files") is .Some(at) { patterns(t, at, "$place.files")? } else { every() }
+                if files.is_empty() { fail expected("$place.files", "at least one pattern") }
+                out.extends.push(Extended { catalog: catalog(t, named, "$place.catalog", folder)?, files })
+                out.unknown.append_move(unknown(t, i, place, ["catalog", "files"]))
+            } else {
+                out.extends.push(Extended { catalog: catalog(t, i, place, folder)?, files: every() })
+            }
+        }
+    }
+    if t.member(0, "sources") is .Some(i) { out.sources = sources(t, i, folder)? }
+    if t.member(0, "explicitOnly") is .Some(i) { out.explicit_only = patterns(t, i, "$$.explicitOnly")? }
+    out
+}
+
+/// No value is in the text, because one in the wrong place can hold a login.
+priv fn expected(place: str, what: str) -> jyt.source.Fault { jyt.source.Fault { text: "$place: $what was expected." } }
+
+/// A key can be an address with a login or a token, which no message may repeat.
+priv fn unknown(t: jyt.tape.Tape, at: u64, place: str, known: Vec<str>) -> Vec<str> {
+    let keys = [std.text.from_utf8_slice(t.key(i)) ?? "" for i in t.items(at)]
+    ["$place.${if k.contains("@") || k.contains("?") { "..." } else { k }}" for k in keys if !known.contains(k)]
+}
+
+priv fn every() -> Vec<str> { ["**"] }
+
+/// A path that ends with `.json` leads to a catalog, and any other to the folder that holds `.schemas`.
+priv fn catalog(t: jyt.tape.Tape, at: u64, place: str, folder: str) -> Target fails { jyt.source.Fault } {
+    let text = t.string(at) ?? ""
+    for start in ["git+https://", "git+ssh://"] { if text.starts_with(start) && text.len() > start.len() { return shared(text) } }
+    if !is_path(text) || text.starts_with("git+") { fail expected(place, "$GIT, git+ssh://git@host/team/repository.git#version, or a path from the folder of this file, such as ../contracts,") }
+    let path = jyt.place.written(folder, text)
+    if text.ends_with(".json") { .File(path) } else { .Folder(path) }
+}
+
+/// As for a path, but without one, the address means the top of the repository
+priv fn shared(text: str) -> Target {
+    let found = match try jyt.place.shared(text) { .Ok(found) => found.clone(), .Err(unclear) => { return .Refused(unclear.clone()) } }
+    if !found.path.ends_with(".json") { found.path = if found.path.is_empty() { jyt.catalog.PATH.clone() } else { "${found.path}/${jyt.catalog.PATH}" } }
+    .Shared(found)
+}
+
+/// Whether a text is a path that means the same on each system
+priv fn is_path(text: str) -> bool { !text.is_empty() && !text.starts_with("/") && !text.contains(":") && !text.contains("#") && !text.contains("\\") }
+
+priv fn sources(t: jyt.tape.Tape, at: u64, folder: str) -> Vec<SchemaFolder> fails { jyt.source.Fault } {
+    if !(t.rows[at].type is .Object) { fail expected("$$.sources", "an object such as {\"$START\": \"../contracts/\"}") }
+    let out: Vec<SchemaFolder> = []
+    for i in t.items(at) {
+        let key = std.text.from_utf8_slice(t.key(i)) ?? ""
+        let .Some(start) = start_of(key) else { fail expected("$$.sources", "the start of web addresses as each key, such as $START,") }
+        let path = t.string(i) ?? ""
+        if !is_path(path) { fail expected("$$.sources['$key']", "a path from the folder of this file, such as ../contracts/,") }
+        if out.any({ s => s.start == start }) { fail jyt.source.Fault { text: "$$.sources: Two keys mean $start, the same start of an address." } }
+        out.push(SchemaFolder { start, folder: jyt.place.written(folder, path) })
+    }
+    out
+}
+
+/// The start in its one spelling, or nothing if the key has another form
+priv fn start_of(key: str) -> Option<str> {
+    let url = std.url.parse(key) catch { std.Malformed { .. } => { return .None } }
+    if !(url.scheme == "http" || url.scheme == "https") || !url.userinfo.is_empty() || url.query is .Some(_) || url.fragment is .Some(_) { return .None }
+    let text = jyt.place.secure(url.text)
+    while text.ends_with("/") { text = text[0..text.len() - 1].clone() }
+    .Some("$text/")
+}
+
+/// A pattern that ends with a slash fits no file.
+priv fn patterns(t: jyt.tape.Tape, at: u64, place: str) -> Vec<str> fails { jyt.source.Fault } {
+    if !(t.rows[at].type is .List) { fail expected(place, "a list of patterns") }
+    let out: Vec<str> = []
+    for i in t.items(at) {
+        let text = t.string(i) ?? ""
+        if text.is_empty() || text.ends_with("/") { fail expected("$place[${out.len()}]", "a pattern that does not end with a slash") }
+        out.push(text)
+    }
+    out
+}

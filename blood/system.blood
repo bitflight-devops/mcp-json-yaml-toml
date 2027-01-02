@@ -1,0 +1,12 @@
+/// What differs between systems and `std` does not hide. Only here, the program asks which one it runs on.
+namespace jyt.system
+
+/// A path with slashes, which Windows takes as well. So each system compares a path with the patterns of a
+/// catalog in the same way.
+pub fn slashes(path: str) -> str { if std.os.target() is .Windows { jyt.windows.slashes(path) } else { path.clone() } }
+
+/// The path of a file from the one in its URL, which has no escapes any more
+pub fn from_url(path: str) -> str { if std.os.target() is .Windows { jyt.windows.from_url(path) } else { path.clone() } }
+
+/// How to start a program that finds nobody to ask, and that `abort` ends with all that it started
+pub fn alone() -> std.sys.SpawnOptions { if std.os.target() is .Windows { jyt.windows.alone() } else { jyt.posix.alone() } }

@@ -1,0 +1,146 @@
+/// Which file has the address of a schema. Then nobody has to ask the web for it.
+namespace jyt.choice
+
+priv enum Located {
+    File(str)
+    /// No other file and no copy on the web takes its place, because then nobody would see the mistake
+    Unusable(str)
+    /// Where no file has the address, as sentences, or empty
+    Nowhere(str)
+}
+
+/// What a catalog has for an address
+priv enum Held {
+    File(str)
+    /// A source leads to a file that is not there
+    Missing(str)
+    /// Why nobody knows whether a file has the address
+    Unclear(str)
+    /// The same for the folder of a shared catalog. The user cannot correct a server that does not answer, so the
+    /// search goes on
+    Unread { folder: str, why: str }
+}
+
+/// The nearest file with the address counts.
+priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told: Told) -> Located fails { Wants } {
+    let missing = ""
+    let folders: Vec<str> = []
+    let walk = Walk.new(nears)
+    while walk.next(known, mut told)? {
+        let files: Vec<str> = []
+        let gone: Vec<str> = []
+        for held in held(walk.level, place, known, mut told, mut folders)? {
+            match held {
+                .File(path) => if !files.contains(path) { files.push(path.clone()) },
+                .Missing(why) => gone.push(why.clone()),
+                .Unclear(why) => if missing.is_empty() { return .Unusable(why.clone()) },
+                .Unread { folder, why } => told.note(.NotRead, folder, why),
+            }
+        }
+        let names = std.text.join(files, " and ")
+        if !missing.is_empty() {
+            if files.is_empty() { continue }
+            return .Unusable("$missing. Further away, $names ${if files.len() == 1 { "has" } else { "have" }} this address")
+        }
+        if files.len() > 1 { return .Unusable("two catalogs at the same distance have this address: $names") }
+        if files.len() == 1 { return .File(names) }
+        missing = std.text.join(gone, ". ")
+    }
+    if !missing.is_empty() { return .Unusable(missing) }
+    let said: Vec<str> = []
+    if !folders.is_empty() { said.push("No source and no readable JSON file has this address in ${std.text.join(folders, ", ")}") }
+    if walk.kept_away() is .Some(why) { said.push(why.clone()) }
+    .Nowhere(std.text.join(said, ". "))
+}
+
+/// What the catalogs at one distance have. Somebody wrote a source for the address, and another file with
+/// it as its `$id` can be a copy. So if a source leads to a file, only sources count. `folders` gets those
+/// of the catalogs, if somebody could look into them.
+priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: Told, mut folders: Vec<str>) -> Vec<Held> fails { Wants } {
+    let there: Vec<str> = []
+    for shelf in level {
+        match shelf { .Catalog(from) => there.push(from.at.clone()), .Lost { origin, why } => told.note(.NotRead, origin.at, why) }
+    }
+    let by_source = each(there) { path => try in_source(path, place, known) }?
+    for path in there { if jyt.side.of(path) is .Some(at) { told.unknown_keys(at, known)? } }
+    if by_source.any({ h => h is .Some(.File(_)) }) { return [h.clone() for h in by_source if h is .Some(h)] }
+    let found = each([i for i in 0..there.len()]) { i => if by_source[i] is .Some(h) { .Ok(Option.Some(h.clone())) } else { try beside(there[i], place, known) } }?
+    let out: Vec<Held> = []
+    for i in 0..there.len() {
+        let folder = jyt.place.above(there[i]) ?? ""
+        if !(found[i] is .Some(.Unread { .. })) && !folders.contains(folder) { folders.push(folder) }
+        if found[i] is .Some(h) { out.push(h.clone()) }
+    }
+    out
+}
+
+/// What the source with the longest start leads to, or nothing if none is for the address
+priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
+    let .Some(at) = jyt.side.of(catalog) else { return .None }
+    let read = known.side(at)?
+    let .Web(address) = place else { return .None }
+    if read is .Broken(why) { return .Some(.Unclear("$at cannot be read, and its key sources could say where this schema is: $why")) }
+    let .Holds(side) = read else { return .None }
+    let parts = jyt.place.secure(address).split("?")
+    let longest: Option<jyt.side.SchemaFolder> = .None
+    for s in side.sources { if parts[0].starts_with(s.start) && !(longest is .Some(l) && l.start.len() > s.start.len()) { longest = .Some(s.clone()) } }
+    let .Some(source) = longest else { return .None }
+    let about = "sources in $at"
+    if parts.len() > 1 { return .Some(.Unclear("$about cannot be used for it, because what follows the ? can name a version, and a folder has only one")) }
+    let folder = known.meant(source.folder)?
+    // The address has no `..` any more, and each of its names must stay one on each system
+    let rest = parts[0][source.start.len()..parts[0].len()].clone()
+    let names = [jyt.place.decoded(name) for name in rest.split("/")]
+    for n in names {
+        if !(n.contains("/") || n.contains("\\") || n.contains("\0") || n.len() > 1 && n.byte(1) == ':') { continue }
+        return .Some(.Unclear("$about cannot be used for it, because behind ${source.start}, the address can lead out of the folder $folder"))
+    }
+    // The first name can be empty, and a path that starts with a slash would leave the folder
+    let file = jyt.place.under(folder, "./${std.text.join(names, "/")}")
+    if leads_out(side, file, known)? is .Some(where) { return .Some(.Unclear("$about $where")) }
+    .Some(match known.at(file)?.thing { .File => .File(file), .Closed(why) => .Unclear("$about leads to $file, and $why"), _ => .Missing("$about leads to $file, and there is no such file") })
+}
+
+/// Names each catalog and folder of a side file that nobody can use. What is wrong with its form is for the
+/// check of the file to say.
+priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
+    let .Holds(side) = known.side(at)? else { return }
+    let shelves = each(brought_in(Origin { at: at.clone() }, .None, known)?) { s => try s.opened(known) }?
+    for shelf in shelves { if shelf is .Lost { origin, why } { told.note(.NotRead, origin.at, why) } }
+    for source in side.sources {
+        let folder = known.meant(source.folder)?
+        if leads_out(side, folder, known)? is .Some(where) {
+            told.note(.NotRead, at, "sources $where")
+        } else {
+            let why = match known.at(folder)?.thing { .Folder => "", .Closed(why) => why.clone(), _ => "there is no such folder" }
+            if !why.is_empty() { told.note(.NotRead, folder, why) }
+        }
+    }
+}
+
+/// The file beside a catalog that has the address as its `$id`. Versions of a schema can share one, so a
+/// file that is named like the address goes first. Nobody knows the address of a file that cannot be read,
+/// so there the name counts, apart from `schema`, which says nothing.
+priv fn beside(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
+    let folder = jyt.place.above(known.at(catalog)?.real) ?? ""
+    let beside = match known.beside(folder)? {
+        .Err(why) => { return .Some(if jyt.place.commit_of(folder) is .Some(_) { .Unread { folder, why: why.clone() } } else { .Unclear("$why, and it could have this schema beside $catalog") }) },
+        .Ok(beside) => beside.clone(),
+    }
+    let identity = place.identity()
+    let whole = place.address().split("?")[0].replace(":", "/").split("/")
+    let name = jyt.place.decoded(whole[whole.len() - 1])
+    let stem = jyt.beside.stem_of(name) ?? name.clone()
+    let found: Option<jyt.beside.Own> = .None
+    let first: (u64, str) = (3, "")
+    for own in beside.files {
+        if !distrust(own.owner, beside.shared, folder).is_empty() { continue }
+        let same = (jyt.beside.stem_of(own.name) ?? "") == stem
+        if !(match own.says { .Ok(says) => says == identity, .Err(_) => same && stem != "schema" }) { continue }
+        let rank: (u64, str) = (if own.name == name { 0 } else if same { 1 } else { 2 }, own.name.clone())
+        if rank < first { found = .Some(own.clone()); first = rank }
+    }
+    let .Some(own) = found else { return .None }
+    let path = jyt.place.under(folder, own.name)
+    .Some(if own.says is .Err(why) { .Unclear("$path cannot be read, and could be this schema: $why") } else { .File(path) })
+}

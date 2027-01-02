@@ -1,0 +1,131 @@
+/// Where a schema is, as somebody wrote it down in a call, a data file, or a catalog.
+namespace jyt.place
+
+pub enum Place {
+    /// A whole path, with slashes on each system, or the path of a file in a commit
+    File(str)
+    /// In another Git repository, and nobody has looked up the commit yet
+    Shared(Shared)
+    /// A web address in its one spelling
+    Web(str)
+    /// A URN, or another address that leads nowhere by itself
+    Name(str)
+}
+
+/// A path as somebody wrote it. Only a URL has escapes such as `%20`, but people write them in a path too
+pub struct Written { pub plain: str, pub decoded: str }
+
+/// Why a text is no place of a schema, and the text. If that is an address in another Git repository, what can be
+/// a login is left out
+pub struct Unclear { pub why: str, pub text: str }
+
+priv const PART: str = "it names a part of a schema, and only a whole schema can be used"
+
+/// A path starts in `folder`, and `meant` says which one it is. From a folder in a commit, no address leads to this
+/// computer, and no path out of the repository.
+pub fn read(text: str, folder: str, meant: (Written) -> str fails E) -> Place fails { Unclear, E } {
+    if is_shared(text) {
+        let found = shared(text)?
+        if found.path.is_empty() { fail Unclear { why: FORM.clone(), text: text.clone() } }
+        return .Shared(found)
+    }
+    if has_scheme(text) {
+        let url = std.url.parse(text) catch { std.Malformed { .. } => { fail Unclear { why: "the address is not valid", text: text.clone() } } }
+        let whole = without_part(url.text) catch { Unclear { why, .. } => { fail Unclear { why, text: text.clone() } } }
+        if url.scheme == "http" || url.scheme == "https" { return .Web(whole.clone()) }
+        if url.scheme == "file" {
+            if commit_of(folder) is .Some(_) { fail Unclear { why: "a catalog in another repository names a file on this computer. In its place, it can name a file of its own repository, with a path", text: text.clone() } }
+            return .File(path_of(url))
+        }
+        return .Name(whole.clone())
+    }
+    let path = meant(written(folder, without_part(text)?))?
+    if strays(path) is .Some(where) { fail Unclear { why: "its path $where", text: text.clone() } }
+    .File(path)
+}
+
+/// The whole paths that a text can mean. They start in `folder`
+pub fn written(folder: str, text: str) -> Written { Written { plain: under(folder, text), decoded: under(folder, decoded(text)) } }
+
+/// The whole path of something below a folder, or beside it with `..`
+pub fn under(folder: str, path: str) -> str {
+    if commit_of(folder) is .Some(top) {
+        // There, a path means the same on each system
+        let inside = std.path.normalize_in(.Posix, std.path.join_in(.Posix, folder[top.len()..folder.len()], escaped(path)))
+        return if inside == "." { top.clone() } else { "$top$inside" }
+    }
+    let flavor = std.path.host_flavor()
+    jyt.system.slashes(std.path.normalize_in(flavor, std.path.join_in(flavor, folder, path)))
+}
+
+/// The folder above, or nothing for the top of the disk or of a commit
+pub fn above(path: str) -> Option<str> {
+    let .Some(top) = commit_of(path) else { return try std.path.parent_in(std.path.host_flavor(), path) }
+    if path == top { .None } else { .Some("$top${std.path.parent_in(.Posix, path[top.len()..path.len()]) ?? ""}") }
+}
+
+/// Whether a whole path on this disk is this folder or below it
+pub fn is_in(path: str, folder: str) -> bool { path == folder || std.path.is_under_in(std.path.host_flavor(), path, folder) }
+
+/// The URL of a file, or the other address
+pub fn Place.address(p: Place) -> str {
+    match p {
+        .Web(address) | .Name(address) => address.clone(),
+        .Shared(place) => place.address(),
+        .File(path) => {
+            if commit_of(path) is .Some(_) { return path.clone() }
+            let url = if path.starts_with("//") { "file:" } else if path.starts_with("/") { "file://" } else { "file:///" }
+            let names = path.split("/")
+            for i in 0..names.len() {
+                if i > 0 { url.push("/") }
+                if i == 0 && is_drive(names[i]) { url.push(names[i]) } else { std.url.encode_component(mut url, names[i]) }
+            }
+            url
+        },
+    }
+}
+
+/// One text for all addresses of one schema. A project can write `http` where the schema says `https`, and
+/// SchemaStore.org serves the same files from two hosts, with and without `.json`.
+pub fn Place.identity(p: Place) -> str {
+    let address = secure(p.address())
+    for host in ["https://www.schemastore.org/", "https://json.schemastore.org/"] {
+        if !address.starts_with(host) { continue }
+        let name = address[host.len()..address.len()]
+        return "https://json.schemastore.org/${std.text.strip_suffix(name, ".json") ?? name.clone()}"
+    }
+    address
+}
+
+/// A web address as `https`, also if it is written with `http`
+pub fn secure(address: str) -> str { if address.starts_with("http://") { "https://${address[7..address.len()]}" } else { address.clone() } }
+
+/// A single letter is a drive of Windows.
+priv fn has_scheme(text: str) -> bool {
+    let end = text.find(":") catch { NotFound { .. } => { return false } }
+    let bytes: [u8] = text
+    for c in bytes[0..end] { if !(std.text.is_ascii_alnum(c) || c == '+' || c == '-' || c == '.') { return false } }
+    end > 1
+}
+
+priv fn is_drive(name: str) -> bool { name.len() == 2 && name.byte(1) == ':' }
+
+/// The text before its `#`. Only a whole schema can be used.
+priv fn without_part(text: str) -> str fails { Unclear } {
+    let at = text.find("#") catch { NotFound { .. } => { return text.clone() } }
+    if at + 1 < text.len() { fail Unclear { why: PART.clone(), text: text.clone() } }
+    text[0..at].clone()
+}
+
+/// A text that only looks like one with escapes stays as it is.
+pub fn decoded(text: str) -> str {
+    let out = ""
+    std.url.decode_segment(text, mut out) catch { std.Malformed { .. } => { return text.clone() } }
+    out
+}
+
+priv fn path_of(url: std.url.Url) -> str {
+    let path = decoded(url.path)
+    if !url.host.is_empty() { return "//${url.host}$path" }
+    jyt.system.from_url(path)
+}

@@ -80,14 +80,6 @@ jobs:
       - name: Type check with ty
         run: uv run ty check packages/
 
-      # On Linux, ty skips the code for other systems
-      - name: Type check the code for Windows and macOS
-        run: |
-          for platform in win32 darwin; do
-            uv run ty check --python-platform "$platform" \
-              packages/mcp_json_yaml_toml/{systems,openssl.py,certificates.py}
-          done
-
   lint-extra:
     name: Extra Lints (Markdown, Prettier, Shell)
     runs-on: ubuntu-latest

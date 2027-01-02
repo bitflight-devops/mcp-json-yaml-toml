@@ -1,0 +1,482 @@
+/// Each test puts files on a computer of its own, searches, and reads the answers.
+namespace jyt.search
+
+/// Writes down each address that somebody asks for, and lets each answer take some seconds.
+priv layer jyt.web.Web.Heard(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>, takes: i64): jyt.web.Web needs { jyt.web.Web, std.sys.Clock } {
+    fn ask(addresses: Vec<str>) {
+        std.sync.Shared.with_mutex(heard) { mut h => h.append_move(addresses.clone()) }
+        jyt.web.Web.ask(addresses)
+    }
+    fn next(until: std.time.Timestamp) -> Option<jyt.web.Answer> {
+        std.sys.Clock.sleep(std.time.seconds(takes))
+        jyt.web.Web.next(until)
+    }
+}
+
+/// Everyone can add files to `/tmp`, and another user owns what is in `others`.
+layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
+    fn other(path: str) -> str { if others.contains(path) { "it belongs to user 7" } else { "" } }
+    fn share(folder: str) -> bool { folder == "/tmp" }
+}
+
+/// A computer without files and without Git
+layer Computer = { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemProcess, std.sys.Random.Live, std.tasks.PoolTasks }
+
+/// One answer on each line, and the addresses in the order of the questions
+priv struct Seen { first: Answer, answers: str, asked: str }
+
+/// What a call has apart from the files
+priv struct With {
+    /// An address that is not here never answers
+    web: Vec<(str, Result<str, str>)> = []
+    given: str = ""
+    reach: Reach = .Computer
+    upto: Upto = .Text
+    /// How many seconds it can take
+    wait: i64 = 0
+    /// How many seconds each answer from the web takes
+    takes: i64 = 0
+    /// What belongs to another user
+    others: Vec<str> = []
+}
+
+/// One call, as of a new process
+priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } {
+    let subjects = [Subject { path: p.clone(), given: with.given.clone(), names: jyt.source.named(p)? } for p in paths]
+    let canned: Map<str, Result<str, str>> = Map.new()
+    for (address, body) in with.web { canned.insert(address.clone(), body.clone()) }
+    let heard = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move heard)
+    provide { jyt.web.Web.Canned(canned) } {
+        provide { jyt.web.Web.Heard(heard, with.takes), jyt.users.Users.Told(with.others) } {
+            let found = find(subjects, with.reach, with.upto, std.time.add(std.sys.Clock.wall(), std.time.seconds(with.wait)) ?? std.sys.Clock.wall())
+            Seen { first: found[0].clone(), answers: std.text.join([shown(a) for a in found], "\n"), asked: std.sync.Shared.with_mutex(heard) { mut h => std.text.join(h, " ") } }
+        }
+    }
+}
+
+priv fn shown(a: Answer) -> str {
+    let notes = [" (${n.topic} ${n.about}: ${n.text})" for n in a.notes]
+    let outcome = match a.outcome {
+        .One { schema } => "${schema.address} by ${schema.named_by}${through(schema)}",
+        .Several { schemas } => "several: ${std.text.join([s.address.clone() for s in schemas], ", ")}",
+        .Unusable { schema, why } => "${schema.address} by ${schema.named_by}${through(schema)}: $why",
+        .Nothing { stop } => "nothing $stop",
+    }
+    "$outcome${std.text.join(notes, "")}"
+}
+
+priv fn through(s: Schema) -> str { if s.extended_by.is_empty() { "" } else { " through ${s.extended_by}" } }
+
+priv fn me() -> std.sys.EnvMap { std.sys.EnvMap.from([("HOME", "/home/me")]) ?? std.sys.EnvMap.empty() }
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// A file in a project whose catalog has these schemas
+priv fn project(file: str, entries: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("/p/.git/HEAD", "")?
+    put(file, "{}")?
+    put("/p/.schemas/catalog.json", catalog(entries))?
+}
+
+/// A catalog with these schemas, each with one pattern
+priv fn catalog(entries: Vec<(str, str)>) -> str {
+    let all = ["{\"name\": \"n\", \"url\": \"$url\", \"fileMatch\": [\"$pattern\"]}" for (url, pattern) in entries]
+    "{\"schemas\": [${std.text.join(all, ", ")}]}"
+}
+
+test "the call counts before the file, and the file before the nearest catalog that fits" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        for name in ["call", "file", "far", "near"] { put("/p/$name.schema.json", "{}")? }
+        project("/p/a/y.json", [("../far.schema.json", "**")])?
+        put("/p/a/.schemas/catalog.json", catalog([("../../near.schema.json", "x.json")]))?
+        put("/p/a/x.json", r#"{"$schema": "../file.schema.json"}"#)?
+        assert search(["/p/a/x.json"], given: "../call.schema.json")?.answers == "file:///p/call.schema.json by "
+        assert search(["/p/a/x.json"])?.answers == "file:///p/file.schema.json by /p/a/x.json"
+        put("/p/a/x.json", "{}")?
+        assert search(["/p/a/x.json", "/p/a/y.json"])?.answers == "file:///p/near.schema.json by /p/a/.schemas/catalog.json
+file:///p/far.schema.json by /p/.schemas/catalog.json"
+    }
+}
+
+test "a file can turn its schema off, but not the one of the call" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [("x.schema.json", "**")])?
+        put("/p/x.json", r#"{"$schema": "None"}"#)?
+        put("/p/call.schema.json", "{}")?
+        assert search(["/p/x.json"])?.answers == "nothing the file turns its schema off with $$schema=none"
+        assert search(["/p/x.json"], given: "call.schema.json")?.answers == "file:///p/call.schema.json by "
+    }
+}
+
+test "a project ends at the top of its repository, or else at the top of the disk, but without the home folder" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        put("/home/me/.schemas/catalog.json", catalog([("s.json", "**")]))?
+        put("/home/.schemas/catalog.json", catalog([("t.json", "**")]))?
+        put("/home/me/.schemas/s.json", "{}")?
+        put("/home/.schemas/t.json", "{}")?
+        put("/home/me/loose/x.json", "{}")?
+        put("/home/me/repository/a/x.json", "{}")?
+        // As in a linked worktree
+        put("/home/me/repository/.git", "gitdir: /home/me/other")?
+        assert search(["/home/me/loose/x.json", "/home/me/repository/a/x.json"], reach: .Everyone)?.answers == "file:///home/.schemas/t.json by /home/.schemas/catalog.json
+nothing  (Topic.LeftOut file:///home/.schemas/t.json: /home/.schemas/catalog.json)"
+        // Git takes no folder as a repository if its link leads nowhere
+        put("/home/me/broken/x.json", "{}")?
+        std.sys.Fs.symlink("/gone", "/home/me/broken/.git")?
+        assert search(["/home/me/broken/x.json"], reach: .Everyone)?.answers == "file:///home/.schemas/t.json by /home/.schemas/catalog.json"
+        put("/home/me/.git/HEAD", "")?
+        assert search(["/home/me/loose/x.json"], reach: .Everyone)?.answers == "file:///home/me/.schemas/s.json by /home/me/.schemas/catalog.json"
+    }
+}
+
+test "in a folder that all users share, what another user added does not count" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        put("/.schemas/catalog.json", catalog([("s.json", "**")]))?
+        put("/.schemas/s.json", "{}")?
+        put("/tmp/.schemas/catalog.json", catalog([("t.json", "**")]))?
+        put("/tmp/.schemas/t.json", "{}")?
+        put("/tmp/a/x.json", "{}")?
+        let near = "file:///tmp/.schemas/t.json by /tmp/.schemas/catalog.json"
+        let far = "file:///.schemas/s.json by /.schemas/catalog.json"
+        assert search(["/tmp/a/x.json"])?.answers == near
+        assert search(["/tmp/a/x.json"], others: ["/tmp/.schemas", "/.schemas"])?.answers == "$far (Topic.NotTrusted /tmp/.schemas/catalog.json: it belongs to user 7, and everyone can add files to /tmp)"
+        put("/tmp/.git/HEAD", "")?
+        put("/tmp/.schemas/catalog.json", catalog([("t.json", "y.json")]))?
+        assert search(["/tmp/a/x.json"], reach: .Everyone)?.answers == "nothing  (Topic.LeftOut file:///.schemas/s.json: /.schemas/catalog.json)"
+        assert search(["/tmp/a/x.json"], reach: .Everyone, others: ["/tmp/.git", "/.schemas"])?.answers == far
+    }
+}
+
+test "a file belongs to the project where it really is" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/a/x.json", [("s.json", "a/x.json")])?
+        put("/p/.schemas/s.json", "{}")?
+        std.sys.Fs.make_dir_all("/q")?
+        std.sys.Fs.symlink("/p/a/x.json", "/q/y.json")?
+        assert search(["/q/y.json"])?.answers == "file:///p/.schemas/s.json by /p/.schemas/catalog.json"
+    }
+}
+
+test "a pattern fits the same files on each system" {
+    let all = [
+        ("x.json", "x.json", true), ("x.json", "a/x.json", false), ("*.json", "a/x.json", false), ("./a/x.json", "a/x.json", true), ("/a/x.json", "a/x.json", true),
+        ("a\\\\*.json", "a/x.json", true), ("**/x.json", "x.json", true), ("**/x.json", "a/b/x.json", true), ("a/**/x.json", "a/x.json", true), ("a/**/c/x.json", "a/c/b/c/x.json", true),
+        ("a/**", "a/b/x.json", true), ("a/**", "b/x.json", false), ("a/", "a/x.json", false), ("a*/?.json", "abc/x.json", true), ("?.json", "xy.json", false),
+        ("?.json", "é.json", true), ("[w-y].json", "x.json", true), ("[!w-y].json", "x.json", false), ("[x.json", "[x.json", true), ("X.json", "x.json", false),
+        ("!(old|new).json", "x.json", true), ("!(old|new).json", "old.json", false),
+    ]
+    for (pattern, file, fits) in all {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
+            project("/p/$file", [("s.json", pattern.clone())])?
+            put("/p/.schemas/s.json", "{}")?
+            let expected = if fits { "file:///p/.schemas/s.json by /p/.schemas/catalog.json" } else { "nothing " }
+            assert "$pattern $file ${search(["/p/$file"])?.answers}" == "$pattern $file $expected"
+        }
+    }
+}
+
+test "of several that fit, the one that names the folder counts, or else none" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/a/x.json", [("s.json", "**/x.json"), ("t.json", "a/*.json")])?
+        put("/p/.schemas/t.json", "{}")?
+        let seen = search(["/p/a/x.json"])?
+        assert seen.answers == "file:///p/.schemas/t.json by /p/.schemas/catalog.json" && seen.first.fitting == 2
+        project("/p/a/x.json", [("s.json", "**/x.json"), ("./s.json", "**"), ("t.json", "**/*.json")])?
+        assert search(["/p/a/x.json"])?.answers == "several: file:///p/.schemas/s.json, file:///p/.schemas/t.json"
+        for (one, other) in [("a/*", "a/x.json"), ("./**", "*/x.json")] {
+            project("/p/a/x.json", [("s.json", one.clone()), ("t.json", other.clone())])?
+            assert search(["/p/a/x.json"])?.answers == "several: file:///p/.schemas/s.json, file:///p/.schemas/t.json"
+        }
+    }
+}
+
+test "only a whole schema that is there can be used" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        put("/p/a b.json", "{}")?
+        put("/p/d/HEAD", "")?
+        put("/p/x.json", "{}")?
+        for (given, answer) in [
+            ("a%20b.json", "file:///p/a%20b.json by "),
+            ("./d/../a b.json#", "file:///p/a%20b.json by "),
+            ("file:///p/a%20b.json", "file:///p/a%20b.json by "),
+            ("a%20b.json#/$$defs/port", "a%20b.json#/$$defs/port by : it names a part of a schema, and only a whole schema can be used"),
+            ("https://h/s.json#/$$defs/port", "https://h/s.json#/$$defs/port by : it names a part of a schema, and only a whole schema can be used"),
+            ("git+https://h/r.git#v1:s.json", "git+https://h/r.git#v1:s.json by : it takes Git to read it, and there is no Git here"),
+            ("gone.json", "file:///p/gone.json by : there is no such file"),
+            ("d", "file:///p/d by : it is a folder"),
+        ] {
+            let seen = search(["/p/x.json"], given: given.clone())?
+            assert seen.answers == answer && seen.asked == ""
+        }
+    }
+}
+
+test "a catalog that cannot be read is the answer of the files that need it" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [])?
+        put("/p/y.json", r#"{"$schema": "s.json"}"#)?
+        put("/p/s.json", "{}")?
+        put("/p/a/.schemas/catalog.json", catalog([("../../s.json", "z.json")]))?
+        put("/p/a/z.json", "{}")?
+        for (text, why) in [
+            ("{\"schemas\": [", "Line 1 cannot be read: expected more, because it ends inside a list."),
+            ("", "The file is empty."),
+            ("{\"schemas\": {}}", "This file is not a catalog in the format of SchemaStore.org."),
+            ("{\"schemas\": []}\n{\"schemas\": []}\n", "The file has more than one value."),
+            ("{\"schemas\": [{\"fileMatch\": [\"*\"]}]}", "This file is not a catalog in the format of SchemaStore.org."),
+            (r#"{"schemas": [{"url": "../s.json", "fileMatch": "q.json"}]}"#, "This file is not a catalog in the format of SchemaStore.org."),
+            (r#"{"schemas": [{"url": "../s.json", "fileMatch": ["x.json", 5]}]}"#, "This file is not a catalog in the format of SchemaStore.org."),
+        ] {
+            put("/p/.schemas/catalog.json", text)?
+            assert search(["/p/x.json", "/p/y.json", "/p/a/z.json"])?.answers == " by /p/.schemas/catalog.json: $why
+file:///p/s.json by /p/y.json
+file:///p/s.json by /p/a/.schemas/catalog.json"
+        }
+    }
+}
+
+test "an entry without patterns fits no file" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [])?
+        put("/p/.schemas/catalog.json", r#"{"schemas": [{"url": "r.json"}, {"url": "s.json", "fileMatch": ["x.json"]}]}"#)?
+        put("/p/.schemas/s.json", "{}")?
+        assert search(["/p/x.json"])?.answers == "file:///p/.schemas/s.json by /p/.schemas/catalog.json"
+    }
+}
+
+/// Nobody can open what is in this folder.
+priv layer Shut(folder: str, why: std.sys.IoKind): std.sys.Fs needs { std.sys.Fs } {
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        if (path.to_str() ?? "").starts_with("$folder/") { fail std.sys.io(why, folder) }
+        std.sys.Fs.stat_follow_os(path)?
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path.starts_with("$folder/") { fail std.sys.io(why, folder) }
+        std.sys.Fs.stat(path)?
+    }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir == folder { fail std.sys.io(why, folder) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+test "nothing takes the place of a catalog or a side file that is there and that nobody can read" {
+    let at = "/p/a/.schemas"
+    for (link, target, file, why) in [
+        ("$at/catalog.json", "gone.json", "catalog.json", "the link $at/catalog.json leads nowhere"),
+        ("$at/config.json", "/gone/config.json", "config.json", "the link $at/config.json leads nowhere"),
+        (at.clone(), "/p/gone", "catalog.json", "the link $at leads nowhere"),
+        ("$at/catalog.json", "/p/far", "catalog.json", "it is a folder"),
+    ] {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
+            project("/p/a/x.json", [("../far/s.json", "**")])?
+            put("/p/far/s.json", "{}")?
+            std.sys.Fs.make_dir_all(std.path.parent(link)?)?
+            assert search(["/p/a/x.json"])?.answers == "file:///p/far/s.json by /p/.schemas/catalog.json"
+            std.sys.Fs.symlink(target, link)?
+            assert search(["/p/a/x.json"])?.answers == " by $at/$file: $why"
+        }
+    }
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/a/x.json", [("http://h/s.json", "**")])?
+        put("$at/s.json", r#"{"$id": "http://h/s.json"}"#)?
+        put("/p/a/y.json", r#"{"$schema": "http://h/s.json"}"#)?
+        provide { Shut(at, .Denied) } {
+            let seen = search(["/p/a/x.json", "/p/a/y.json"])?
+            let why = "it cannot be opened: Permission denied"
+            assert seen.answers == " by $at/catalog.json: $why\nhttp://h/s.json by /p/a/y.json: $at/config.json cannot be read, and its key sources could say where this schema is: $why" && seen.asked == ""
+        }
+    }
+}
+
+test "a folder that this user may not enter has no catalog, because nothing says that there is one" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [])?
+        put("/home/me/.schemas/catalog.json", catalog([("s.json", "**")]))?
+        put("/home/me/.schemas/s.json", "{}")?
+        assert search(["/p/x.json"])?.answers == "file:///home/me/.schemas/s.json by /home/me/.schemas/catalog.json"
+        // As in a container that runs as another user, with the home folder of root
+        provide { Shut("/home/me", .Denied) } { assert search(["/p/x.json"])?.answers == "nothing " }
+        provide { Shut("/home/me/.schemas", .Denied) } { assert search(["/p/x.json"])?.answers == " by /home/me/.schemas/catalog.json: it cannot be opened: Permission denied" }
+    }
+}
+
+test "a file that is called .schemas holds no catalog" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/a/x.json", [("s.json", "**")])?
+        put("/p/.schemas/s.json", "{}")?
+        put("/p/a/.schemas", "")?
+        assert search(["/p/a/x.json"])?.answers == "file:///p/.schemas/s.json by /p/.schemas/catalog.json"
+    }
+}
+
+test "a path counts with its escapes resolved, or else as it is written" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [("../a%20b/s.json", "x.json"), ("https://h/s.json", "z.json")])?
+        put("/p/.schemas/config.json", r#"{"extends": ["../a%20b"], "sources": {"https://h/": "../a%20b"}}"#)?
+        for name in ["w", "z"] { put("/p/$name.json", "{}")? }
+        put("/p/y.json", r#"{"$schema": "a%20b/s.json"}"#)?
+        let paths: Vec<str> = ["/p/x.json", "/p/y.json", "/p/z.json", "/p/w.json"]
+        // If there is none of the two, the answer names the one that an editor would open
+        assert search(["/p/x.json"])?.answers == "file:///p/a%20b/s.json by /p/.schemas/catalog.json: there is no such file"
+        // In the second turn, both folders are there
+        for folder in ["a%20b", "a b"] {
+            put("/p/$folder/s.json", "{}")?
+            holds("/p/$folder", [("s.json", "w.json")])?
+            let url = folder.replace("%", "%25").replace(" ", "%20")
+            let seen = search(paths)?
+            assert seen.answers == "file:///p/$url/s.json by /p/.schemas/catalog.json
+file:///p/$url/s.json by /p/y.json
+https://h/s.json by /p/.schemas/catalog.json
+file:///p/$url/.schemas/s.json by /p/$folder/.schemas/catalog.json through /p/.schemas/config.json"
+            assert file_of(search(["/p/z.json"])?.first) == "/p/$folder/s.json"
+            // Only a path can have a name with a percent sign as it is
+            let by_url = "file:///p/a%20b/s.json by "
+            assert search(["/p/w.json"], given: "file:///p/a%20b/s.json")?.answers == if folder == "a b" { by_url } else { "$by_url: there is no such file" }
+        }
+    }
+}
+
+test "a name that is too long for the disk is not there" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        put("/p/x.json", "{}")?
+        provide { Shut("/p/a%20b", .Other { code: std.os.ENAMETOOLONG }) } { assert search(["/p/x.json"], given: "a%20b/s.json")?.answers == "file:///p/a%20b/s.json by : there is no such file" }
+    }
+}
+
+/// Writes down each file that somebody opens and each folder that somebody lists.
+priv layer Read(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(heard) { mut h => h.push(path.clone()) }
+        std.sys.Fs.open(path, how)?
+    }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(heard) { mut h => h.push(dir.clone()) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+test "the schema files of a folder are read once for all catalogs in it and all data files" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [("urn:gone", "x.json")])?
+        put("/p/y.json", r#"{"$schema": "urn:none"}"#)?
+        put("/p/.schemas/config.json", r#"{"extends": ["one.json", "../c/.schemas/one.json", "../c/.schemas/two.json"]}"#)?
+        for path in ["/p/.schemas/one.json", "/p/c/.schemas/one.json", "/p/c/.schemas/two.json"] { put(path, catalog([]))? }
+        put("/p/c/.schemas/config.json", "{}")?
+        let folders: Vec<str> = ["/p/.schemas", "/p/c/.schemas"]
+        for folder in folders { put("$folder/s.json", r#"{"$id": "urn:s"}"#)? }
+        let heard = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move heard)
+        provide { Read(heard) } { let _ = search(["/p/x.json", "/p/y.json"])? }
+        let read = std.sync.Shared.with_mutex(heard) { mut h => h.clone() }
+        for folder in folders {
+            for path in [folder.clone(), "$folder/config.json", "$folder/s.json"] { assert read.filter({ r => r == path }).len() == 1 }
+        }
+    }
+}
+
+test "a download is asked for once, and a failed one is the answer of the files that need it" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [("http://h/a.json", "x*.json"), ("http://h/b.json", "y*.json"), ("http://h/c.json", "z.json")])?
+        for name in ["x2", "y", "y2", "z"] { put("/p/$name.json", "{}")? }
+        let seen = search(["/p/x.json", "/p/y.json", "/p/x2.json", "/p/y2.json", "/p/z.json"], web: [("http://h/a.json", .Ok("{}")), ("http://h/b.json", .Err("the server answered HTTP 404")), ("http://h/c.json", .Ok("<html>"))])?
+        assert seen.asked == "http://h/a.json http://h/b.json http://h/c.json"
+        let nowhere = "No source and no readable JSON file has this address in /p/.schemas"
+        assert seen.answers == "http://h/a.json by /p/.schemas/catalog.json
+http://h/b.json by /p/.schemas/catalog.json: the server answered HTTP 404. $nowhere
+http://h/a.json by /p/.schemas/catalog.json
+http://h/b.json by /p/.schemas/catalog.json: the server answered HTTP 404. $nowhere
+http://h/c.json by /p/.schemas/catalog.json: the server did not send valid JSON. $nowhere"
+    }
+}
+
+test "only a search for the text asks the web" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [("http://h/a.json", "**")])?
+        let seen = search(["/p/x.json"], upto: .Choice)?
+        assert seen.answers == "http://h/a.json by /p/.schemas/catalog.json" && seen.asked == ""
+    }
+}
+
+/// The text that counts for one address, or why there is none, and whether somebody asked for it. Without
+/// a body, the server is silent. `takes` is as in `With`.
+priv fn fetched(body: Option<Result<str, str>>, takes: i64 = 0) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
+    put("/p/x.json", "{}")?
+    let web: Vec<(str, Result<str, str>)> = if body is .Some(b) { [("http://h/a.json", b.clone())] } else { [] }
+    let seen = search(["/p/x.json"], web: web, given: "http://h/a.json", wait: takes, takes: takes)?
+    let text = match seen.first.outcome { .One { schema } => std.sys.Fs.read_text(schema.file)?, .Unusable { why, .. } => why.clone(), _ => "" }
+    if seen.asked == "" { text } else { "$text, asked" }
+}
+
+test "a saved schema counts for a day, and longer if the server fails" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        assert fetched(.Some(.Ok("1")))? == "1, asked"
+        std.sys.Clock.Test.advance(std.time.seconds(86_399))
+        assert fetched(.Some(.Ok("2")))? == "1"
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert fetched(.Some(.Err("gone")))? == "1, asked"
+        assert fetched(.Some(.Err("gone")), 3)? == "1, asked"
+        assert fetched(.Some(.Ok("2")))? == "1"
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert fetched(.Some(.Ok("2")))? == "2, asked"
+    }
+}
+
+test "a server that failed is asked again by the next check, or after a minute if it took longer than 2 seconds" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        assert fetched(.Some(.Err("gone")), 2)? == "gone, asked"
+        assert fetched(.Some(.Err("gone")), 3)? == "gone, asked"
+        std.sys.Clock.Test.advance(std.time.seconds(59))
+        assert fetched(.Some(.Ok("1")))? == "gone (59 seconds ago, and the next try is a minute after that one)"
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert fetched(.Some(.Ok("1")))? == "1, asked"
+    }
+}
+
+test "without a home folder, nothing is saved" {
+    provide { Computer, std.sys.Env.Empty } {
+        assert fetched(.Some(.Ok("1")))? == "it cannot be saved, because no home folder is known, asked"
+        assert fetched(.Some(.Err("gone")))? == "gone, asked"
+    }
+}
+
+test "the end of the wait is a failed download" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        assert fetched(.None, 3)? == "it took too long, asked"
+        assert fetched(.Some(.Ok("1")))? == "it took too long (0 seconds ago, and the next try is a minute after that one)"
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert fetched(.Some(.Ok("1")))? == "1, asked"
+        std.sys.Clock.Test.advance(std.time.seconds(86_400))
+        assert fetched(.None)? == "1, asked"
+    }
+}
+
+test "the values of a file do not decide what is asked for" {
+    for values in [r#""a": "b""#, r#""a": "http://h/1.json", "b": {"$schema": "http://h/2.json"}, "$id": "http://h/beside.json", "c": "http://h/source/s.json""#] {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
+            project("/p/x.json", [("http://h/x.json", "x.json"), ("http://h/beside.json", "beside.json"), ("http://h/source/s.json", "source.json")])?
+            put("/p/.schemas/config.json", r#"{"extends": ["../b"], "sources": {"http://h/source/": "."}}"#)?
+            for name in ["beside", "s"] { put("/p/.schemas/$name.json", "{\"$$id\": \"http://h/$name.json\"}")? }
+            put("/p/b/.schemas/catalog.json", catalog([("http://h/y.json", "y.json")]))?
+            put("/home/me/.schemas/catalog.json", catalog([("http://h/home.json", "home.json")]))?
+            for name in ["y", "beside", "source", "home", "none"] { put("/p/$name.json", "{$values}")? }
+            put("/p/z.json", "{$values, \"$$schema\": \"http://h/z.json\"}")?
+            assert search(["/p/$name.json" for name in ["z", "y", "beside", "source", "home", "none", "x"]])?.asked == "http://h/z.json http://h/y.json http://h/home.json http://h/x.json"
+        }
+    }
+}
+
+test "a file that cannot be read names nothing" {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
+        for (name, text) in [("x.json", r#"{"$schema": "http://h/a.json", "a": }"#), ("x.yaml", "# yaml-language-server: $$schema=http://h/a.json\na: [\n"), ("x.toml", "#:schema http://h/a.json\na = \n")] {
+            put("/p/$name", text)?
+            assert try { jyt.source.named("/p/$name")?.is_some() } catch { jyt.source.Fault { .. } => true }
+        }
+    }
+}

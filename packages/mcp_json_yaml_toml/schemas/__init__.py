@@ -14,7 +14,6 @@ Modules:
     ide_cache: IDE extension schema discovery (IDESchemaProvider, etc.)
     manager: SchemaManager facade class
     messages: What replies say about the choice of a schema
-    refresh: New versions of everything that is saved, on request
 """
 
 from __future__ import annotations

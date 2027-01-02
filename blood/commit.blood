@@ -1,0 +1,92 @@
+/// The files of a commit in another Git repository.
+namespace jyt.commit
+
+/// All paths here are whole ones, which start with `top`.
+pub struct Commit {
+    /// Where its paths start, as in `jyt.place.commit_of`
+    pub top: str
+    /// What `git diff-tree --root -r -z` says: the ID of the commit, and for each file
+    /// `:000000 <mode> <zeros> <ID of the content> A` and its path, each with a NUL at its end. It is searched and
+    /// not split, because a commit can have 100,000 files
+    pub list: std.bytes.Bytes
+}
+
+/// Nothing if the list is not whole. `repository` is the address where Git got the commit
+pub fn read(repository: str, move list: std.bytes.Bytes) -> Option<Commit> {
+    let bytes = list.view_of()
+    let end = std.bytes.find_byte(bytes, 0, bytes.len, 0)
+    if !(end == 40 || end == 64) || bytes[bytes.len - 1] != 0 { return .None }
+    let id = std.text.from_utf8_slice(bytes[0..end]) catch { std.Malformed { .. } => { return .None } }
+    if !std.enc.is_lower_hex(id) { return .None }
+    .Some(Commit { top: jyt.place.Version { repository: repository.clone(), name: id }.top(), list: move list })
+}
+
+/// Nothing in a commit leads to another place.
+pub fn Commit.at(c: Commit, path: str) -> jyt.disk.Thing {
+    let name = c.name(path)
+    if name.is_empty() { return .Folder }
+    let list = c.list.view_of()
+    let .Some(entry) = c.entry(name) else {
+        // No name has a NUL, and the list has one between two files
+        return if !name.contains("\0") && std.bytes.find(list, 0, list.len, std.bytes.of_str(" A\0$name/")) < list.len { .Folder } else { .Absent }
+    }
+    let mode = list[entry.start + 8..entry.start + 11]
+    if std.bytes.eq(mode, "120") { .Closed("it is a symbolic link, and links are not followed") } else if std.bytes.eq(mode, "160") { .Closed("it is a submodule") } else { .File }
+}
+
+/// The ID of what is in a file, or nothing if there is no file
+pub fn Commit.content(c: Commit, path: str) -> Option<str> {
+    if !(c.at(path) is .File) { return .None }
+    let entry = c.entry(c.name(path))?
+    .Some(std.text.from_utf8_lossy(c.list.view_range(entry.start, entry.end)).split(" ")[3].clone())
+}
+
+/// The names of what is right in a folder, apart from other folders
+pub fn Commit.names(c: Commit, folder: str) -> Vec<str> {
+    let list = c.list.view_of()
+    let name = c.name(folder)
+    let start = std.bytes.of_str(if name.is_empty() { " A\0" } else { " A\0$name/" })
+    let out: Vec<str> = []
+    let at = std.bytes.find(list, 0, list.len, start)
+    while at < list.len {
+        let end = std.bytes.find_byte(list, at + start.len(), list.len, 0)
+        // A name that is no UTF-8 cannot be written down in a catalog
+        let file = std.text.from_utf8_slice(list[at + start.len()..end]) ?? ""
+        if !file.is_empty() && !file.contains("/") { out.push(file) }
+        at = std.bytes.find(list, end, list.len, start)
+    }
+    out
+}
+
+/// The paths that `keep` wants, by the ID of what is there and the name from the top of the repository
+pub fn Commit.paths(c: Commit, keep: (str, str) -> bool) -> Vec<str> {
+    let list = c.list.view_of()
+    let out: Vec<str> = []
+    let digits = std.bytes.find_byte(list, 0, list.len, 0)
+    let at = digits + 1
+    while at < list.len {
+        let middle = std.bytes.find_byte(list, at, list.len, 0)
+        if middle == list.len { break }
+        let end = std.bytes.find_byte(list, middle + 1, list.len, 0)
+        let name = std.text.from_utf8_slice(list[middle + 1..end]) ?? ""
+        if !name.is_empty() && keep(std.text.from_utf8_lossy(list[middle - 2 - digits..middle - 2]), name) { out.push(jyt.place.under(c.top, name)) }
+        at = end + 1
+    }
+    out
+}
+
+@derive(Copy) priv struct Range { start: u64, end: u64 }
+
+/// Where the list has the entry of a file, without its name
+priv fn Commit.entry(c: Commit, name: str) -> Option<Range> {
+    let list = c.list.view_of()
+    if name.contains("\0") { return .None }
+    let end = std.bytes.find(list, 0, list.len, std.bytes.of_str(" A\0$name\0"))
+    if end == list.len { return .None }
+    let start = end
+    while list[start] != ':' { start -= 1 }
+    .Some(Range { start, end })
+}
+
+/// What Git calls a path
+priv fn Commit.name(c: Commit, path: str) -> str { jyt.place.decoded(path[c.top.len()..path.len()].clone()) }

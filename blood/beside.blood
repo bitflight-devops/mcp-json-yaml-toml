@@ -1,0 +1,67 @@
+/// The schema files in the folder of a catalog, with the address in each.
+namespace jyt.beside
+
+/// A file that can hold a schema
+pub struct Own {
+    pub name: str
+    /// The address in it, as `Place.identity` writes it, or empty. Or why it cannot be read
+    pub says: Result<str, str>
+    /// Who else owns it, as in `jyt.users.Users`
+    pub owner: str
+}
+
+pub struct Beside {
+    /// Whether all users can add files to it, but not change those of others
+    pub shared: bool
+    pub files: Vec<Own>
+}
+
+priv const ENDINGS: [str; 3] = [".json", ".jsonc", ".jsonschema"]
+
+/// The name of a file without its ending, or nothing if it has none of a schema. What follows another dot
+/// can be a version.
+pub fn stem_of(name: str) -> Option<str> {
+    let small = std.text.ascii_lower_str(name)
+    for e in ENDINGS { if small.ends_with(e) { return .Some(name[0..name.len() - e.len()].clone()) } }
+    .None
+}
+
+/// Whether a file in this folder can hold a schema. The two that a project keeps under fixed names hold none.
+pub fn counts(folder: str, name: str) -> bool {
+    let catalog = jyt.place.under(folder, "catalog.json")
+    let path = jyt.place.under(folder, name)
+    stem_of(name) is .Some(_) && !(jyt.side.of(catalog) is .Some(side) && (path == catalog || path == side))
+}
+
+/// Folders further down do not count.
+pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Users } {
+    let found = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return .Err("the folder $folder cannot be listed") } }
+    let files: Vec<Own> = []
+    for f in found {
+        if !counts(folder, f.name) { continue }
+        let path = jyt.place.under(folder, f.name)
+        let thing = jyt.disk.at(path)
+        if thing is .Absent | .Folder { continue }
+        let says: Result<str, str> = if thing.no_file() is .Some(why) { .Err(why) } else { said(path) }
+        files.push(Own { name: f.name.clone(), says, owner: jyt.users.Users.other(path) })
+    }
+    .Ok(Beside { shared: jyt.users.Users.share(folder), files })
+}
+
+/// What the schema in a file says as its address, as in `Own`
+pub fn said(file: str) -> Result<str, str> needs { std.sys.Fs } {
+    try { .Ok(jyt.source.whole(.{ path: file.clone(), schema: true }) { t => .Ok(address_in(t)) }?) } catch { jyt.source.Fault { text } => .Err(text) }
+}
+
+/// The address that a schema has as its `$id`, or as its `id` in the drafts that call it so
+priv fn address_in(t: jyt.tape.Tape) -> str {
+    let at = t.member(0, "$$id")
+    if at is .Some(i) && t.rows[i].type is .Null { at = .None }
+    if at is .None && t.member(0, "$$schema") is .Some(i) {
+        let dialect = t.string(i) ?? ""
+        if dialect.contains("/draft-03/") || dialect.contains("/draft-04/") { at = t.member(0, "id") }
+    }
+    let .Some(i) = at else { return "" }
+    let place = jyt.place.read(t.string(i) ?? "", "") { path => path.plain.clone() } catch { jyt.place.Unclear { .. } => { return "" } }
+    place.identity()
+}

@@ -1,0 +1,23 @@
+/// The schema that a data file names itself.
+namespace jyt.source
+
+/// It can be built only here, from the top of a file or its key `$schema`. So a search gets no other value
+/// of a data file.
+pub struct Named { priv text: str }
+
+/// As it stands in the file, such as `./a.json` or `none`
+pub fn Named.text(n: Named) -> str { n.text.clone() }
+
+/// Reads the whole file, because JSON can have the key at its end, and a file that is broken names nothing.
+pub fn named(path: str) -> Option<Named> needs { std.sys.Fs } fails { Fault } {
+    read(File { path: path.clone() }) { mut s =>
+        // It has no place for a name, and can be a log of 1 GB
+        if s.format is .Lines { return .Ok(.None) }
+        try {
+            let empty = true
+            while s.next()? { empty = false }
+            if empty { s.found_nothing()? }
+            .Ok(if s.names is .Some(text) && !text.is_empty() { .Some(Named { text: text.clone() }) } else { .None })
+        } catch { Fault { text } => .Err(Fault { text }) }
+    }?
+}

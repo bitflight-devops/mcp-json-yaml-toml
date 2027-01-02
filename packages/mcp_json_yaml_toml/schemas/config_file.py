@@ -29,9 +29,6 @@ IN_USE_SECONDS = 5.0
 
 T = TypeVar("T")
 
-# What ``identity`` tells a file by
-FileIdentity = tuple[int, int, int]
-
 logger = logging.getLogger(__name__)
 
 
@@ -49,16 +46,6 @@ def folder_exists(path: Path) -> bool:
         return path.is_dir()
     except OSError:  # Python 3.13 raises it if a folder above refuses access
         return False
-
-
-def identity(path: Path) -> FileIdentity | None:
-    """Get what tells a file from each one that replaces it. None if there is no file."""
-    try:
-        found = path.stat()
-    except (OSError, ValueError):  # ValueError for a NUL character in the name
-        return None
-    # The number alone is not enough, because a new file can get the one of a deleted file
-    return found.st_ino, found.st_mtime_ns, found.st_size
 
 
 def load_config(path: Path) -> SchemaConfig:
@@ -135,50 +122,26 @@ def explain_failed_save(path: Path) -> Generator[None]:
         ) from e
 
 
-def replace_file(
-    path: Path,
-    content: bytes,
-    *,
-    holds_secret: bool = False,
-    only_if: Callable[[], bool] | None = None,
-) -> bool:
+def replace_file(path: Path, content: bytes) -> None:
     """Write a file in one step, so that a reader finds the old content or the new.
 
     A file that the system refuses to replace, because it is a mount of its own, is
     written in place instead. A reader can then find a part of the content, and a
     crash in that moment leaves a part of it in the file.
 
-    Args:
-        path: The file. If it is there, its permissions stay.
-        content: What to write.
-        holds_secret: Whether only the owner can read the file if it is a new one.
-        only_if: Tells whether to replace the file. It is called directly before that,
-            because it can take long until the content is on the disk.
-
-    Returns:
-        Whether the file has the content now.
-
     Raises:
         OSError: If the file cannot be written.
     """
-    with written_beside(path, content, 0o600 if holds_secret else 0o666) as part:
+    with written_beside(path, content) as part:
         if path.exists():
             shutil.copymode(path, part)
-
-        def replace_if_allowed() -> bool:
-            if only_if and not only_if():
-                return False
-            part.replace(path)
-            return True
-
         try:
-            return retry_while_in_use(replace_if_allowed)
+            retry_while_in_use(lambda: part.replace(path))
         except OSError as e:
             if e.errno != errno.EBUSY:
                 raise
             # A file that is a mount by itself, as in a container, cannot be replaced
             path.write_bytes(content)
-            return True
 
 
 def add_file(path: Path, content: bytes) -> None:
@@ -190,15 +153,8 @@ def add_file(path: Path, content: bytes) -> None:
 
 
 @contextlib.contextmanager
-def written_beside(
-    path: Path, content: bytes, permissions: int = 0o666
-) -> Generator[Path]:
+def written_beside(path: Path, content: bytes) -> Generator[Path]:
     """Write content to a file next to a path, so that it can move there in one step.
-
-    Args:
-        path: Where the file will go.
-        content: What to write.
-        permissions: Those of the file, without what the umask takes away.
 
     Yields:
         The file. Its content is on the disk, because the path could otherwise lead to an
@@ -206,7 +162,6 @@ def written_beside(
     """
     part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
     try:
-        part.touch(permissions)
         part.write_bytes(content)
         write_to_disk(part)
         yield part
