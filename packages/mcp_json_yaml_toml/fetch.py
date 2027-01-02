@@ -215,6 +215,12 @@ def main() -> None:
             if answer(job, 0, TOO_LONG.encode()):
                 start(work)
 
+    def end(fault: threading.ExceptHookArgs) -> None:
+        # Without this, only the thread ends, and the addresses that need it get no answer
+        threading.__excepthook__(fault)
+        os._exit(1)
+
+    threading.excepthook = end
     start(watch)
     for number, line in enumerate(sys.stdin.buffer):
         if number < DOWNLOADS_AT_ONCE:

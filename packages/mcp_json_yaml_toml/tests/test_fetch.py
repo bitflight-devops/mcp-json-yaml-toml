@@ -35,6 +35,22 @@ PROGRAM_WITH_ONE_SECOND = [
     "-c",
     "from mcp_json_yaml_toml import fetch; fetch.SECONDS = 1; fetch.main()",
 ]
+PROGRAM_WITH_THREE_THREADS = [
+    *PROGRAM[:2],
+    "-c",
+    """
+import threading
+from mcp_json_yaml_toml import fetch
+start = threading.Thread.start
+def start_up_to_three(thread):
+    if threading.active_count() == 3:
+        raise RuntimeError("can't start new thread")
+    start(thread)
+threading.Thread.start = start_up_to_three
+fetch.SECONDS = 1
+fetch.main()
+""",
+]
 # Each of these bytes means something to a system that reads or writes text
 FILE = b'{"a": "\xc3\xa9"}\r\n\n\x1a\x00\xff'
 SECONDS_FOR_A_TEST = 30
@@ -234,6 +250,16 @@ def write_and_stay(data: bytes) -> Act:
     def act(visit: Visit) -> None:
         visit.wfile.write(data)
         visit.rfile.read(1)
+
+    return act
+
+
+def write_on(start: bytes, piece: bytes, pause: float) -> Act:
+    def act(visit: Visit) -> None:
+        visit.wfile.write(start)
+        while True:
+            time.sleep(pause)
+            visit.wfile.write(piece)
 
     return act
 
@@ -519,20 +545,11 @@ def test_answer_when_a_certificate_is_not_trusted_then_names_the_host(
 def test_connection_when_the_limit_has_passed_then_closes(
     server: Server, start_helper: Callable[..., Helper]
 ) -> None:
-    def go_on(start: bytes, piece: bytes, pause: float) -> Act:
-        def act(visit: Visit) -> None:
-            visit.wfile.write(start)
-            while True:
-                time.sleep(pause)
-                visit.wfile.write(piece)
-
-        return act
-
     server.acts = {
         "/silent": write_and_stay(b""),
-        "/slow-head": go_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2),
-        "/slow-body": go_on(b"HTTP/1.1 200 OK\r\n\r\n", b"a", 0.2),
-        "/fast-body": go_on(b"HTTP/1.1 200 OK\r\n\r\n", bytes(1000), 0.001),
+        "/slow-head": write_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2),
+        "/slow-body": write_on(b"HTTP/1.1 200 OK\r\n\r\n", b"a", 0.2),
+        "/fast-body": write_on(b"HTTP/1.1 200 OK\r\n\r\n", bytes(1000), 0.001),
     }
     addresses = [server.url + path for path in server.acts]
     helper = start_helper(PROGRAM_WITH_ONE_SECOND)
@@ -561,6 +578,16 @@ def test_answer_when_its_time_ends_later_then_does_not_come_again(
 
     # Its time ends after that of the first
     helper.get(f"{server.url}/silent")
+
+
+def test_program_when_it_gets_no_thread_for_the_next_download_then_ends(
+    server: Server, start_helper: Callable[..., Helper]
+) -> None:
+    server.acts["/slow-head"] = write_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2)
+    helper = start_helper(PROGRAM_WITH_THREE_THREADS)
+    helper.get(f"{server.url}/slow-head")
+
+    assert helper.program.wait(SECONDS / 2) != 0
 
 
 class SlowTLS(BaseRequestHandler):
