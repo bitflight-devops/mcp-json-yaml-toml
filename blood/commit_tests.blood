@@ -311,3 +311,10 @@ test "apart from the schema that a file names, its values do not decide what is 
         }
     }
 }
+
+test "only a whole list of Git is a commit" {
+    let entry = ":000000 100644 0000000000000000000000000000000000000000 $ID A\0a.json\0"
+    for (list, whole) in [("$ID\0$entry", true), ("$ID\0", true), ("$ID\0$entry:000000 1006", false), (entry.clone(), false), ("", false), ("${ID[0..39]}\0$entry", false), ("${ID[0..39]}A\0$entry", false), ("warning: it was moved\n$ID\0$entry", false)] {
+        assert jyt.commit.read("https://h/r.git", std.bytes.Bytes.from_vec(std.bytes.of_str(list))).is_some() == whole
+    }
+}

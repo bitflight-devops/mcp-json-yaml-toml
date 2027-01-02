@@ -60,9 +60,10 @@ priv fn Git.get_with(g: Git, long: bool, version: jyt.place.Version, known: Opti
     // Without an ID, Git would fetch the default branch
     if ids.is_empty() { return Got { commit, contents: Map.new() } }
     run.fetch(["--filter=blob:none", "--stdin"], ids) catch { Stopped { why, said } => {
-        // An old server only sends what a tag or branch leads to, and all of it
+        // An old server only sends what a tag or branch leads to. Git would still leave out the contents, as in the
+        // first fetch
         if !(said.contains("unadvertised object") || said.contains("not our ref")) { fail Stopped { why, said } }
-        run.fetch([], [version.name.clone()])?
+        run.fetch(["--no-filter"], [version.name.clone()])?
     } }
     let contents = split(run.git(["cat-file", "--batch"], lines(ids))?)
     if !ids.all({ id => contents.contains(id) }) { fail Stopped { why: "the server did not send all files that are needed" } }

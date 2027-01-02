@@ -88,7 +88,8 @@ priv fn Supply.lead(mut s: Supply, version: jyt.place.Version, commit: Result<jy
 
 /// Gives a fact about a path in a commit. `late` is why a file is not there if Git was asked for it
 priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, late: Option<str>) -> bool needs { std.sys.Fs, std.sys.Clock } {
-    let (.Some(commits), .Some(commit)) = (s.commits.clone(), s.known.commit(path)) else { return true }
+    let .Some(commits) = s.commits else { return true }
+    let .Some(commit) = s.known.commit(path) else { return true }
     let paths: Vec<str> = if fact is .Beside(_) { [jyt.place.under(path, name) for name in commit.names(path) if jyt.beside.counts(path, name)] } else { [path.clone()] }
     let files: Vec<Result<str, str>> = []
     let missing: Vec<str> = []
