@@ -102,14 +102,8 @@ priv fn named(side: view jyt.side.Side, i: u64, at: str, known: Facts) -> Shelf 
         .File(path) => known.meant(path)?,
         .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
     }
-    if leaves(side.folder, path, known)? is .Some(top) { return Shelf { path: at.clone(), why: "extends[$i] leads out of the repository $top, to $path" } }
+    if outside(side, path, known)? is .Some(where) { return Shelf { path: at.clone(), why: "extends[$i] $where" } }
     Shelf { path: path.clone(), extended_by: at.clone() }
-}
-
-/// The repository of a side file, if a path there leads out of it
-priv fn leaves(folder: str, path: str, known: Facts) -> Option<str> fails { Wants } {
-    let .Some(top) = top_of(all_above(folder), known)? else { return .None }
-    if jyt.place.is_in(path, top) { .None } else { .Some(top.clone()) }
 }
 
 /// Whether what its side file says about other catalogs counts for it. Another catalog in the same folder

@@ -65,6 +65,15 @@ priv fn top_of(folders: Vec<str>, known: Facts) -> Option<str> fails { Wants } {
     .None
 }
 
+/// Where a path of a side file leads if that is not in its repository, or nothing. Git follows no link, so a
+/// file behind one would count only on this computer.
+priv fn outside(side: view jyt.side.Side, path: str, known: Facts) -> Option<str> fails { Wants } {
+    let .Some(top) = top_of(all_above(side.folder), known)? else { return .None }
+    if !jyt.place.is_in(path, top) { return .Some("leads out of the repository $top, to $path") }
+    let real = known.at(path)?.real.clone()
+    if jyt.place.is_in(real, top) { .None } else { .Some("leads out of the repository $top through a link, to $real") }
+}
+
 /// Why what `owner` put into a folder must not decide about the files of this user, or empty. In a folder
 /// that is not shared, the owner says nothing: whoever can add a file there can also replace each other one.
 priv fn distrust(owner: str, shared: bool, folder: str) -> str { if shared && !owner.is_empty() { "$owner, and everyone can add files to $folder" } else { "" } }

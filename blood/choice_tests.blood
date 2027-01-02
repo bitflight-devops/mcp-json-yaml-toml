@@ -28,6 +28,7 @@ priv fn give(mut f: Facts, which: u64) -> bool {
         19 => f.give_side("/home/me/.schemas/config.json", .Absent),
         20 => f.give_folder("/p/b", .{}),
         21 => f.give_at("/p/%63", .{ real: "/p/%63" }),
+        22 => f.give_at("/p/b/.schemas/catalog.json", .{ real: "/p/b/.schemas/catalog.json", thing: .File }),
         _ => { return false },
     }
     true

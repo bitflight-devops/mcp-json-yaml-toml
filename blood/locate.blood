@@ -102,14 +102,6 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
     .Some(match known.at(file)?.thing { .File => .File(file), .Closed(why) => .Unclear("$about leads to $file, and $why"), _ => .Missing("$about leads to $file, and there is no such file") })
 }
 
-/// Where a source leads if that is not in the repository of its side file, or nothing. Git follows no link,
-/// so a file behind one would count only on this computer.
-priv fn outside(side: view jyt.side.Side, path: str, known: Facts) -> Option<str> fails { Wants } {
-    if leaves(side.folder, path, known)? is .Some(top) { return .Some("leads out of the repository $top, to $path") }
-    let real = known.at(path)?.real.clone()
-    if leaves(side.folder, real, known)? is .Some(top) { .Some("leads out of the repository $top through a link, to $real") } else { .None }
-}
-
 /// Names each catalog and folder of a side file that nobody can use. What is wrong with its form is for the
 /// check of the file to say.
 priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {

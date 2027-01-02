@@ -13,12 +13,13 @@ test "a catalog that a side file names counts after the one of its folder, for t
         put("/p/.git/HEAD", "")?
         put("/p/c/list.json", catalog([("s.json", "**")]))?
         put("/p/c/s.json", "{}")?
+        std.sys.Fs.symlink("/p/c", "/p/l")?
         holds("/p/b b", [("s.json", "**/y.json")])?
-        holds("/p/b", [("s.json", "x.json")], r#"{"extends": ["../../b%20b", {"catalog": "../../c/list.json", "files": ["d/*", "x.json"]}]}"#)?
+        holds("/p/b", [("s.json", "x.json")], r#"{"extends": ["../../b%20b", {"catalog": "../../l/list.json", "files": ["d/*", "x.json"]}]}"#)?
         for name in ["b/x", "b/y", "b/d/z", "b/z"] { put("/p/$name.json", "{}")? }
         assert search(["/p/b/x.json", "/p/b/y.json", "/p/b/d/z.json", "/p/b/z.json"])?.answers == "file:///p/b/.schemas/s.json by /p/b/.schemas/catalog.json
 file:///p/b%20b/.schemas/s.json by /p/b b/.schemas/catalog.json through /p/b/.schemas/config.json
-file:///p/c/s.json by /p/c/list.json through /p/b/.schemas/config.json
+file:///p/c/s.json by /p/l/list.json through /p/b/.schemas/config.json
 nothing "
     }
 }
@@ -70,6 +71,7 @@ test "nothing takes the place of a catalog that cannot be read" {
         ("../gone", "/p/gone/.schemas/catalog.json through /p/a/.schemas/config.json: there is no such file"),
         ("../../b", "/p/b/.schemas/catalog.json through /p/a/.schemas/config.json: This file is not a catalog in the format of SchemaStore.org."),
         ("../../../q", "/p/a/.schemas/config.json: extends[0] leads out of the repository /p, to /q/.schemas/catalog.json"),
+        ("../l", "/p/a/.schemas/config.json: extends[0] leads out of the repository /p through a link, to /q/.schemas/catalog.json"),
         ("git+ssh://git@h/r.git#v1", "/p/a/.schemas/config.json: extends[0] is in another Git repository, and this program reads none yet"),
     ] {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
@@ -79,6 +81,7 @@ test "nothing takes the place of a catalog that cannot be read" {
             holds("/q", [("s.json", "**")])?
             put("/p/b/.schemas/catalog.json", "{}")?
             for name in ["x", "y"] { put("/p/a/$name.json", "{}")? }
+            std.sys.Fs.symlink("/q", "/p/a/l")?
             assert search(["/p/a/x.json", "/p/a/y.json"])?.answers == "file:///p/a/.schemas/s.json by /p/a/.schemas/catalog.json\n by ${answer.replace("/p/gone", "/p/a/gone")}"
         }
     }
