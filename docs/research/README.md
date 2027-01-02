@@ -30,7 +30,7 @@ This decision is not made:
 
 - **AWS functions in their long form, without a tag.** `{"Ref": "Name"}` and `{"Fn::Sub": "..."}` are blamed by the public AWS schemas. A rule for them would serve one vendor. See [YAML tags](yaml-tags.md#what-stays-open).
 
-Comments and trailing commas in `.json` files are decided. The server reads them, checks the file against its schema, and reports them in a note, unless the schema or `.gitattributes` allows them. The choice is left to the agent. See [broken files](broken-files.md#comments-and-trailing-commas).
+Comments and trailing commas in `.json` files are decided. We chose to read them, to report them in a note, and to leave the choice to the agent. See [broken files](broken-files.md#comments-and-trailing-commas).
 
 Each page also lists what we do not know about its own choice.
 
