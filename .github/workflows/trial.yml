@@ -11,8 +11,12 @@ permissions: {}
 
 jobs:
   build:
-    name: Build the wheel with jyt-core (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: Build the wheel with jyt-core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Two systems, because download-artifact makes no folder for a single one, and a release always has more
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     permissions:
       contents: read
     env:
@@ -37,7 +41,7 @@ jobs:
       - name: Keep the wheel
         uses: actions/upload-artifact@v7
         with:
-          name: package-ubuntu-latest
+          name: package-${{ matrix.os }}
           path: dist/*.whl
           if-no-files-found: error
 
