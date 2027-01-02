@@ -91,7 +91,7 @@ def fetch_program(address: str, commit: str) -> Path | None:
     folder = TemporaryDirectory(ignore_cleanup_errors=True)
     atexit.register(folder.cleanup)
     kept = Path(folder.name)
-    ask_git(kept, "init", "--quiet", "--bare")
+    ask_git(kept, "init", "--quiet")
     ask_git(kept, "remote", "add", "kept", address)
     # Git before 2.28 refuses the filter without this
     ask_git(kept, "config", "extensions.partialClone", "kept")

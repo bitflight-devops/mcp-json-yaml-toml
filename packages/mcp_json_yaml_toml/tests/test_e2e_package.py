@@ -203,8 +203,9 @@ def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_progr
     publish(project, *STARTS)
     source = clone(project, "v7.9.0")
 
-    # Git sets this for a hook if the commit is made in a linked worktree
-    program = built_program(project, source, GIT_DIR=str(project / ".git"))
+    # Git sets these for a hook if the commit is made with --git-dir and --work-tree
+    commit = {"GIT_DIR": str(project / ".git"), "GIT_WORK_TREE": "."}
+    program = built_program(project, source, **commit)
 
     assert program == STARTS[system]
 
