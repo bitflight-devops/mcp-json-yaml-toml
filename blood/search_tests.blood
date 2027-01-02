@@ -192,7 +192,7 @@ test "only a whole schema that is there can be used" {
             ("https://h/s.json#/$$defs/port", "https://h/s.json#/$$defs/port by : it names a part of a schema, and only a whole schema can be used"),
             ("git+https://h/r.git#v1:s.json", "git+https://h/r.git#v1:s.json by : it is in another Git repository, and this program reads none yet"),
             ("gone.json", "file:///p/gone.json by : there is no such file"),
-            ("d", "file:///p/d by : there is no such file"),
+            ("d", "file:///p/d by : it is a folder"),
         ] {
             let seen = search(["/p/x.json"], given: given.clone())?
             assert seen.answers == answer && seen.asked == ""
@@ -256,7 +256,7 @@ test "nothing takes the place of a catalog or a side file that is there and that
         ("$at/catalog.json", "gone.json", "catalog.json", "the link $at/catalog.json leads nowhere"),
         ("$at/config.json", "/gone/config.json", "config.json", "the link $at/config.json leads nowhere"),
         (at.clone(), "/p/gone", "catalog.json", "the link $at leads nowhere"),
-        ("$at/catalog.json", "/p/far", "catalog.json", "there is no such file"),
+        ("$at/catalog.json", "/p/far", "catalog.json", "it is a folder"),
     ] {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
             project("/p/a/x.json", [("../far/s.json", "**")])?

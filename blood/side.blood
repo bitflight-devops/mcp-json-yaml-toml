@@ -19,7 +19,9 @@ priv const START: str = "https://schemas.example.com/product/contracts/"
 /// Where another catalog is
 pub enum Target {
     /// In another Git repository
-    Git
+    Shared(jyt.place.Shared)
+    /// An address there that must not be used. The form of the side file is right, so the rest of it counts
+    Refused(jyt.place.Unclear)
     File(jyt.place.Written)
     /// Below this folder, where a project keeps it
     Folder(jyt.place.Written)
@@ -90,10 +92,17 @@ priv fn every() -> Vec<str> { ["**"] }
 /// A path that ends with `.json` leads to a catalog, and any other to the folder that holds `.schemas`.
 priv fn catalog(t: jyt.tape.Tape, at: u64, place: str, folder: str) -> Target fails { jyt.source.Fault } {
     let text = t.string(at) ?? ""
-    for start in ["git+https://", "git+ssh://"] { if text.starts_with(start) && text.len() > start.len() { return .Git } }
+    for start in ["git+https://", "git+ssh://"] { if text.starts_with(start) && text.len() > start.len() { return shared(text) } }
     if !is_path(text) || text.starts_with("git+") { fail expected(place, "$GIT, git+ssh://git@host/team/repository.git#version, or a path from the folder of this file, such as ../contracts,") }
     let path = jyt.place.written(folder, text)
     if text.ends_with(".json") { .File(path) } else { .Folder(path) }
+}
+
+/// As for a path, but without one, the address means the top of the repository
+priv fn shared(text: str) -> Target {
+    let found = match try jyt.place.shared(text) { .Ok(found) => found.clone(), .Err(unclear) => { return .Refused(unclear.clone()) } }
+    if !found.path.ends_with(".json") { found.path = if found.path.is_empty() { jyt.catalog.PATH.clone() } else { "${found.path}/${jyt.catalog.PATH}" } }
+    .Shared(found)
 }
 
 /// Whether a text is a path that means the same on each system

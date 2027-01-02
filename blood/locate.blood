@@ -16,6 +16,9 @@ priv enum Held {
     Missing(str)
     /// Why nobody knows whether a file has the address
     Unclear(str)
+    /// The same for the folder of a shared catalog. The user cannot correct a server that does not answer, so the
+    /// search goes on
+    Unread { folder: str, why: str }
 }
 
 /// The nearest file with the address counts.
@@ -31,6 +34,7 @@ priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told:
                 .File(path) => if !files.contains(path) { files.push(path.clone()) },
                 .Missing(why) => gone.push(why.clone()),
                 .Unclear(why) => if missing.is_empty() { return .Unusable(why.clone()) },
+                .Unread { folder, why } => told.note(.NotRead, folder, why),
             }
         }
         let names = std.text.join(files, " and ")
@@ -51,11 +55,11 @@ priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told:
 
 /// What the catalogs at one distance have. Somebody wrote a source for the address, and another file with
 /// it as its `$id` can be a copy. So if a source leads to a file, only sources count. `folders` gets those
-/// of the catalogs that are there.
+/// of the catalogs, if somebody could look into them.
 priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: Told, mut folders: Vec<str>) -> Vec<Held> fails { Wants } {
     let there: Vec<str> = []
     for shelf in level {
-        if shelf.missing(known)? is .Some(why) { told.note(.NotRead, shelf.file(), why) } else { there.push(shelf.file()) }
+        if shelf.missing(known)? is .Some(why) { told.note(.NotRead, shelf.file, why) } else { there.push(shelf.file.clone()) }
     }
     let sides = [at.clone() for at in [jyt.side.of(path) for path in there] if at is .Some(at)]
     known.all([.Side(at.clone()) for at in sides])?
@@ -68,8 +72,9 @@ priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: 
     let out: Vec<Held> = []
     for i in 0..there.len() {
         let folder = jyt.place.above(there[i]) ?? ""
-        if !folders.contains(folder) { folders.push(folder) }
-        if by_source[i] is .Some(h) { out.push(h.clone()) } else if beside(there[i], place, known)? is .Some(h) { out.push(h.clone()) }
+        let found: Option<Held> = if by_source[i] is .Some(h) { .Some(h.clone()) } else { beside(there[i], place, known)? }
+        if !(found is .Some(.Unread { .. })) && !folders.contains(folder) { folders.push(folder) }
+        if found is .Some(h) { out.push(h.clone()) }
     }
     out
 }
@@ -107,11 +112,12 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
 /// check of the file to say.
 priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
     let side = match known.side(at)? { .Holds(side) => side.clone(), _ => { return } }
+    known.all(tips_for(side, .None))?
     for i in 0..side.extends.len() {
-        let shelf = named(side, i, at, known)?
+        let shelf = named(side, i, at, "", known)?
         let why = shelf.missing(known)?
-        if why is .None && known.catalog(shelf.file())? is .Broken(text) { why = .Some(text.clone()) }
-        if why is .Some(why) { told.note(.NotRead, shelf.file(), why) }
+        if why is .None && known.catalog(shelf.file)? is .Broken(text) { why = .Some(text.clone()) }
+        if why is .Some(why) { told.note(.NotRead, shelf.file, why) }
     }
     for source in side.sources {
         let folder = known.meant(source.folder)?
@@ -129,7 +135,10 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
 /// so there the name counts, apart from `schema`, which says nothing.
 priv fn beside(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
     let folder = jyt.place.above(known.at(catalog)?.real) ?? ""
-    let beside = match known.beside(folder)? { .Err(why) => { return .Some(.Unclear("$why, and it could have this schema beside $catalog")) }, .Ok(beside) => beside.clone() }
+    let beside = match known.beside(folder)? {
+        .Err(why) => { return .Some(if jyt.place.commit_of(folder) is .Some(_) { .Unread { folder, why: why.clone() } } else { .Unclear("$why, and it could have this schema beside $catalog") }) },
+        .Ok(beside) => beside.clone(),
+    }
     let identity = place.identity()
     let whole = place.address().split("?")[0].replace(":", "/").split("/")
     let name = jyt.place.decoded(whole[whole.len() - 1])

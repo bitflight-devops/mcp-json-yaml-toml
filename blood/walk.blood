@@ -1,13 +1,16 @@
 /// The catalogs that count for a file, one distance after the other.
 namespace jyt.choice
 
-/// What stands at one distance
-priv enum Shelf {
-    /// A catalog that counts. `extended_by` is the side file that names it, or empty if that is the one of a
-    /// folder above the file
-    Catalog { path: str, extended_by: str }
-    /// A side file that could bring in catalogs, and why nobody can get to them
-    Lost { side: str, why: str }
+/// A catalog that counts, or what stands in its place because nobody can get there
+priv struct Shelf {
+    /// The path or the address of the catalog, or the side file that should lead to it and does not
+    file: str
+    /// The side file that names the catalog, or empty if that is the one of a folder above the file
+    extended_by: str = ""
+    /// The tag or branch that leads to its commit, or the first of them
+    follows: str = ""
+    /// Why nobody can get there, or empty
+    lost: str = ""
 }
 
 /// The notes of an answer
@@ -58,12 +61,12 @@ fn Walk.next(mut w: Walk, known: Facts, mut told: Told) -> bool fails { Wants } 
         if near.distrusted.is_empty() {
             w.seen = Set.new()
             w.seen.insert(near.catalog.clone())
-            w.level = [.Catalog { path: near.catalog.clone(), extended_by: "" }]
+            w.level = [Shelf { file: near.catalog.clone() }]
         } else {
             told.note(.NotTrusted, near.catalog, near.distrusted)
         }
     }
-    for shelf in w.level { if shelf is .Catalog { path, .. } { told.read.insert(path.clone()) } }
+    for shelf in w.level { if shelf.lost.is_empty() { told.read.insert(shelf.file.clone()) } }
     true
 }
 
@@ -89,16 +92,20 @@ priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> f
     let found: Vec<Shelf> = []
     let sides = [at.clone() for at in [s.main_side() for s in w.level] if at is .Some(at)]
     known.all([.Side(at.clone()) for at in sides])?
-    for at in sides {
+    let tips: Vec<Fact> = []
+    for at in sides { if known.side(at)? is .Holds(side) { tips.append_move(tips_for(side, .Some(w.near().path.clone()))) } }
+    known.all(tips)?
+    for from in w.level.clone() {
+        let .Some(at) = from.main_side() else { continue }
         told.unknown_keys(at, known)?
         match known.side(at)? {
             .Absent => {},
-            .Broken(why) => found.push(.Lost { side: at.clone(), why: why.clone() }),
+            .Broken(why) => found.push(Shelf { file: at.clone(), lost: why.clone() }),
             .Holds(side) => {
                 for i in 0..side.extends.len() {
                     if best(side.extends[i].files, w.near().path) is .None { continue }
-                    let shelf = named(side, i, at, known)?
-                    if shelf is .Catalog { path, .. } && !w.seen.insert(path.clone()) { continue }
+                    let shelf = named(side, i, at, from.follows, known)?
+                    if shelf.lost.is_empty() && !w.seen.insert(shelf.file.clone()) { continue }
                     found.push(shelf)
                 }
             },
@@ -107,28 +114,41 @@ priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> f
     found
 }
 
-/// What an entry of `extends` brings in
-priv fn named(side: view jyt.side.Side, i: u64, at: str, known: Facts) -> Shelf fails { Wants } {
+/// The addresses in other repositories that a side file names for a file, or all of them. Nobody asks a repository
+/// that is for other files.
+priv fn tips_for(side: view jyt.side.Side, path: Option<str>) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    for e in side.extends {
+        if e.catalog is .Shared(shared) && !(path is .Some(p) && best(e.files, p) is .None) { out.push(.Tip(shared.clone())) }
+    }
+    out
+}
+
+/// What an entry of `extends` brings in. A path leads to the commit of the side file, and so follows what it follows.
+priv fn named(side: view jyt.side.Side, i: u64, at: str, follows: str, known: Facts) -> Shelf fails { Wants } {
     let path = match side.extends[i].catalog {
-        .Git => { return .Lost { side: at.clone(), why: "extends[$i] is in another Git repository, and this program reads none yet" } },
+        .Shared(shared) => {
+            return match known.tip(shared)? {
+                .Ok(path) => Shelf { file: path.clone(), extended_by: at.clone(), follows: shared.follows() },
+                .Err(why) => Shelf { file: shared.address(), extended_by: at.clone(), lost: why.clone() },
+            }
+        },
+        .Refused(unclear) => { return Shelf { file: unclear.text.clone(), extended_by: at.clone(), lost: unclear.why.clone() } },
         .File(path) => known.meant(path)?,
         .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
     }
-    if outside(side, path, known)? is .Some(where) { return .Lost { side: at.clone(), why: "extends[$i] $where" } }
-    .Catalog { path, extended_by: at.clone() }
+    if outside(side, path, known)? is .Some(where) { return Shelf { file: at.clone(), lost: "extends[$i] $where" } }
+    Shelf { file: path, extended_by: at.clone(), follows: follows.clone() }
 }
-
-/// The file that it is about
-fn Shelf.file(s: Shelf) -> str { match s { .Catalog { path, .. } => path.clone(), .Lost { side, .. } => side.clone() } }
 
 /// The side file that says which other catalogs count, and for which files no public schema does. Another
 /// catalog in the same folder shares its own entries and nothing else.
-fn Shelf.main_side(s: Shelf) -> Option<str> { if s is .Catalog { path, .. } && path.ends_with("/${jyt.catalog.PATH}") { jyt.side.of(path) } else { .None } }
+fn Shelf.main_side(s: Shelf) -> Option<str> { if s.lost.is_empty() && s.file.ends_with("/catalog.json") { jyt.side.of(s.file) } else { .None } }
 
 /// Why there is no such catalog, or nothing. One can have only a side file, and then it has no entries.
 fn Shelf.missing(s: Shelf, known: Facts) -> Option<str> fails { Wants } {
-    if s is .Lost { why, .. } { return .Some(why.clone()) }
-    if !(known.catalog(s.file())? is .Absent) { return .None }
+    if !s.lost.is_empty() { return .Some(s.lost.clone()) }
+    if !(known.catalog(s.file)? is .Absent) { return .None }
     if s.main_side() is .Some(at) && !(known.side(at)? is .Absent) { return .None }
     .Some("there is no such file")
 }

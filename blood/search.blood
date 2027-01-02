@@ -37,9 +37,13 @@ pub enum Layer {
 
 @derive(std.Json)
 pub struct Schema {
-    /// The URL of a file, a web address, or a URN, or the text as it was written if it is none of them.
-    /// Empty if the file in `named_by` cannot be read, or if nobody can get to a catalog that it names
+    /// The URL of a file, a web address, a URN, or an address in another Git repository, there with the commit as
+    /// soon as somebody knows it. Or the text as it was written if it is none of them, without what can be a login
+    /// for another repository. Empty if the file in `named_by` cannot be read, or if nobody can get there
     pub address: str = ""
+    /// The tag or branch that leads to the commit in `address`, or in `named_by` if `address` is empty. `HEAD` is
+    /// the default branch. Empty if nothing leads there, such as with the ID of a commit
+    pub follows: str = ""
     pub layer: Layer
     /// The file that links to the schema, unless it is the call
     pub named_by: str = ""
@@ -49,9 +53,11 @@ pub struct Schema {
     pub name: str = ""
     pub description: str = ""
     pub pattern: str = ""
-    /// The file that holds its text, which can be another one than that of `address`. Empty if it is on the
-    /// web and nobody asked for it
+    /// The file that holds its text, which can be another one than that of `address`. Empty if it is not on this
+    /// disk and nobody asked for it
     pub file: str = ""
+    /// The file in a commit of another Git repository that `file` is a copy of, or empty if it is none
+    pub copy_of: str = ""
 }
 
 @derive(std.Json)

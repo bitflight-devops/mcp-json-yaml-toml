@@ -1,0 +1,99 @@
+/// Places in other Git repositories. A file in a commit has its address as its path, such as
+/// `git+https://host/team/orders.git#<id of the commit>:contracts/order%201.json`.
+namespace jyt.place
+
+/// A file or folder in another Git repository, as somebody wrote it down
+@derive(std.Eq)
+pub struct Shared {
+    /// The repository at a tag, a branch, or a commit, in one spelling: `git+https://host/team/orders.git#v2:`
+    pub at: str
+    /// From the top of the repository, with the escapes of an address. Empty for the top
+    pub path: str
+}
+
+priv const FORM: str = "it is not an address in the form git+https://host/team/repository.git#version:path or git+ssh://git@host/team/repository.git#version:path"
+priv const SCHEME: str = "only https:// and ssh:// addresses can be used after git+. An address such as git@host:team/repository.git is written as ssh://git@host/team/repository.git"
+priv const LOGIN: str = "the address holds a login. Leave it out: Git uses the one that this computer has for the host"
+priv const QUERY: str = "the address has a part that starts with a question mark, which Git cannot use. A login belongs in the settings of Git"
+pub const NOT_INSIDE: str = "does not lead to a file inside the repository"
+
+/// Whether a text is meant as an address in another Git repository, also if it cannot be used
+pub fn is_shared(text: str) -> bool { std.text.ascii_lower_str(text).starts_with("git+") }
+
+/// Reads such an address. Each rule about its form is here.
+pub fn shared(text: str) -> Shared fails { Unclear } {
+    match read_shared(text) { .Ok(found) => found.clone(), .Err(why) => { fail Unclear { why, text: without_login(text) } } }
+}
+
+priv fn read_shared(text: str) -> Result<Shared, str> {
+    let (repository, place) = halves(text[4..text.len()].clone(), "#")
+    place = std.text.strip_suffix(place, "#") ?? place
+    if place.contains("#") { return .Err(PART.clone()) }
+    // A line break, also an escaped one, could change what Git asks the program that knows the logins
+    let whole = ""
+    std.url.decode_segment(text, mut whole) catch { std.Malformed { .. } => { return .Err(FORM.clone()) } }
+    for c in std.bytes.of_str(whole) { if c < 32 || c == 127 { return .Err(FORM.clone()) } }
+    let start = std.text.ascii_lower_str(repository)
+    if !(start.starts_with("https://") || start.starts_with("ssh://")) { return .Err(SCHEME.clone()) }
+    let url = std.url.parse(repository) catch { std.Malformed { .. } => { return .Err(FORM.clone()) } }
+    // A token can be the name of the user. For SSH, the name is no secret
+    if url.userinfo.contains(":") || !url.userinfo.is_empty() && url.scheme == "https" { return .Err(LOGIN.clone()) }
+    if url.query is .Some(_) { return .Err(QUERY.clone()) }
+    if url.host.is_empty() || url.path.len() < 2 { return .Err(FORM.clone()) }
+    let (version, inside) = halves(place, ":")
+    let ref = if version.is_empty() { "HEAD" } else { decoded(version) }
+    // Git reads each of these as something else than the name of a tag or a branch, which can have none of them
+    if ref.starts_with("-") || ref.starts_with("+") || std.bytes.of_str(" ~^:?*[\\").any({ c => std.bytes.of_str(ref).contains(c) }) { return .Err(FORM.clone()) }
+    let path = under("git+#:", decoded(inside))[6..].clone()
+    if !is_in("git+#:$path", "git+#:") { return .Err("its path $NOT_INSIDE") }
+    .Ok(Shared { at: "git+${url.text}#${escaped(ref)}:", path })
+}
+
+pub fn Shared.address(s: Shared) -> str { "${s.at}${s.path}" }
+
+/// The tag or branch, as the address has it, or `HEAD`. Empty for the ID of a commit, which stays the same.
+pub fn Shared.follows(s: Shared) -> str {
+    let (_, ref) = halves(s.at[0..s.at.len() - 1].clone(), "#")
+    if (ref.len() == 40 || ref.len() == 64) && std.enc.is_lower_hex(ref) { "" } else { ref }
+}
+
+/// The start of a path in a commit, up to its colon, or nothing for a path on this disk
+pub fn commit_of(path: str) -> Option<str> {
+    if !path.starts_with("git+") { return .None }
+    let (repository, rest) = halves(path, "#")
+    let (ref, _) = halves(rest, ":")
+    let end = repository.len() + ref.len() + 2
+    if end > path.len() { .None } else { .Some(path[0..end].clone()) }
+}
+
+/// What is before and behind the first `mark`, or the text and nothing
+priv fn halves(text: str, mark: str) -> (str, str) {
+    let at = text.find(mark) catch { NotFound { .. } => { return (text.clone(), "") } }
+    (text[0..at].clone(), text[at + mark.len()..text.len()].clone())
+}
+
+/// Some marks mean nothing in these addresses, and people recognize a name such as `schemas@1.2.0` by them.
+priv fn escaped(name: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, name)
+    for (code, mark) in [("%2F", "/"), ("%40", "@"), ("%2B", "+"), ("%2C", ","), ("%3D", "=")] { out = out.replace(code, mark) }
+    out
+}
+
+/// An address that must not be used, without what can be a login in it, and without its query
+priv fn without_login(text: str) -> str {
+    let shown = text.clone()
+    if (try std.text.rfind(text, "@")) is .Ok(at) {
+        let before = text[0..at].clone()
+        let (scheme, login) = if before.contains("://") { halves(before, "://") } else { ("", before.clone()) }
+        let (_, rest) = halves(text, "://")
+        let (host, _) = halves(rest, "/")
+        // A password can hold the marks that end a host, so all before the last `@` goes. That one can be in a
+        // query, and then what follows it is a part of the query too
+        if login.contains(":") || host.contains("@") && !scheme.ends_with("ssh") {
+            shown = "$scheme${if scheme.is_empty() { "" } else { "://" }}...@${if before.contains("?") { "..." } else { text[at + 1..text.len()].clone() }}"
+        }
+    }
+    let (start, _) = halves(shown, "?")
+    if start.len() == shown.len() { shown } else { "$start?..." }
+}

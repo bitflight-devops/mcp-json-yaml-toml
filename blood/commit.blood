@@ -1,0 +1,25 @@
+/// The files of a commit in another Git repository.
+namespace jyt.commit
+
+pub struct Commit {
+    /// Where its paths start, as in `jyt.place.commit_of`
+    pub top: str
+    /// What `git diff-tree --root -r -z` says: the ID of the commit, and for each file
+    /// `:000000 <mode> <zeros> <ID of the content> A` and its path, each with a NUL at its end. It is searched and
+    /// not split, because a commit can have 100,000 files
+    pub list: std.bytes.Bytes
+}
+
+/// What is at a path, which has no escapes. Nothing in a commit leads to another place.
+pub fn Commit.at(c: Commit, path: str) -> jyt.disk.Thing {
+    if path.is_empty() { return .Folder }
+    // No name has a NUL, and the list has one between two files
+    if path.contains("\0") { return .Absent }
+    let list = c.list.view_of()
+    let found = std.bytes.find(list, 0, list.len, std.bytes.of_str(" A\0$path\0"))
+    if found == list.len { return if std.bytes.find(list, 0, list.len, std.bytes.of_str(" A\0$path/")) < list.len { .Folder } else { .Absent } }
+    let start = found
+    while list[start] != ':' { start -= 1 }
+    let mode = list[start + 8..start + 11]
+    if std.bytes.eq(mode, "120") { .Closed("it is a symbolic link, and links are not followed") } else if std.bytes.eq(mode, "160") { .Closed("it is a submodule") } else { .File }
+}

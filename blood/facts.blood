@@ -13,8 +13,10 @@ pub enum Fact {
     Side(str)
     /// The schema files in this folder, whose path leads through no link
     Beside(str)
-    /// The file with the text of a web address
+    /// The file on this disk with the text of a web address, or of a file in a commit
     Text(str)
+    /// The commit that an address in another Git repository leads to now
+    Tip(jyt.place.Shared)
 }
 
 /// The choice cannot go on without these. All of them can be fetched side by side.
@@ -51,9 +53,13 @@ pub struct Facts {
     priv sides: Map<str, jyt.disk.Read<jyt.side.Side>>
     priv beside: Map<str, Result<jyt.beside.Beside, str>>
     priv texts: Map<str, Result<str, str>>
+    /// For each `Shared.at`, where the paths of its commit start
+    priv tips: Map<str, Result<str, str>>
+    /// By that start. They say what is at each path there, so nobody has to give the facts `At` of a commit
+    priv commits: Map<str, jyt.commit.Commit>
 }
 
-pub fn Facts.new(home: Option<str>) -> Facts { Facts { home: home.clone(), at: Map.new(), folders: Map.new(), catalogs: Map.new(), sides: Map.new(), beside: Map.new(), texts: Map.new() } }
+pub fn Facts.new(home: Option<str>) -> Facts { Facts { home: home.clone(), at: Map.new(), folders: Map.new(), catalogs: Map.new(), sides: Map.new(), beside: Map.new(), texts: Map.new(), tips: Map.new(), commits: Map.new() } }
 
 pub fn Facts.give_at(mut f: Facts, path: str, move there: There) { f.at.insert(path.clone(), move there) }
 
@@ -69,6 +75,14 @@ pub fn Facts.give_beside(mut f: Facts, folder: str, move files: Result<jyt.besid
 /// The file that holds the text, or why there is none
 pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) { f.texts.insert(address.clone(), move file) }
 
+/// The commit for a `Shared.at`, or why nobody can get there
+pub fn Facts.give_tip(mut f: Facts, at: str, move commit: Result<jyt.commit.Commit, str>) {
+    match move commit {
+        .Ok(c) => { f.tips.insert(at.clone(), .Ok(c.top.clone())); f.commits.insert(c.top.clone(), move c) },
+        .Err(why) => f.tips.insert(at.clone(), .Err(why)),
+    }
+}
+
 /// Goes on only if all of these are known, so that they are fetched side by side
 pub fn Facts.all(f: Facts, move facts: Vec<Fact>) fails { Wants } {
     let missing: Vec<Fact> = []
@@ -78,18 +92,43 @@ pub fn Facts.all(f: Facts, move facts: Vec<Fact>) fails { Wants } {
 
 priv fn Facts.has(f: Facts, fact: Fact) -> bool {
     match fact {
-        .At(path) => f.at.contains(path),
+        .At(path) => f.at.contains(path) || f.in_commit(path) is .Some(_),
         .Folder(path) => f.folders.contains(path),
-        .Catalog(path) => f.catalogs.contains(path),
-        .Side(path) => f.sides.contains(path),
+        .Catalog(path) => f.catalogs.contains(path) || f.no_file<jyt.catalog.Catalog>(path) is .Some(_),
+        .Side(path) => f.sides.contains(path) || f.no_file<jyt.side.Side>(path) is .Some(_),
         .Beside(path) => f.beside.contains(path),
         .Text(address) => f.texts.contains(address),
+        .Tip(shared) => f.tips.contains(shared.at),
     }
 }
 
-pub fn Facts.at(f: Facts, path: str) -> view There from { f } fails { Wants } {
+/// The path of a shared file in its commit, or why nobody can get there
+pub fn Facts.tip(f: Facts, shared: jyt.place.Shared) -> Result<str, str> fails { Wants } {
+    match f.tips.get_view(shared.at) {
+        .Some(.Ok(top)) => .Ok("$top${shared.path}"),
+        .Some(.Err(why)) => .Err(why.clone()),
+        .None => { fail Wants { facts: [.Tip(shared.clone())] } },
+    }
+}
+
+/// What the commit of a path has there, or nothing for a path on this disk
+priv fn Facts.in_commit(f: Facts, path: str) -> Option<jyt.disk.Thing> {
+    let top = jyt.place.commit_of(path)?
+    let commit = f.commits.get_view(top)?
+    .Some(commit.at(jyt.place.decoded(path[top.len()..path.len()].clone())))
+}
+
+/// What a catalog or a side file is if its commit has no file there, or else nothing
+priv fn Facts.no_file<T>(f: Facts, path: str) -> Option<jyt.disk.Read<T>> {
+    let thing = f.in_commit(path)?
+    let why = thing.no_file()?
+    .Some(if thing is .Absent { .Absent } else { .Broken(why) })
+}
+
+pub fn Facts.at(f: Facts, path: str) -> There fails { Wants } {
+    if f.in_commit(path) is .Some(thing) { return There { real: path.clone(), thing } }
     let .Some(found) = f.at.get_view(path) else { fail Wants { facts: [.At(path.clone())] } }
-    found
+    found.to_owned()
 }
 
 /// The path that somebody meant: with its escapes resolved, as an editor reads it, or else as it is written if
@@ -103,14 +142,16 @@ pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants
     found
 }
 
-pub fn Facts.catalog(f: Facts, path: str) -> view jyt.disk.Read<jyt.catalog.Catalog> from { f } fails { Wants } {
+pub fn Facts.catalog(f: Facts, path: str) -> jyt.disk.Read<jyt.catalog.Catalog> fails { Wants } {
+    if f.no_file<jyt.catalog.Catalog>(path) is .Some(read) { return read }
     let .Some(found) = f.catalogs.get_view(path) else { fail Wants { facts: [.Catalog(path.clone())] } }
-    found
+    found.to_owned()
 }
 
-pub fn Facts.side(f: Facts, path: str) -> view jyt.disk.Read<jyt.side.Side> from { f } fails { Wants } {
+pub fn Facts.side(f: Facts, path: str) -> jyt.disk.Read<jyt.side.Side> fails { Wants } {
+    if f.no_file<jyt.side.Side>(path) is .Some(read) { return read }
     let .Some(found) = f.sides.get_view(path) else { fail Wants { facts: [.Side(path.clone())] } }
-    found
+    found.to_owned()
 }
 
 pub fn Facts.beside(f: Facts, folder: str) -> view Result<jyt.beside.Beside, str> from { f } fails { Wants } {

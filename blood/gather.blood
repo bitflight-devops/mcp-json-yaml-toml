@@ -31,6 +31,7 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
                             open.push_entry(address.clone(), i)
                             waits = true
                         },
+                        .Tip(shared) => known.give_tip(shared.at, .Err("it is in another Git repository, and this program reads none yet")),
                     }
                 }
                 if !waits { ready.push(i) }

@@ -34,7 +34,7 @@ pub fn at(path: str) -> Thing needs { std.sys.Fs } {
 
 /// Why it cannot be read as a file, or nothing if it is one
 pub fn Thing.no_file(t: Thing) -> Option<str> {
-    match t { .File => .None, .Closed(why) => .Some(why.clone()), .Absent | .Folder => .Some("there is no such file") }
+    match t { .File => .None, .Closed(why) => .Some(why.clone()), .Folder => .Some("it is a folder"), .Absent => .Some("there is no such file") }
 }
 
 /// Lets `use` read the file, with the path where it really is
