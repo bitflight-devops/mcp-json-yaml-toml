@@ -243,18 +243,8 @@ def test_package_when_python_runs_on_a_system_then_has_the_program_for_it(
     )
     tools = ("--with", "hatchling", "--with", "hatch-vcs")
     alone = ("--offline", "--no-project", "--python", sys.executable)
-    result = run(
-        project,
-        "uv",
-        "run",
-        "--directory",
-        source,
-        *alone,
-        *tools,
-        "python",
-        "-c",
-        code,
-    )
+    command = (UV, "run", "--directory", source, *alone, *tools, "python", "-c", code)
+    result = run(project, *command)
 
     assert result.returncode == 0, result.stderr
     program = read_program(source)
@@ -271,7 +261,7 @@ def test_package_when_pip_installs_it_from_a_release_then_the_program_can_run(
     run(project, sys.executable, "-m", "venv", environment)
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     tools = ("hatchling", "hatch-vcs")
-    run(project, "uv", "pip", "install", "--offline", "--python", python, *tools)
+    run(project, UV, "pip", "install", "--offline", "--python", python, *tools)
 
     alone = ("--no-index", "--no-deps", "--no-build-isolation")
     result = run(project, python, "-m", "pip", "install", *alone, source)
@@ -512,7 +502,7 @@ def test_package_when_a_release_is_installed_as_editable_then_asks_for_no_progra
     project.rename(project.with_name("moved"))
 
     target = ("--offline", "--python", sys.executable, "--target", tmp_path / "there")
-    command = ("uv", "pip", "install", "--no-deps", *target, "--editable", source)
+    command = (UV, "pip", "install", "--no-deps", *target, "--editable", source)
     result = run(project, *command)
 
     assert result.returncode == 0, result.stderr
