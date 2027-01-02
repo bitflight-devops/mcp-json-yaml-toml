@@ -1,5 +1,0 @@
-/// What is only so on Linux and macOS. `jyt.system` says when it counts.
-namespace jyt.posix
-
-/// SSH asks for a password on the terminal of its session. A new session has none
-pub fn alone() -> std.sys.SpawnOptions { .{ detached: true, ..std.sys.SpawnOptions.piped() } }

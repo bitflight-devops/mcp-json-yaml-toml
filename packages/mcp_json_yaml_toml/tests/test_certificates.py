@@ -7,15 +7,17 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from socketserver import ThreadingTCPServer
+from socketserver import BaseRequestHandler, ThreadingTCPServer
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -28,9 +30,9 @@ from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, load_pem_private_key
 
-from mcp_json_yaml_toml import certificates
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.backends.binary_manager import download_release
+from mcp_json_yaml_toml.certificates import RefusedError, Trust, UntrustedError
 from mcp_json_yaml_toml.schemas.manager import download_json
 from mcp_json_yaml_toml.tests.test_fetch import Helper
 
@@ -94,6 +96,18 @@ def company(tmp_path: Path) -> trustme.CA:
     ca = make_company_ca()
     ca.cert_pem.write_to_path(tmp_path / CA_FILE)
     return ca
+
+
+def name_places_of_the_system(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    file: Path | None = None,
+    folder: Path | None = None,
+) -> None:
+    places = ssl.get_default_verify_paths()._replace(
+        openssl_cafile=str(file or ""), openssl_capath=str(folder or "")
+    )
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: places)
 
 
 @pytest.fixture
@@ -175,7 +189,7 @@ def test_schema_when_the_system_has_an_older_ca_of_the_same_name_then_uses_both(
     """OpenSSL looks into a folder only for a name that it does not know yet."""
     older = make_company_ca()
     older.cert_pem.write_to_path(tmp_path / "system.pem")
-    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / "system.pem")])
+    name_places_of_the_system(monkeypatch, file=tmp_path / "system.pem")
     folder = tmp_path / "folder"
     folder.mkdir()
     company.cert_pem.write_to_path(folder / CA_FILE)
@@ -198,7 +212,7 @@ def test_schema_when_the_folder_of_the_system_has_a_newer_ca_then_uses_it_too(
     folder = tmp_path / "folder"
     folder.mkdir()
     company.cert_pem.write_to_path(folder / "0a1b2c3d.0")
-    monkeypatch.setattr(certificates, "SYSTEM_FOLDER", str(folder))
+    name_places_of_the_system(monkeypatch, folder=folder)
     start_proxy(company.issue_cert)
 
     download_schema(tmp_path)
@@ -210,7 +224,7 @@ def test_schema_when_the_system_does_not_use_a_ca_in_its_folder_then_refuses_it(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(certificates, "SYSTEM_FOLDER", str(tmp_path))
+    name_places_of_the_system(monkeypatch, folder=tmp_path)
     start_proxy(company.issue_cert)
 
     with pytest.raises(httpx.ConnectError, match="is not trusted"):
@@ -245,7 +259,7 @@ def test_schema_when_only_the_system_trusts_the_proxy_itself_then_works(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    name_places_of_the_system(monkeypatch, file=tmp_path / CA_FILE)
     start_proxy(company.issue_cert, own=company.issue_cert("127.0.0.1"))
 
     assert download_json("http://schemas.example/app.json") == SCHEMA
@@ -259,7 +273,7 @@ def test_schema_when_a_host_needs_no_proxy_then_a_proxy_with_tls_is_not_asked(
     tmp_path: Path,
     no_proxy: str,
 ) -> None:
-    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    name_places_of_the_system(monkeypatch, file=tmp_path / CA_FILE)
     start_proxy(company.issue_cert, own=company.issue_cert("127.0.0.1"))
     monkeypatch.setenv("no_proxy", no_proxy)
 
@@ -340,7 +354,7 @@ def test_schema_when_the_ca_is_in_a_file_of_the_system_then_variables_do_not_hid
     tmp_path: Path,
 ) -> None:
     (tmp_path / "empty").mkdir()
-    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    name_places_of_the_system(monkeypatch, file=tmp_path / CA_FILE)
     monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
     start_proxy(company.issue_cert)
@@ -511,6 +525,79 @@ def test_schema_when_another_host_is_silent_then_does_not_wait_for_it(
             end.set()
 
 
+def test_trust_when_threads_need_it_at_once_then_all_get_the_same_context() -> None:
+    trust = Trust()
+
+    with ThreadPoolExecutor(8) as pool:
+        contexts = pool.map(lambda _: trust.open(lambda context: context), range(8))
+
+    assert len(set(contexts)) == 1
+
+
+def contexts_of_this_system() -> list[ssl.SSLContext]:
+    contexts: list[ssl.SSLContext] = []
+
+    def refuse(context: ssl.SSLContext) -> None:
+        contexts.append(context)
+        refusal = ssl.SSLCertVerificationError("refused")
+        refusal.verify_code, refusal.verify_message = 20, "no CA fits"
+        raise RefusedError("127.0.0.1", refusal)
+
+    with pytest.raises(UntrustedError):
+        Trust().open(refuse)
+    return contexts
+
+
+def test_context_when_threads_share_it_then_each_connection_works(
+    company: trustme.CA, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / CA_FILE))
+    of_server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    of_server.set_alpn_protocols(["http/1.1"])
+    # macOS refuses a certificate that is valid for years
+    soon = datetime.now(UTC) + timedelta(days=30)
+    company.issue_cert("127.0.0.1", not_after=soon).configure_cert(of_server)
+
+    class Connection(BaseRequestHandler):
+        def handle(self) -> None:
+            with contextlib.suppress(OSError):
+                of_server.wrap_socket(self.request, server_side=True).close()
+
+    class Server(ThreadingTCPServer):
+        # Each thread that connects can wait here. Python 3.11 keeps 5, and not 8
+        request_queue_size = 8
+
+    def connect(shared: ssl.SSLContext) -> None:
+        while time.monotonic() < end:
+            with (
+                socket.create_connection(("127.0.0.1", port)) as line,
+                shared.wrap_socket(line, server_hostname="127.0.0.1") as inside,
+            ):
+                assert inside.selected_alpn_protocol() == "http/1.1"
+
+    def set_protocols(shared: ssl.SSLContext) -> None:
+        while time.monotonic() < end:
+            shared.set_alpn_protocols(["http/1.1"])
+
+    with contextlib.ExitStack() as stack:
+        server = stack.enter_context(Server(("127.0.0.1", 0), Connection))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, args=[0.01]).start()
+        stack.callback(server.shutdown)
+        # The fault of python/cpython#141012 shows only at one moment of a connection.
+        # Threads that change the context all the time, and take turns often, meet it
+        stack.callback(sys.setswitchinterval, sys.getswitchinterval())
+        sys.setswitchinterval(1e-5)
+        pool = stack.enter_context(ThreadPoolExecutor(9))
+        for context in contexts_of_this_system():
+            end = time.monotonic() + 1.3
+            calls = [
+                pool.submit(call, context) for call in [set_protocols, *[connect] * 8]
+            ]
+            for call in calls:
+                call.result()
+
+
 @pytest.fixture
 def stores_of_windows(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[bytes]]:
     """Replace what Windows says is in its stores, each a list of certificates."""
@@ -629,6 +716,7 @@ def test_schema_when_only_the_system_trusts_the_ca_then_works(
     """One test for both files, because macOS loses a CA if two are added at once."""
     (tmp_path / "empty").mkdir()
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
+    name_places_of_the_system(monkeypatch)
     # What the CA was before its company renewed it
     save_expired_copy(ca_of_the_system, tmp_path / "expired.pem")
     start_proxy(ca_of_the_system.issue_cert)

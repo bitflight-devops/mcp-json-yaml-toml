@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from fastmcp.prompts import prompt
 
+from mcp_json_yaml_toml.tools.schema import skill_text
+
 
 @prompt
 def explain_config(file_path: str) -> str:
@@ -45,11 +47,7 @@ def suggest_improvements(file_path: str) -> str:
 
 @prompt
 def convert_to_schema(file_path: str) -> str:
-    """Generate a prompt to create a JSON schema from a data file."""
-    return f"""Please generate a JSON schema based on the data file at '{file_path}'.
+    """Write a schema for a data file, and connect it so that the file is checked."""
+    return f"""Write a JSON Schema for the data file at '{file_path}', as [this guide](https://json-schema.org/learn/getting-started-step-by-step) shows. Then connect it to your project, or to the projects that share it, with the playbook below.
 
-    1. Infer types for all fields.
-    2. Mark fields as required or optional based on common patterns.
-    3. Add descriptions for fields where the purpose is clear.
-    4. Use standard JSON Schema Draft 7 or later.
-    """
+{skill_text("setup-schemas")}"""

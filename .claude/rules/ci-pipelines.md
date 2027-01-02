@@ -94,7 +94,7 @@ Jobs run on push to main and on every pull request, also one that is stacked on 
 | ------------------ | ---------------------------------------------------------------------------------------------------------- |
 | `format`           | `ruff format --check`                                                                                      |
 | `lint`             | `ruff check`, and no new private Python names                                                              |
-| `typecheck`        | `ty check packages/`                                                                                       |
+| `typecheck`        | `ty check packages/`, and for Windows and macOS `systems/`, `openssl.py`, and `certificates.py`            |
 | `lint-extra`       | markdownlint, prettier, shellcheck, shfmt                                                                  |
 | `bundle`           | The server starts from the MCPB bundle, with the package of this commit                                    |
 | `blood`            | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, and `test_outline.py` |
@@ -113,6 +113,8 @@ The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, b
 Blood has no compiler that runs on an Intel Mac, so a Mac with Apple silicon builds that wheel, with the target `x86_64-apple-darwin`.
 
 A pull request skips `platform`, so a fault of the server on macOS or Windows can first show on main. `blood` runs only the tests of `jyt-core` there. GitHub also reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
+
+The tests of `platform` are in `.github/workflows/platform.yml`, which also has a manual start: `gh workflow run platform.yml --ref <branch>`. The branch must contain that file. Such a run tests the last commit of the branch, without what is new on main, and starts no release.
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 

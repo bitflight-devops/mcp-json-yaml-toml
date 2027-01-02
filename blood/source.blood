@@ -137,9 +137,17 @@ priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError,
 
 /// The text behind a key `$schema` at the top level. The last of several counts, as in `yq`.
 priv fn schema_key(t: jyt.tape.Tape) -> Option<str> {
-    let at = t.member(0, jyt.header.KEY)?
-    if !(t.rows[at].type is .String) || t.dates.contains(at) || t.value(at).len > jyt.header.MOST_NAME { return .None }
-    .Some(t.string(at) ?? "")
+    let found: Option<str> = .None
+    if !(t.rows[0].type is .Object) { return found }
+    let at: u64 = 1
+    while at < t.after(0) {
+        if std.bytes.eq(t.key(at), jyt.header.KEY) {
+            let text = t.rows[at].type is .String && !t.dates.contains(at)
+            found = if text && t.value(at).len <= jyt.header.MOST_NAME { .Some(std.json.key_str(t.value(at)) ?? "") } else { .None }
+        }
+        at = t.after(at)
+    }
+    found
 }
 
 /// Begin again at the start of the file.

@@ -118,27 +118,6 @@ pub fn Tape.find(t: Tape, at: u64, path: Vec<str>) -> Option<u64> {
     .Some(place)
 }
 
-/// The value of a key, or nothing. The last of several counts, as in `jq`.
-pub fn Tape.member(t: Tape, at: u64, key: str) -> Option<u64> {
-    let found: Option<u64> = .None
-    for i in t.items(at) { if std.bytes.eq(t.key(i), key) { found = .Some(i) } }
-    found
-}
-
-/// The rows of the values in an object or a list that is whole in this piece
-pub fn Tape.items(t: Tape, at: u64) -> Vec<u64> {
-    let out: Vec<u64> = []
-    let child = at + 1
-    while child < t.after(at) {
-        out.push(child)
-        child = t.after(child)
-    }
-    out
-}
-
-/// A text, or nothing if the value is none
-pub fn Tape.string(t: Tape, at: u64) -> Option<str> { if t.rows[at].type is .String { try std.json.key_str(t.value(at)) } else { .None } }
-
 // ---- For readers that have the values in memory
 
 /// Start an object or list. `end` takes the answer.

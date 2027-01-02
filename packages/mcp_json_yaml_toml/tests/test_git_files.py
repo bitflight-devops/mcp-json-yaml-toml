@@ -1060,7 +1060,32 @@ def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_
     result = validate(shop)
 
     assert "the Git server took too long" in after_edit
+    assert "validate asks again at once" in after_edit
     assert then in result["schema_message"]
+
+
+def test_fetch_when_it_took_too_long_then_no_reply_cuts_the_message(
+    host: GitHost,
+    shop: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The longest address in docs/schema-choice.md. A reply about the side file cuts what
+    # it says about an address if both are too long together
+    address = f"git+{HOST}/orders.git#v2:contracts/order.schema.json"
+    host.publish("orders", ORDERS, "v2")
+    write(host.settings, f"{SETTINGS}{NO_ANSWER}")
+    monkeypatch.setattr("mcp_json_yaml_toml.tools.hook.QUICK_FETCH_SECONDS", 1)
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 1)
+    extend(shop, address)
+
+    validated = validate(shop, SIDE_FILE)["schema_message"]
+    after_edit = hook_report(shop, SIDE_FILE)
+    check_files([str(shop / SIDE_FILE)])
+
+    for reply in (validated, after_edit, capsys.readouterr().out):
+        assert f"{address}: the Git server took too long" in reply
+        assert "[...]" not in reply
 
 
 def test_refresh_when_the_server_hangs_then_it_takes_less_time_than_a_first_fetch(
@@ -1699,9 +1724,7 @@ def test_refresh_when_a_later_one_finishes_first_then_its_commit_stays(
 
     messages += [validate(shop)["schema_message"] for _ in range(2)]
 
-    assert messages == [
-        f"$.id: 7 is not of type '{wanted}'" for wanted in ("null", "boolean", "null")
-    ]
+    assert messages == ["$.id: 7 is not of type 'null'"] * 3
 
 
 def test_cache_when_git_fetched_into_it_then_no_cleanup_of_git_runs_there(

@@ -132,19 +132,25 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("name", "skills"),
+    ("name", "arguments", "skills"),
     [
-        ("setup_jyt", ["setup-jyt", "setup-schemas"]),
-        ("setup_schemas", ["setup-schemas"]),
+        ("setup_jyt", {}, ["setup-jyt", "setup-schemas"]),
+        ("setup_schemas", {}, ["setup-schemas"]),
+        ("convert_to_schema", {"file_path": "data/a.yaml"}, ["setup-schemas"]),
     ],
 )
-def test_setup_prompt_when_requested_then_gives_the_steps_of_its_skills(
-    mcp_client_module: MCPClient, name: str, skills: list[str]
+def test_prompt_when_requested_then_gives_its_arguments_and_the_steps_of_its_skills(
+    mcp_client_module: MCPClient,
+    name: str,
+    arguments: dict[str, str],
+    skills: list[str],
 ) -> None:
     """The skills must reach users in the installed package."""
-    response = mcp_client_module.send_request("prompts/get", {"name": name})
+    request = {"name": name, "arguments": arguments}
+    response = mcp_client_module.send_request("prompts/get", request)
 
     text = response["result"]["messages"][0]["content"]["text"]
+    assert all(value in text for value in arguments.values())
     for skill in skills:
         content = read_skill_file(mcp_client_module, f"skill://{skill}/SKILL.md")
         # Git can check the file out with Windows line endings

@@ -219,16 +219,17 @@ Checks a file against its schema, and manages which schema a file has.
 
 ### Actions
 
-| `action`                        | What it does                                                  | Needs                                          |
-| ------------------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
-| [`validate`](#validate)         | Checks that a file parses and fits its schema                 | `file_path`                                    |
-| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones | `file_path`, `schema_name`, or both            |
-| [`associate`](#associate)       | Saves the schema of a file, a user schema association         | `file_path`, and `schema_url` or `schema_name` |
-| [`disassociate`](#disassociate) | Removes the user schema association of a file                 | `file_path`                                    |
-| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                     | `name`, `uri`                                  |
-| [`add_dir`](#add_dir)           | Adds a directory with schemas                                 | `path`                                         |
-| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some   | `search_paths`                                 |
-| [`list`](#list)                 | Shows the saved settings                                      | Nothing                                        |
+| `action`                        | What it does                                                           | Needs                                          |
+| ------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------- |
+| [`validate`](#validate)         | Checks that a file parses and fits its schema                          | `file_path`                                    |
+| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones          | `file_path`, `schema_name`, or both            |
+| [`associate`](#associate)       | Saves the schema of a file, a user schema association                  | `file_path`, and `schema_url` or `schema_name` |
+| [`disassociate`](#disassociate) | Removes the user schema association of a file                          | `file_path`                                    |
+| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                              | `name`, `uri`                                  |
+| [`add_dir`](#add_dir)           | Adds a directory with schemas                                          | `path`                                         |
+| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some            | `search_paths`                                 |
+| [`refresh`](#refresh)           | Fetches new versions of all schemas and schema catalogs that are saved | Nothing                                        |
+| [`list`](#list)                 | Shows the saved settings                                               | Nothing                                        |
 
 Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server downloaded](schema-choice.md#local-copies-of-schemas).
 
@@ -328,7 +329,7 @@ Shows which schemas a file could have, and how to give it one of them:
 | A folder as `file_path`       | The schemas of its project and of row 4 in [the order](schema-choice.md#the-order). With `schema_name`, also the public ones |
 | `schema_name`                 | The matches in your home folder, in the catalogs that you added, in extensions, and on SchemaStore.org, but not in a project |
 
-With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files bring in, in the project and [outside it](schema-choice.md#folders-outside-the-project). So does `associate` with a name. With words alone, it reads what the side file in your home folder brings in. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
+With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files bring in, in the project and [outside it](schema-choice.md#folders-outside-the-project). So does `associate` with a name. With words alone, it reads what the side file in your home folder brings in. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions.
 
 | Field                                                    | Meaning                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -388,7 +389,7 @@ The schema counts [on this computer only](schema-choice.md#the-order), and only 
 
 `uri` is a URL or a local file in the [format of SchemaStore.org](https://json.schemastore.org/schema-catalog.json). [How catalogs are used](schema-choice.md#catalogs-that-you-add) has the rules.
 
-The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again under the same name. The address that `list` shows is enough for that.
+The server downloads a catalog again if its copy is more than 24 hours old. To load all catalogs and schemas again at once, use [`refresh`](#refresh). To load only this one, add it again under the same name. The address that `list` shows is enough for that, and the saved copy counts until the new one is there. If that fails, `message` says so.
 
 ### `add_dir`
 
@@ -412,6 +413,37 @@ The server downloads a catalog again if its copy is more than 24 hours old. It a
 ```
 
 `max_depth` is 5 by default. `scan` finds each directory that is named `schemas` or `jsonSchemas`, or that has a `catalog.json` or a file ending in `.schema.json`. The reply lists them in `discovered_dirs`. In a folder such as `/tmp`, where everyone can add files, it leaves out what belongs to another user, and the folder itself. `dirs_not_trusted` names each of these, with the reason. If you name such a directory in `search_paths`, it counts, unless everyone can add files to it. The server then looks in them, except in its own cache, for [local copies of schemas](schema-choice.md#local-copies-of-schemas). The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out, unless [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas) names their directory too. Name all directories in one call, because each scan replaces the result of the last one.
+
+### `refresh`
+
+```json
+{
+  "action": "refresh"
+}
+```
+
+`refresh` fetches new versions of all schemas, schema catalogs, and shared catalogs that the server saved on this computer with their addresses. [Get new versions now](schema-choice.md#get-new-versions-now) says what it leaves out, and has a command that fetches the same versions.
+
+```json
+{
+  "success": false,
+  "action": "refresh",
+  "new": {
+    "git+https://git.example.com/orders.git#v2": "commit f4341d8ca5f471bcc68849ce5745354de879c472, before commit ff3ee540ceb0195ef9377d9b60243f9b37b862ac"
+  },
+  "unchanged": 1,
+  "not_fetched": {
+    "https://schemas.example.com/order.json": "the server answered HTTP 404. This one stays: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json"
+  },
+  "message": "To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one. Files that need it can then stay unchecked until it can be fetched."
+}
+```
+
+`success` is `false` if an address could not be fetched. What is in `new` is saved all the same. An address is shown without a password or a query. A token in its path is shown.
+
+The call ends after 50 seconds at most. `not_fetched` then also names each address whose server did not answer in that time, or was not asked yet. The next `refresh` starts with the oldest copies.
+
+If a check could not fetch an address, a running server waits up to a minute before it asks for that address again. `refresh` ends this wait in the server that gets the call, also for an address of which nothing is saved.
 
 ### `list`
 
@@ -467,15 +499,16 @@ If a TOML file has an integer that needs more than 64 bits, `data` refuses the f
 
 ## Prompts and skills
 
-Two prompts set up a project. In both, the agent recommends, asks you, and writes only what you choose:
+Two prompts set up a project. In both, the agent recommends, asks you, and writes only what you choose. A third one is for a single file without a schema:
 
-| Prompt          | What it sets up                                                                                                                                                | When to run it                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `setup_jyt`     | Schemas, files to leave out, the [check before a commit](commit-hook.md), the [check in CI](ci-check.md), and the [check after each edit](after-edit-check.md) | Once for each project                                     |
-| `setup_schemas` | Only the schemas: the agent looks for one for each data file that has none, and writes the schema associations                                                 | After you add data files, or when a schema no longer fits |
+| Prompt              | What it sets up                                                                                                                                                | When to run it                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `setup_jyt`         | Schemas, files to leave out, the [check before a commit](commit-hook.md), the [check in CI](ci-check.md), and the [check after each edit](after-edit-check.md) | Once for each project                                     |
+| `setup_schemas`     | Only the schemas: the agent looks for one for each data file that has none, or offers to write it if none exists, and writes the schema associations           | After you add data files, or when a schema no longer fits |
+| `convert_to_schema` | A schema that the agent writes for the file in `file_path`, connected so that `validate` checks the file with it                                               | When no schema exists, such as for a format of your own   |
 
-Each prompt gives the agent the text of a skill. `setup_jyt` gives both. Clients can read the skills as resources, such as `skill://setup-jyt/SKILL.md` and `skill://setup-schemas/SKILL.md`. The resource `_manifest` in the same place lists the files of a skill, with the size and hash of each.
+Each prompt gives the agent the text of a skill. `setup_jyt` gives both skills, and `convert_to_schema` gives `setup-schemas`. Clients can read the skills as resources, such as `skill://setup-jyt/SKILL.md` and `skill://setup-schemas/SKILL.md`. The resource `_manifest` in the same place lists the files of a skill, with the size and hash of each.
 
 Clients that support the Skills extension of MCP can also find them with `skills/list`.
 
-Three more prompts take a `file_path`: `explain_config`, `suggest_improvements`, and `convert_to_schema`, which asks for a JSON schema that fits the file.
+Two more prompts take a `file_path`: `explain_config` and `suggest_improvements`.
