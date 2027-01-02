@@ -54,7 +54,7 @@ priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
 
 priv fn doubt_text(s: jyt.rules.Schema, t: jyt.tape.Tape, d: Doubt) -> str {
     let why = match d.why {
-        .Version(name) => "version $name", .Vocabulary(name) => "vocabulary $name",
+        .Version { name, .. } => "version $name", .Vocabulary(name) => "vocabulary $name",
         .Wants(w) => "wants ${match w { .Schema => "a schema", .Schemas => "schemas", .Object => "an object", .Type => "a type", .List => "a list", .Number => "a number", .Count => "a count", .Text => "a text", .Boolean => "true or false", .Itself => "itself" }}",
         .Missing { address, why } => "missing: $address, $why", .Nowhere(address) => "nowhere: $address", .Endless => "endless",
         .Pattern { pattern, problem } => "pattern $pattern: ${match problem { .Refused(_) => "refused", .Escape(c) => "escape ${std.text.from_utf8_lossy([c])}", .TooLong => "too long" }}",

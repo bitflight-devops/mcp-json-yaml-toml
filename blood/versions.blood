@@ -110,10 +110,11 @@ priv fn dialect(mut b: Builder, base: str, name: str) -> u32 {
     if b.dialect_of.lookup_str(address) is .Some(k) { return k }
     let d = Dialect { words: words(version_at(address) ?? DRAFT_2020, .None), problem: .None, wants: .None }
     if version_at(address) is .None {
-        d.problem = .Some(.Version(split(name).0))
+        let version = split(name).0
+        d.problem = .Some(.Version { name: version.clone(), why: .None })
         match source_at(mut b, address) {
             .Some(.File(file)) => { if entry(mut b, .{ file, row: 0 }, "$$vocabulary") is .Some(list) && b.schema.files[file.to_u64()].tape.rows[list].type is .Object { d = vocabularies(b.schema.files[file.to_u64()].tape, list) } },
-            .Some(.Missing(_)) => {},
+            .Some(.Missing(text)) => { d.problem = .Some(.Version { name: version, why: .Some(text.clone()) }) },
             .None => { d.wants = .Some(address.clone()) },
         }
     }

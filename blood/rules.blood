@@ -27,8 +27,9 @@ pub enum Wanted { Schema, Schemas, Object, Type, List, Number, Count, Text, Bool
 
 /// Why nobody can say whether a rule is kept
 pub enum Why {
-    /// The schema says that it has this version of JSON Schema, which is not known here
-    Version(str),
+    /// The schema says that it has this version of JSON Schema, which is not known here. If its schema could not be used,
+    /// the one who gives the documents says why
+    Version { name: str, why: Option<str> },
     /// The schema needs this vocabulary, which is not known here
     Vocabulary(str),
     /// Something else stands at the rule than it takes

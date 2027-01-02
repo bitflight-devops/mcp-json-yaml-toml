@@ -880,7 +880,8 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
     let own = s.tape_of(d.place)
     let schema = if d.place.file == 0 { "the schema" } else { "the schema at ${s.files[d.place.file.to_u64()].address}" }
     let why = match d.why {
-        .Version(name) => "$schema is written in the version $name, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here",
+        .Version { name, why: .None } => "$schema is written in the version $name, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here",
+        .Version { name, why: .Some(why) } => "$schema is written in the version $name, which is none of draft 4, 6, 7, 2019-09, and 2020-12, and could not be used: $why",
         .Vocabulary(name) => "the schema needs the vocabulary $name, which is not known here",
         .Wants(w) => "${path_of(own, 0, d.place.row.to_u64())} in $schema is ${literal(own, d.place.row.to_u64())}, and JSON Schema takes ${match w { .Schema => "a schema", .Schemas => "a list with at least one schema", .Object => "an object", .Type => "the name of a type", .List => "a list", .Number => "a number", .Count => "a whole number that is not negative", .Text => "a string", .Boolean => "true or false", .Itself => "\"#\"" }} there",
         .Missing { address, why } => "the schema links to $address, which could not be used: $why",
