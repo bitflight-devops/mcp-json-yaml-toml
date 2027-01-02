@@ -122,7 +122,7 @@ Blood has no compiler that runs on an Intel Mac, so a Mac with Apple silicon bui
 
 A pull request skips `platform`, so a fault of the server on macOS or Windows can first show on main. `blood` runs only the tests of `jyt-core` and of the build of the commit hook there. GitHub also reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
 
-The tests of `platform` are in `.github/workflows/platform.yml`, which also has a manual start: `gh workflow run platform.yml --ref <branch>`. The branch must contain that file. Such a run tests the last commit of the branch, without what is new on main, and starts no release.
+The tests of `platform` are in `.github/workflows/platform.yml`, which also has a manual start. `AGENTS.md` says when to use it, and how. Such a run tests the branch without what is new on main, and starts no release.
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
