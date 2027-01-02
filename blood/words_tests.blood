@@ -545,6 +545,9 @@ test "a condition says what a value is refused for, and nothing about the names 
     assert of("{\"if\": {\"type\": \"string\"}, \"else\": false}", "5")? == ".a is 5, and the schema takes a string."
     assert of("{\"propertyNames\": {\"if\": {\"maxLength\": 1}, \"then\": false}}", "{\"b\": 1}")? == ".a.b is not allowed by the schema, which takes only another name."
     assert of("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"properties\": {\"b\": false}}}", "{\"b\": 1}")? == ".a.b is not allowed by the schema."
+    // A rule that is put to the value after one for its names still needs the condition, and one after the condition does not
+    assert of("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"propertyNames\": {\"minLength\": 1}, \"allOf\": [false]}}", "{\"b\": 1}")? == ".a is an object of a form that the schema does not take."
+    assert of("{\"allOf\": [{\"if\": {\"required\": [\"b\"]}, \"then\": true}, false]}", "{\"b\": 1}")? == ".a is not allowed by the schema."
     // The row of a name is 0 in a table of its own, as is the row of the file
     let none = said("{\"propertyNames\": false}", "{\"b\": 1}")?
     assert said("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"propertyNames\": false}}", "{\"b\": 1}")? == none
