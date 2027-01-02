@@ -13,6 +13,11 @@ test "forms inside forms are decided at any depth, and a fault is always said" {
     }
 }
 
+test "forms inside forms are decided at any depth, also if a rule asks which names of the outermost value they looked at" {
+    let schema = r##"{"$ref": "#/$defs/n", "unevaluatedProperties": false, "$defs": {"n": {"anyOf": [{"properties": {"a": {"$ref": "#/$defs/n"}}}, {"properties": {"a": {"$ref": "#/$defs/n"}}}]}}}"##
+    assert says(schema, nested(40, "1", "")) == "valid"
+}
+
 test "what is open in forms inside forms is said at any depth" {
     let schema = r##"{"$defs": {"n": {"anyOf": [{"type": "object", "properties": {"a": {"$ref": "#/$defs/n"}}, "required": ["b"]}, {"type": "object", "properties": {"a": {"$ref": "#/$defs/n"}}}, {"$ref": "b.json"}]}}, "allOf": [{"$ref": "#/$defs/n"}]}"##
     for levels in [12u64, 24, 90] { assert says(schema, nested(levels, "1", "")).contains("${".a".repeat(levels)} was not fully checked: the schema links to file:///b.json, which could not be used: no such file.") }

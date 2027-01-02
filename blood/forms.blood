@@ -93,7 +93,7 @@ priv fn choose(mut r: Run, c: Case, place: jyt.rules.Place, from: u32, until: u3
     if one && fits > 1 && dates != r.dates {
         // A date of TOML may not be the text that it was taken for
         if r.mode is .Ask | .Weigh { return .Unsure }
-        for i in from..until { if r.left > 0 { let _ = explain(mut r, c, c.schema.lists[i.to_u64()], at) } }
+        for i in from..until { if r.left > 0 { explain(mut r, c, c.schema.lists[i.to_u64()], at) } }
         return undecided(mut r, c.tape, at, place)
     }
     if one && fits > 1 {
@@ -107,7 +107,7 @@ priv fn choose(mut r: Run, c: Case, place: jyt.rules.Place, from: u32, until: u3
     }
     if unsure > 0 {
         if r.mode is .Ask | .Weigh { return .Unsure }
-        for i in from..until { if r.left > 0 && walk(mut r, c, .Ask, c.schema.lists[i.to_u64()], at) is .Unsure { let _ = explain(mut r, c, c.schema.lists[i.to_u64()], at) } }
+        for i in from..until { if r.left > 0 && walk(mut r, c, .Ask, c.schema.lists[i.to_u64()], at) is .Unsure { explain(mut r, c, c.schema.lists[i.to_u64()], at) } }
         return undecided(mut r, c.tape, at, place)
     }
     match r.mode {
@@ -192,8 +192,8 @@ priv fn tidy(mut l: Look) {
     l.described = move kept
 }
 
-priv fn hits(l: Look) -> u64 { let n: u64 = 0; for f in l.fixed { if f.hit { n += 1 } }; n }
-priv fn good(l: Look) -> u64 { let n: u64 = 0; for d in l.described { if d % 2 == 0 { n += 1 } }; n }
+priv fn hits(l: Look) -> u64 { l.fixed.count({ (f: Fixed) -> bool => f.hit }) }
+priv fn good(l: Look) -> u64 { l.described.count({ (d: u64) -> bool => d % 2 == 0 }) }
 
 /// The names whose value every form fixes, if the value has none of these.
 priv fn missed_by_all(looks: Vec<Look>) -> Set<u64> {
@@ -335,9 +335,9 @@ priv fn asked_at(mut r: Run, c: Case, move held: Vec<Held>, forms: [(u64, Held)]
             let n = if alone { joined(joined(std.hash.xxh64(own.key(rule), 2), own.hash(rule)), node.base.to_u64() * 2 + (if step.rule is .Above(_) | .Below(_) { 1 } else { 0 })) } else { joined(place, 1) }
             out.add(place, n)
             if step.rule is .Never | .Type(_) | .Const | .Enum | .Any { .. } | .One { .. } | .Not(_) | .If { .. } { let _ = out.kinds.insert(n) }
-            if step.rule is .Members(m) && c.schema.members[m.to_u64()].others != NONE && c.schema.forbids(c.schema.members[m.to_u64()].others) {
-                let m = c.schema.members[m.to_u64()]
-                out.add(kind_of_place(.{ file: node.place.file, row: m.others_row }), joined(names_at(mut r, own, m.names_row), names_at(mut r, own, m.patterns_row)))
+            if step.rule is .Members(i) {
+                let m = c.schema.members[i.to_u64()]
+                if m.others != NONE && c.schema.forbids(m.others) { out.add(kind_of_place(.{ file: node.place.file, row: m.others_row }), joined(names_at(mut r, own, m.names_row), names_at(mut r, own, m.patterns_row))) }
             }
         }
     }
@@ -361,10 +361,10 @@ priv fn needs_name(mut r: Run, c: Case, form: Held, at: u64, row: u64, name: [u8
         for step in c.schema.steps_of(h.node) {
             if !r.spend(1) { return false }
             let .Members(m) = step.rule else { continue }
-            if c.schema.members[m.to_u64()].required == NONE { continue }
-            let list = c.schema.members[m.to_u64()].required.to_u64()
+            let list = c.schema.members[m.to_u64()].required
+            if list == NONE { continue }
             let room = ""
-            for i in list + 1..own.after(list) { if !r.spend(reading(own.value(i))) { return false }; if own.rows[i].type is .String && std.bytes.eq(jyt.same.plain(own.value(i), mut room), name) { return true } }
+            for i in list.to_u64() + 1..own.after(list.to_u64()) { if !r.spend(reading(own.value(i))) { return false }; if own.rows[i].type is .String && std.bytes.eq(jyt.same.plain(own.value(i), mut room), name) { return true } }
         }
     }
     false
@@ -408,7 +408,7 @@ priv fn tell_value(mut r: Run, c: Case, place: jyt.rules.Place, looks: Vec<Look>
     }
     if others.is_empty() || f.at != at { let _ = fault(mut r, c, f.at, place, f.broken.clone()); return true }
     let (rest, more, _) = forms_of(mut r, c, from, others, room, at)
-    let _ = fault(mut r, c, at, place, .NoForm { more, only: true, forms: [Form { index: looks[0].index, faults: [f.clone()], more: 0 }], others: move rest, of: until - from })
+    let _ = fault(mut r, c, at, place, .NoForm { more, only: true, forms: [Form { index: looks[0].index, faults: [move f], more: 0 }], others: move rest, of: until - from })
     true
 }
 
