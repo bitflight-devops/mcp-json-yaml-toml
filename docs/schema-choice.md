@@ -109,6 +109,13 @@ An address leads to a file if the schema in it has the address as its `$id`, or 
 - If several folders above the data file have a catalog, the closest one with the address counts.
 - If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct. Only the name `schema.json` says nothing, because many schemas have it. In another repository, a symbolic link cannot be read either.
 
+#### Mistakes in a schema
+
+If the server cannot use a schema, such as one with `"type": "objekt"`, the file is `not checked`, and `schema_message` says why. It does not look for other mistakes in a schema. A misspelled rule, such as `requird`, checks nothing, so a file can be `valid` without it. Tools for the author of a schema find such mistakes:
+
+- [`jsonschema lint --only unknown_keywords_prefix schema.json`](https://github.com/sourcemeta/jsonschema/blob/main/docs/lint.markdown) of Sourcemeta names each word that is not a rule of JSON Schema. Some of them are harmless additions for editors.
+- The pre-commit hook [`check-metaschema`](https://github.com/python-jsonschema/check-jsonschema/blob/main/docs/precommit_usage.rst) of check-jsonschema finds wrong values in each commit, but no misspelled rules.
+
 ### Schemas in other repositories
 
 `.schemas/config.json` is the side file of the catalog. Its key `extends` names the catalogs of other repositories, the shared catalogs. A schema and the patterns of its files are then written once, and a change reaches every project that names the catalog. The other repository needs no setup of its own, only a `.schemas/catalog.json` like any other project.
