@@ -28,10 +28,11 @@ from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, load_pem_private_key
 
-from mcp_json_yaml_toml import downloads
+from mcp_json_yaml_toml import certificates
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.backends.binary_manager import download_release
 from mcp_json_yaml_toml.schemas.manager import download_json
+from mcp_json_yaml_toml.tests.test_fetch import Helper
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -66,7 +67,21 @@ def download_yq(folder: Path) -> None:
     assert path.read_bytes() == YQ
 
 
-both_downloads = pytest.mark.parametrize("download", [download_schema, download_yq])
+def download_for_jyt_core(_: Path) -> None:
+    address = "https://schemas.example/app.json"
+    helper = Helper()
+    try:
+        answer = helper.get(address)[address]
+    finally:
+        helper.end()
+    if not answer.status:
+        raise httpx.ConnectError(answer.body.decode())
+    assert answer.body == FILES["/app.json"]
+
+
+each_download = pytest.mark.parametrize(
+    "download", [download_schema, download_yq, download_for_jyt_core]
+)
 
 
 def make_company_ca() -> trustme.CA:
@@ -132,7 +147,7 @@ def start_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[StartProxy]:
         yield start
 
 
-@both_downloads
+@each_download
 @pytest.mark.parametrize(
     ("variable", "name"), [("SSL_CERT_FILE", CA_FILE), ("SSL_CERT_DIR", "")]
 )
@@ -160,7 +175,7 @@ def test_schema_when_the_system_has_an_older_ca_of_the_same_name_then_uses_both(
     """OpenSSL looks into a folder only for a name that it does not know yet."""
     older = make_company_ca()
     older.cert_pem.write_to_path(tmp_path / "system.pem")
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / "system.pem")])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / "system.pem")])
     folder = tmp_path / "folder"
     folder.mkdir()
     company.cert_pem.write_to_path(folder / CA_FILE)
@@ -183,7 +198,7 @@ def test_schema_when_the_folder_of_the_system_has_a_newer_ca_then_uses_it_too(
     folder = tmp_path / "folder"
     folder.mkdir()
     company.cert_pem.write_to_path(folder / "0a1b2c3d.0")
-    monkeypatch.setattr(downloads, "SYSTEM_FOLDER", str(folder))
+    monkeypatch.setattr(certificates, "SYSTEM_FOLDER", str(folder))
     start_proxy(company.issue_cert)
 
     download_schema(tmp_path)
@@ -195,7 +210,7 @@ def test_schema_when_the_system_does_not_use_a_ca_in_its_folder_then_refuses_it(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(downloads, "SYSTEM_FOLDER", str(tmp_path))
+    monkeypatch.setattr(certificates, "SYSTEM_FOLDER", str(tmp_path))
     start_proxy(company.issue_cert)
 
     with pytest.raises(httpx.ConnectError, match="is not trusted"):
@@ -230,7 +245,7 @@ def test_schema_when_only_the_system_trusts_the_proxy_itself_then_works(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
     start_proxy(company.issue_cert, own=company.issue_cert("127.0.0.1"))
 
     assert download_json("http://schemas.example/app.json") == SCHEMA
@@ -244,7 +259,7 @@ def test_schema_when_a_host_needs_no_proxy_then_a_proxy_with_tls_is_not_asked(
     tmp_path: Path,
     no_proxy: str,
 ) -> None:
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
     start_proxy(company.issue_cert, own=company.issue_cert("127.0.0.1"))
     monkeypatch.setenv("no_proxy", no_proxy)
 
@@ -253,7 +268,7 @@ def test_schema_when_a_host_needs_no_proxy_then_a_proxy_with_tls_is_not_asked(
         download_json("http://schemas.example/app.json")
 
 
-@both_downloads
+@each_download
 def test_download_when_ssl_cert_file_names_a_missing_file_then_uses_the_rest(
     company: trustme.CA,
     start_proxy: StartProxy,
@@ -325,7 +340,7 @@ def test_schema_when_the_ca_is_in_a_file_of_the_system_then_variables_do_not_hid
     tmp_path: Path,
 ) -> None:
     (tmp_path / "empty").mkdir()
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
     monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
     start_proxy(company.issue_cert)
@@ -367,7 +382,7 @@ def test_schema_when_the_certificate_names_no_keys_then_works(
     download_schema(tmp_path)
 
 
-@both_downloads
+@each_download
 def test_download_when_a_stranger_signed_then_refuses_it_and_names_the_options(
     company: trustme.CA,
     start_proxy: StartProxy,
@@ -621,3 +636,4 @@ def test_schema_when_only_the_system_trusts_the_ca_then_works(
     for file in (certifi.where(), tmp_path / "expired.pem"):
         monkeypatch.setenv("SSL_CERT_FILE", str(file))
         download_schema(tmp_path)
+        download_for_jyt_core(tmp_path)

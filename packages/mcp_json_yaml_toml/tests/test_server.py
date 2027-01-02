@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml import __version__, server
+from mcp_json_yaml_toml import server
 from mcp_json_yaml_toml.models.responses import ServerInfoResponse
+from mcp_json_yaml_toml.version import __version__
 
 if TYPE_CHECKING:
     from pathlib import Path
