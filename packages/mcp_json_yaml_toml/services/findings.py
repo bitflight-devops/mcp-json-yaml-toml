@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from mcp_json_yaml_toml.schemas.messages import (
-    cut_middle,
     implied_note,
     place_of,
     search_note,
@@ -27,7 +26,6 @@ __all__ = ["Told", "shorten", "tell"]
 # A client shows only so much of a report. The program keeps its own sentences short
 MAX_MESSAGE_CHARS = 3000
 MAX_ABOUT_CHARS = 1700
-MAX_REMINDED_FAULT_CHARS = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +131,7 @@ def remind(checked: FileCheck, broken: list[str]) -> str:
     if not left:
         return ""
     state = "broken" if broken else "breaks its schema"
-    fault = cut_middle(left[0], MAX_REMINDED_FAULT_CHARS)
-    return f"{checked.path}: still {state}. The first fault: {fault}"
+    return f"{checked.path}: still {state}. The first fault: {left[0]}"
 
 
 def identity(checked: FileCheck) -> int:
