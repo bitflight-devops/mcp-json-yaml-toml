@@ -185,6 +185,7 @@ def test_check_when_the_program_is_missing_then_says_so_once_and_fails(
     problem, count = capsys.readouterr().out.splitlines()
     assert problem.startswith("This package has no program that reads files for")
     assert "for a 64-bit Python" in problem
+    assert "only at the commit of a release" in problem
     # A hook has another version than its release, so the person would change a right `rev`
     assert __version__ not in problem
     assert count == (

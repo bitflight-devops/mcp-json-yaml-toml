@@ -28,9 +28,11 @@ prek update --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
 pre-commit autoupdate --repo https://github.com/bitflight-devops/mcp-json-yaml-toml
 ```
 
-Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build gets it with Git from the repository that `repo` names, or from this repository on GitHub if that one does not have it or does not answer in 30 seconds. If GitHub does not answer either, the runner shows an error, and builds the hook again at the next commit. Whoever can write to the repository that `jyt-core` comes from can replace it there, also if your `rev` is a commit ID.
+Both runners build the package from its source. The source does not have [`jyt-core`](research/blood.md), the program that reads the files, so the build asks for it with Git, first in the repository that `repo` names, and then in this repository on GitHub. Each has 30 seconds to answer and 10 minutes to send the program. If neither sends it, the build stops with an error, unless GitHub answers that it has none. After an error, the runner builds the hook again at the next commit. Whoever can write to the repository that `jyt-core` comes from can replace it there, also if your `rev` is a commit ID.
 
 If your network blocks github.com, `repo` can name a copy of this repository. The copy has `jyt-core` if you made it with `git clone --mirror`. A plain `git clone` leaves it out.
+
+The Git address of this repository for uv or pip needs the tag of a release too, because a package from any other commit has no `jyt-core`.
 
 The build asks the package index of your `uv` or `pip` only for other packages. So a setting that holds back new packages, such as `exclude-newer` of uv, does not hold back a new release of the hook. For that, prek has the setting [`update.cooldown_days`](https://github.com/j178/prek/blob/v0.6.2/docs/reference/configuration.md).
 

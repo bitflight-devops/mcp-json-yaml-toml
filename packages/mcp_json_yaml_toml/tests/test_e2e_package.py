@@ -10,10 +10,14 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
 import pytest
 from packaging.tags import platform_tags
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.e2e
 
@@ -85,6 +89,8 @@ def project(tmp_path: Path) -> Path:
         (repository / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(CHECKOUT / name, repository / name)
     git(repository, "init", "-q", "-b", "main")
+    # GitHub lets a clone leave out files
+    git(repository, "config", "uploadpack.allowFilter", "true")
     git(repository, "add", "-A")
     git(repository, "commit", "-qm", "x")
     git(repository, "tag", "-a", "v7.9.0", "-m", "v7.9.0")
@@ -112,6 +118,32 @@ def clone(repository: Path, revision: str) -> Path:
     git(folder, "fetch", "-q", "--depth=1", "origin", revision)
     git(folder, "checkout", "-q", "FETCH_HEAD")
     return folder
+
+
+def clone_as_pip(project: Path) -> Path:
+    """Get the release as pip does if it is the newest commit of the branch."""
+    folder = project.with_name("clone")
+    git(project, "clone", "-q", "--filter=blob:none", project.as_uri(), str(folder))
+    git(folder, "switch", "-q", "-C", "main", "v7.9.0")
+    return folder
+
+
+def add_worktree(project: Path) -> Path:
+    """Get the release in a linked worktree of a clone."""
+    main, folder = project.with_name("main"), project.with_name("worktree")
+    git(project, "clone", "-q", project.as_uri(), str(main))
+    git(main, "worktree", "add", "-q", "--detach", str(folder), "v7.9.0")
+    return folder
+
+
+def add_submodule(project: Path) -> Path:
+    """Get the release as a submodule of another repository."""
+    outside = project.with_name("outside")
+    git(project, "init", "-q", str(outside))
+    local = ("-c", "protocol.file.allow=always")
+    git(outside, *local, "submodule", "-q", "add", project.as_uri(), "tools")
+    git(outside / "tools", "checkout", "-q", "v7.9.0")
+    return outside / "tools"
 
 
 def run(
@@ -177,6 +209,35 @@ def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_progr
     assert program == STARTS[system]
 
 
+@pytest.mark.parametrize("get_source", [clone_as_pip, add_worktree, add_submodule])
+def test_package_when_the_source_is_in_another_kind_of_repository_then_leaves_it_as_it_is(
+    project: Path, system: str, get_source: Callable[[Path], Path]
+) -> None:
+    publish(project, *STARTS)
+    source = get_source(project)
+
+    def files_of_git() -> set[Path]:
+        return {file for file in project.parent.rglob("*") if ".git" in file.parts}
+
+    before = files_of_git()
+    program = built_program(project, source)
+
+    assert program == STARTS[system]
+    # So the build needs no right to write there
+    assert files_of_git() == before
+
+
+def test_package_when_new_repositories_get_longer_ids_then_has_the_program(
+    project: Path, system: str
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+
+    program = built_program(project, source, GIT_DEFAULT_HASH="sha256")
+
+    assert program == STARTS[system]
+
+
 @pytest.mark.parametrize("tag", [tag for name in STARTS for tag in name.split(".")])
 def test_package_when_python_runs_on_a_system_then_has_the_program_for_it(
     project: Path, tag: str
@@ -230,17 +291,21 @@ def test_package_when_pip_installs_it_from_a_release_then_the_program_can_run(
     assert os.access(program, os.X_OK)
 
 
-def test_package_when_uv_installs_it_from_a_git_address_then_has_the_program(
+def test_package_when_only_uv_gets_an_answer_then_the_next_install_has_the_program(
     project: Path, system: str, tmp_path: Path
 ) -> None:
     publish(project, *STARTS)
-    there = tmp_path / "there"
+    there, nowhere = tmp_path / "there", tmp_path / "nowhere"
 
     settings = ("--offline", "--no-deps", "--python", sys.executable, "--target", there)
-    address = f"git+{project.as_uri()}@v7.9.0"
-    result = run(project, UV, "pip", "install", *settings, address)
+    command = (UV, "pip", "install", *settings, f"git+{project.as_uri()}@v7.9.0")
+    first = run(nowhere, *command)
+    # uv keeps each package that it builds, and would take it again here
+    second = run(project, *command)
 
-    assert result.returncode == 0, result.stderr
+    assert first.returncode != 0
+    assert f"'{nowhere.as_posix()}' does not appear to be a git" in first.stderr
+    assert second.returncode == 0, second.stderr
     assert (there / in_package(system)).read_bytes() == STARTS[system]
 
 
@@ -319,12 +384,45 @@ def test_package_when_a_copy_needs_a_login_then_asks_nobody_for_it(
         copy = f"http://127.0.0.1:{server.server_port}/copy"
         git(source, "remote", "set-url", "origin", copy)
 
-        settings = {"SSH_ASKPASS": str(window), "no_proxy": "127.0.0.1", "LC_ALL": "C"}
+        # Git for Windows comes with a helper that opens a window unless the variable says never
+        helper = f"""!test "$GCM_INTERACTIVE" = never || '{window.as_posix()}' #"""
+        settings = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_1": "credential.helper"}
+        settings |= {"GIT_CONFIG_VALUE_1": helper, "GCM_INTERACTIVE": "auto"}
+        settings |= {"SSH_ASKPASS": str(window), "no_proxy": "127.0.0.1", "LC_ALL": "C"}
         result = build(project, source, **settings)
         server.shutdown()
 
     assert result.returncode == 0, result.stderr
     assert "terminal prompts disabled" in result.stderr
+    assert not (tmp_path / "asked").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Python has no terminal there")
+def test_package_when_the_key_for_a_copy_has_a_passphrase_then_asks_nobody_for_it(
+    project: Path, system: str, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+    git(source, "remote", "set-url", "origin", "ssh://git@127.0.0.1/copy")
+    # OpenSSH asks on the terminal of its session, or in a window unless the variable says never
+    asks = tmp_path / "ssh"
+    asks.write_text(
+        "#!/bin/sh\n"
+        f"""[ "$SSH_ASKPASS_REQUIRE" = never ] || echo window >>'{tmp_path}/asked'\n"""
+        f"""(: </dev/tty) 2>/dev/null && echo terminal >>'{tmp_path}/asked'\n"""
+        f"""echo tried >'{tmp_path}/tried'; exit 255\n"""
+    )
+    asks.chmod(0o755)
+
+    command = (UV, "build", "--wheel", "--offline", "--python", sys.executable)
+    code = "import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) != 0)"
+    there = ("--out-dir", source / "built", source)
+    settings = {"GIT_SSH": str(asks), "SSH_ASKPASS_REQUIRE": "force"}
+    result = run(project, sys.executable, "-c", code, *command, *there, **settings)
+
+    assert result.returncode == 0, result.stdout
+    assert read_program(source) == STARTS[system]
+    assert (tmp_path / "tried").exists()
     assert not (tmp_path / "asked").exists()
 
 
@@ -394,40 +492,20 @@ def test_package_when_its_repository_is_somewhere_else_then_has_no_program(
     assert built_program(project, source, **VERSION) is None
 
 
-def test_package_when_nothing_answers_for_a_release_then_the_build_says_why(
-    project: Path,
+@pytest.mark.parametrize("revision", ["v7.9.0", "main"])
+def test_package_when_nothing_answers_then_the_build_stops_and_names_the_way_out(
+    project: Path, revision: str
 ) -> None:
-    source = clone(project, "v7.9.0")
+    source = clone(project, revision)
+    git(source, "switch", "-q", "-c", "work")
     project.rename(project.with_name("moved"))
 
     result = build(project, source)
 
     assert result.returncode != 0
     assert f"'{project.as_posix()}' does not appear to be a git" in result.stderr
-    assert "`git switch --create " in result.stderr
-
-
-def test_package_when_a_person_builds_their_branch_then_needs_no_answer(
-    project: Path,
-) -> None:
-    source = clone(project, "main")
-    git(source, "switch", "-q", "-c", "work")
-    project.rename(project.with_name("moved"))
-
-    assert built_program(project, source) is None
-
-
-def test_package_when_a_person_builds_their_branch_then_asks_only_this_project(
-    project: Path, tmp_path: Path
-) -> None:
-    copy = tmp_path / "copy"
-    git(tmp_path, "clone", "-q", "--mirror", project.as_uri(), str(copy))
-    publish(copy, *STARTS)
-    source = clone(copy, "v7.9.0")
-    git(source, "switch", "-q", "-c", "work")
-
-    # The server of a person can ask for a login, so its answer must not count
-    assert built_program(project, source) is None
+    assert "HATCH_BUILD_NO_HOOKS=true" in result.stderr
+    assert built_program(project, source, HATCH_BUILD_NO_HOOKS="true") is None
 
 
 def test_package_when_a_release_is_installed_as_editable_then_asks_for_no_program(

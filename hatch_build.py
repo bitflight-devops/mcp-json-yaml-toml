@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import TemporaryFile, mkdtemp
+from tempfile import TemporaryDirectory, TemporaryFile
 from typing import Any
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -24,6 +24,14 @@ from packaging.tags import platform_tags
 
 PROJECT = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 BINARIES = "mcp_json_yaml_toml/binaries"
+
+# Nobody expects a build to ask for a login or a passphrase. The ids of this project are SHA-1
+SETTINGS = {
+    "GCM_INTERACTIVE": "never",
+    "GIT_DEFAULT_HASH": "sha1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "SSH_ASKPASS_REQUIRE": "never",
+}
 
 # How a program starts, by the system that runs it. Blood builds for macOS 15 and newer
 STARTS = {
@@ -53,28 +61,20 @@ def find_platform(program: Path) -> str:
     raise ValueError(msg)
 
 
-def find_built(root: Path) -> list[Path]:
-    """Get the program that ``scripts/build_core.sh`` left in the source."""
-    return list((root / "packages" / BINARIES).glob("jyt-core*"))
-
-
-def ask_git(root: Path, *question: str, limit: int | None = None) -> bytes:
-    """Ask Git about the repository of the source.
-
-    Raises:
-        OSError: If there is no Git or no repository, or no answer in the seconds of the limit.
-    """
+def ask_git(repository: Path, *question: str, limit: int | None = None) -> bytes:
+    """Ask Git about a repository. An OSError says why there is no answer."""
     # After the limit, a process that Git started can go on. uv and pip wait until nothing holds
     # their pipe, and Python on Windows waits for its own, so that process gets files
     with TemporaryFile() as answer, TemporaryFile() as error:
         try:
             subprocess.run(
                 # Without --git-dir, Git could answer for the repository that a commit hook runs in
-                [shutil.which("git") or "git", f"--git-dir={root / '.git'}", *question],
-                # Nobody expects a build to ask for a login
-                env={"GIT_ASKPASS": ""} | os.environ | {"GIT_TERMINAL_PROMPT": "0"},
+                [shutil.which("git") or "git", f"--git-dir={repository}", *question],
+                env={"GIT_ASKPASS": ""} | os.environ | SETTINGS,
                 stdout=answer,
                 stderr=error,
+                # SSH asks its questions on the terminal of its session
+                start_new_session=True,
                 timeout=limit,
                 check=True,
             )
@@ -85,52 +85,51 @@ def ask_git(root: Path, *question: str, limit: int | None = None) -> bytes:
         return answer.read()
 
 
-def fetch_program(root: Path, remote: str, commit: str) -> list[Path]:
+def fetch_program(address: str, commit: str) -> Path | None:
     """Get the program that a repository keeps for this commit and this system."""
-    # At 50 kbit/s, the list took 13 seconds, and the program 3 and a half minutes
-    kept = ask_git(root, "ls-remote", remote, f"refs/jyt-core/{commit}/*", limit=30)
-    for ref in kept.decode().split()[1::2]:
+    # Not in the repository of the source. It can be read-only, or a clone that leaves out files
+    folder = TemporaryDirectory(ignore_cleanup_errors=True)
+    atexit.register(folder.cleanup)
+    kept = Path(folder.name)
+    ask_git(kept, "init", "--quiet", "--bare")
+    ask_git(kept, "remote", "add", "kept", address)
+    # Git before 2.28 refuses the filter without this
+    ask_git(kept, "config", "extensions.partialClone", "kept")
+    # Only the names. `cat-file` gets the one file. At 50 kbit/s, they took 8 and 210 seconds
+    wanted = ("--filter=blob:none", "kept", f"refs/jyt-core/{commit}/*:refs/kept/*")
+    ask_git(kept, "fetch", "--quiet", "--no-tags", *wanted, limit=30)
+    for ref in ask_git(kept, "for-each-ref", "--format=%(refname)").decode().split():
         if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
-            ask_git(root, "fetch", "--quiet", remote, ref, limit=600)
-            *_, blob, name = ask_git(root, "ls-tree", "FETCH_HEAD").decode().split()
-            folder = mkdtemp()
-            atexit.register(shutil.rmtree, folder)
-            program = Path(folder, name)
-            program.write_bytes(ask_git(root, "cat-file", "blob", blob))
+            name = ask_git(kept, "ls-tree", "--name-only", ref).decode().strip()
+            content = ask_git(kept, "cat-file", "blob", f"{ref}:{name}", limit=600)
+            program = kept / name
+            program.write_bytes(content)
             program.chmod(0o755)
-            return [program]
-    return []
+            return program
+    return None
 
 
-def find_kept(root: Path) -> list[Path]:
-    """Get the program that the release of this commit keeps for this system.
-
-    Raises:
-        SystemExit: If nothing answers, and no branch is checked out. A runner then builds the hook
-            again next time. It would keep a package without the program, which checks no file.
-    """
+def find_kept(source: Path) -> Path | None:
+    """Get the program that the release of this commit keeps for this system."""
     try:
-        head = ask_git(root, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
+        commit = ask_git(source, "rev-parse", "HEAD").decode().strip()
     except OSError:
-        return []
-    commit, branch = head.decode().split()
-    # prek, pre-commit, and pip check out a commit. On a branch, a person works on the source, and
-    # their `origin` can ask for a login. uv makes a branch too, and its `origin` is its cache
-    on_branch = branch != "HEAD"
+        return None
+    origin = ask_git(source, "ls-remote", "--get-url", "origin").decode().strip()
     # A company can have a copy of the repository, and block GitHub
-    for remote in (PROJECT,) if on_branch else ("origin", PROJECT):
+    for address in (origin, PROJECT):
         try:
-            if programs := fetch_program(root, remote, commit):
-                return programs
+            if program := fetch_program(address, commit):
+                return program
         except OSError as error:
             print(error, file=sys.stderr)
-            if remote == PROJECT and not on_branch:
-                msg = (
-                    f"The build could not ask {PROJECT} for the jyt-core of this commit. On a "
-                    "branch, such as after `git switch --create try`, it goes on without an answer."
-                )
-                raise SystemExit(msg) from error
-    return []
+            # uv and the runners keep what they build, so they must not get a package without it
+            if address == PROJECT:
+                raise SystemExit(
+                    f"The build could not get jyt-core for this commit from {PROJECT}. Without it, "
+                    "the package reads no file. HATCH_BUILD_NO_HOOKS=true builds that package."
+                ) from error
+    return None
 
 
 class CoreHook(BuildHookInterface):
@@ -141,10 +140,8 @@ class CoreHook(BuildHookInterface):
         if version == "editable":
             return
         root = Path(self.root)
-        programs = find_built(root) or find_kept(root)
-        if not programs:
-            return
-        [program] = programs
-        build_data["pure_python"] = False
-        build_data["tag"] = f"py3-none-{find_platform(program)}"
-        build_data["force_include"][str(program)] = f"{BINARIES}/{program.name}"
+        built = (root / "packages" / BINARIES).glob("jyt-core*")
+        if program := next(built, None) or find_kept(root / ".git"):
+            build_data["pure_python"] = False
+            build_data["tag"] = f"py3-none-{find_platform(program)}"
+            build_data["force_include"][str(program)] = f"{BINARIES}/{program.name}"
