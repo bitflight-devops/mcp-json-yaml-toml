@@ -56,7 +56,8 @@ priv fn folder(path: str) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.
     let schemas = jyt.place.above(side) ?? ""
     let found = jyt.choice.Folder { has_git: jyt.disk.at(git) is .File | .Folder, shared: jyt.users.Users.share(path) }
     if found.has_git { found.git_of = jyt.users.Users.other(git) }
-    if jyt.disk.at(schemas) is .Absent { return found }
+    // Nobody knows what is in a folder that this user may not enter, such as the home folder of another one
+    if (try std.sys.Fs.lstat(schemas)) is .Err(_) { return found }
     found.has_catalog = !(jyt.disk.at(jyt.place.under(path, jyt.catalog.PATH)) is .Absent)
     found.has_side = !(jyt.disk.at(side) is .Absent)
     found.schemas_of = jyt.users.Users.other(schemas)

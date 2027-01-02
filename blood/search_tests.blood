@@ -279,6 +279,18 @@ test "nothing takes the place of a catalog or a side file that is there and that
     }
 }
 
+test "a folder that this user may not enter has no catalog, because nothing says that there is one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [])?
+        put("/home/me/.schemas/catalog.json", catalog([("s.json", "**")]))?
+        put("/home/me/.schemas/s.json", "{}")?
+        assert search(["/p/x.json"])?.answers == "file:///home/me/.schemas/s.json by /home/me/.schemas/catalog.json"
+        // As in a container that runs as another user, with the home folder of root
+        provide { Shut("/home/me", .Denied) } { assert search(["/p/x.json"])?.answers == "nothing " }
+        provide { Shut("/home/me/.schemas", .Denied) } { assert search(["/p/x.json"])?.answers == " by /home/me/.schemas/catalog.json: it cannot be opened: Permission denied" }
+    }
+}
+
 test "a file that is called .schemas holds no catalog" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         project("/p/a/x.json", [("s.json", "**")])?
