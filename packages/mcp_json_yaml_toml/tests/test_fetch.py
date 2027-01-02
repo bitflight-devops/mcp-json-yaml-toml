@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import gzip
+import os
 import select
 import socket
 import ssl
@@ -89,9 +90,9 @@ class Helper:
 @pytest.fixture
 def no_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Forget the proxies and certificates of this computer."""
-    for scheme in ("http", "https", "all", "no"):
-        monkeypatch.delenv(f"{scheme}_proxy", raising=False)
-        monkeypatch.delenv(f"{scheme}_proxy".upper(), raising=False)
+    for name in [*os.environ]:
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
     # Without any, macOS and Windows would say which proxy they have
     monkeypatch.setenv("no_proxy", "nothing.example")
     for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
@@ -265,7 +266,7 @@ def basic(login: str) -> str:
     return f"Basic {base64.b64encode(login.encode()).decode()}"
 
 
-def test_start_then_imports_neither_httpx_nor_the_rest_of_the_package() -> None:
+def test_start_then_imports_nothing_that_is_slow_to_import() -> None:
     """Each check that has to download something waits for these imports."""
     timed = subprocess.run(
         [*PROGRAM[:1], "-X", "importtime", *PROGRAM[1:]],
@@ -276,11 +277,15 @@ def test_start_then_imports_neither_httpx_nor_the_rest_of_the_package() -> None:
     )
     modules = {line.rpartition("|")[2].strip() for line in timed.stderr.splitlines()}
 
-    assert {name for name in modules if name.startswith("mcp_json_yaml_toml")} == {
-        "mcp_json_yaml_toml",
-        "mcp_json_yaml_toml.certificates",
+    assert "httpcore2" in modules
+    assert not modules & {
+        "asyncio",
+        "fastmcp",
+        "httpx",
+        "jsonschema",
+        "loguru",
+        "pydantic",
     }
-    assert not modules & {"httpx", "fastmcp", "asyncio"}
 
 
 @pytest.mark.e2e
@@ -477,9 +482,10 @@ def test_answer_when_nothing_listens_then_gives_the_words_of_the_system(
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         place = f"127.0.0.1:{unused.getsockname()[1]}"
-        address = f"http://user:secret@{place}/app.json"
+    # Only now, because macOS does not answer for a port that is bound and does not listen
+    address = f"http://user:secret@{place}/app.json"
 
-        _, status, reason = start_helper().get(address)[address]
+    _, status, reason = start_helper().get(address)[address]
 
     assert status == 0
     assert "refused" in reason.decode()
@@ -744,6 +750,18 @@ def test_proxy_when_it_refuses_then_says_so(
     assert answer == (address, 0, b"the proxy answered HTTP 407")
 
 
+@pytest.mark.e2e
+def test_proxy_when_no_variable_names_one_then_asks_the_system(
+    server: Server, start_helper: Callable[[], Helper], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On macOS and Windows, the settings of the system count only then."""
+    monkeypatch.delenv("no_proxy")
+    address = f"{server.url}/app.json"
+
+    assert start_helper().get(address)[address] == (address, 200, FILE)
+
+
+@pytest.mark.e2e
 @pytest.mark.parametrize(
     ("no_proxy", "asks_proxy"),
     [
