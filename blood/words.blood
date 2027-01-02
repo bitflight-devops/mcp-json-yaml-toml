@@ -412,14 +412,6 @@ priv fn negated(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held,
     .Some("${if what == "name" { "any name but" } else { "anything but" }} ${h.text()}")
 }
 
-/// The value that all forms are about. It can be a part of the one that fits none of them.
-priv fn place_of(f: jyt.check.Fault) -> u64 {
-    let .NoForm { forms, .. } = f.broken else { return f.at }
-    let place: Option<u64> = .None
-    for form in forms { if form.more > 0 { return f.at }; for g in form.faults { let at = place_of(g); if (place ?? at) != at { return f.at }; place = .Some(at) } }
-    place ?? f.at
-}
-
 /// The names in the value that none of the forms takes
 priv fn refused_by_all(f: jyt.check.Fault) -> Vec<u64> {
     let .NoForm { forms, .. } = f.broken else { return [] }
@@ -495,7 +487,7 @@ priv fn instead(mut r: jyt.check.Run, c: jyt.check.Case, a: jyt.check.Allowed, a
         if plain { continue }
         let own = c.schema.tape_of(f.place)
         let row = f.place.row.to_u64()
-        if f.broken is .NoForm { .. } && (f.at == at || place_of(f) == at) {
+        if f.broken is .NoForm { .. } && (f.at == at || f.row() == at) {
             let around = r.allowed_at(c, a, f.at, f.forms[0..])
             if faults.len() + more > 1 { choices.push(choice(mut r, c, around, at, f, what)) } else { each(mut r, c, around, at, f, mut k, what) }
             continue
@@ -710,7 +702,7 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, c: jyt.check.Case, ro
                 if g.at == f.at && g.place == f.place && g.guessed().is_some() == f.guessed().is_some() && g.broken is .Missing(name) { let _ = names.insert(name_at(c.schema, g.place, name)); of.push(first + j); let _ = done.insert(j) }
             }
         }
-        let at = place_of(f)
+        let at = f.row()
         let here = r.allowed_at(c, whole, f.at, f.forms[0..])
         let who = who_of(c.schema, f, part)
         let rows = if at == f.at { refused_by_all(f) } else { [] }
@@ -721,7 +713,7 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, c: jyt.check.Case, ro
         }
         let rest = if rows.is_empty() { f.clone() } else { without(f, rows) }
         if !rows.is_empty() && rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
-        let place = place_of(rest)
+        let place = rest.row()
         let object = r.way(c.tape, root, place).around()
         let around = r.allowed_at(c, whole, object, f.forms[0..])
         if !misplaced(c.tape, here, place, rest) && place != root && c.tape.rows[object].type is .Object && unwanted(c, place, rest) is .Some(reason) { refuse_name(mut drafts, who, around, place, move reason, move of, f.place) }

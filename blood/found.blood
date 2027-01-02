@@ -71,8 +71,29 @@ pub struct Fault {
     pub id: u64 = 0
 }
 
+/// The row of the value that the fault is about. If all forms are about a part of the one that fits none of them, it is
+/// that part
+pub fn Fault.row(f: Fault) -> u64 {
+    let .NoForm { forms, .. } = f.broken else { return f.at }
+    let row: Option<u64> = .None
+    for form in forms { if form.more > 0 { return f.at }; for g in form.faults { let at = g.row(); if (row ?? at) != at { return f.at }; row = .Some(at) } }
+    row ?? f.at
+}
+
 /// How the form that the fault belongs to was chosen, if another one could be right too
-pub fn Fault.guessed(f: Fault) -> Option<Chosen> { if f.chosen is .Some(c) && (!c.only || c.typed == .Some(f.at)) { .Some(c) } else { .None } }
+pub fn Fault.guessed(f: Fault) -> Option<Chosen> { if f.chosen is .Some(c) && (!c.only || c.typed == .Some(f.row())) { .Some(c) } else { .None } }
+
+/// How many forms for a value are not in what is said of one that they are inside of: those that the value can be meant
+/// as, and those for another type
+@derive(Copy)
+pub struct Left { like: u32 = 0, other: u32 = 0 }
+
+/// The forms for the value at `at` that a fault of it, or of a part of it, leaves out
+pub fn Fault.left(f: Fault, at: u64) -> Left {
+    if f.chosen is .Some(c) && !c.only { return .{ like: c.of - c.near } }
+    if f.chosen is .Some(c) && c.typed == .Some(at) { return .{ other: c.of - c.near } }
+    if f.broken is .NoForm { forms, more, only: false, of, .. } { .{ like: of - forms.len().to_u32() - more } } else { .{} }
+}
 
 /// A rule that cannot be decided for a value
 pub struct Doubt { pub at: u64, pub place: jyt.rules.Place, pub why: jyt.rules.Why }
