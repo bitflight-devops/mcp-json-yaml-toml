@@ -1,61 +1,61 @@
 /// What a schema links to, and which version of JSON Schema it has.
-namespace jyt.check
+namespace jyt.check_tests
 
-priv fn given(address: str, text: str) -> jyt.rules.Document { jyt.rules.Document { address: address.clone(), given: .Tape(file(text)) } }
+priv fn given(address: str, text: str) -> (str, str) { (address.clone(), text.clone()) }
 
 test "a link leads into the same file, another file, or a schema that this program has" {
-    assert says(r##"{"$ref": "#/$defs/a~1b/items/0", "$defs": {"a/b": {"items": [{"type": "string"}]}}}"##, "1") == "breaks\n/0 not string (#/$$defs/a/b/items/0/type)"
+    assert says(r##"{"$ref": "#/$defs/a~1b/prefixItems/0", "$defs": {"a/b": {"prefixItems": [{"type": "string"}]}}}"##, "1") == "invalid\nThe file is 1, and the schema takes a string."
     let other = r#"{"$id": "http://x.org/b.json", "$defs": {"c": {"$anchor": "here", "type": "null"}}}"#
     for link in ["http://x.org/b.json#here", "http://x.org/b.json#/$$defs/c"] {
-        assert says_all([given("http://x.org/a.json", "{\"$$ref\": \"$link\"}"), given("http://x.org/b.json", other)], "1") == "breaks\n/0 not null (1#/$$defs/c/type)"
+        assert says_all([given("http://x.org/a.json", "{\"$$ref\": \"$link\"}"), given("http://x.org/b.json", other)], "1") == "invalid\nThe file is 1, and the schema takes null."
     }
-    assert says(r##"{"$ref": "#/$defs/a~01b", "$defs": {"a/b": {"type": "string"}, "a~1b": {"type": "null"}}}"##, "1") == "breaks\n/0 not null (#/$$defs/a~1b/type)"
+    assert says(r##"{"$ref": "#/$defs/a~01b", "$defs": {"a/b": {"type": "string"}, "a~1b": {"type": "null"}}}"##, "1") == "invalid\nThe file is 1, and the schema takes null."
     // A link without a host is meant from the address of the file that it stands in
-    assert says_all([given("http://x.org/d/a.json", r##"{"$ref": "../b.json#/$defs/c"}"##), given("http://x.org/b.json", other)], "null") == "fits"
-    assert says(r#"{"$ref": "http://json-schema.org/draft-07/schema#"}"#, r#"{"type": "strin"}, {"type": "string"}"#) == "breaks\nfits\n/0/type none of 2 [0: /0/type enum (1#/definitions/simpleTypes/enum); other 1: /0/type not array (1#/properties/type/anyOf/1/type)] (1#/properties/type/anyOf)"
-    assert says(r#"{"$ref": "https://json-schema.org/draft/2020-12/schema"}"#, r#"{"properties": {"a": {"minLength": -1}}}"#).starts_with("breaks\n/0/properties/a/minLength minimum (")
+    assert says_all([given("http://x.org/d/a.json", r##"{"$ref": "../b.json#/$defs/c"}"##), given("http://x.org/b.json", other)], "null") == "valid"
+    assert says(r#"{"$ref": "http://json-schema.org/draft-07/schema#"}"#, r#"{"type": "strin"} | {"type": "string"}"#) == "invalid\nOf 2 lines, 1 does not fit the schema.\nLine 1: .type is \"strin\", and the schema takes \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", \"string\", or a list."
+    assert says(r#"{"$ref": "https://json-schema.org/draft/2020-12/schema"}"#, r#"{"properties": {"a": {"minLength": -1}}}"#) == "invalid\nLine 1: .properties.a.minLength is -1, and the schema takes a number of at least 0."
 }
 
 test "a schema inside another one can have an address and a version of its own" {
-    let inner = r#"{"$id": "http://x.org/d/b", "$schema": "http://json-schema.org/draft-07/schema#", "items": [{"$ref": "c"}], "prefixItems": [false]}"#
-    assert says_all([given("file:///a.json", "{\"$$ref\": \"http://x.org/d/b\", \"$$defs\": {\"b\": $inner}}"), given("http://x.org/d/c", r#"{"type": "string"}"#)], "[1]") == "breaks\n/0/0 not string (1#/type)"
+    let inner = r#"{"$id": "http://x.org/d/b", "$schema": "http://json-schema.org/draft-07/schema#", "items": {"$ref": "c", "maximum": 0}, "prefixItems": [false]}"#
+    assert says_all([given("file:///a.json", "{\"$$ref\": \"http://x.org/d/b\", \"$$defs\": {\"b\": $inner}}"), given("http://x.org/d/c", r#"{"type": "string"}"#)], "[1]") == "invalid\nLine 1: .[0] is 1, and the schema takes a string."
     // Also where the link leads to a place that only the link calls a schema
     let schema = r##"{"$ref": "#/$defs/b/more/x", "$defs": {"b": {"$id": "http://x.org/d/b", "more": {"x": {"$ref": "c"}}}}}"##
-    assert says_all([given("file:///a.json", schema), given("http://x.org/d/c", r#"{"type": "string"}"#)], "1") == "breaks\n/0 not string (1#/type)"
+    assert says_all([given("file:///a.json", schema), given("http://x.org/d/c", r#"{"type": "string"}"#)], "1") == "invalid\nThe file is 1, and the schema takes a string."
 }
 
 test "of two schemas with the same address, the one of the caller has it, and each keeps its own links" {
     let main = r##"{"$id": "http://x.org/s", "properties": {"a": {"$ref": "copy"}, "b": {"$ref": "#/$defs/x"}, "c": {"$ref": "#n"}}, "$defs": {"x": {"type": "integer"}, "y": {"$anchor": "n", "type": "integer"}}}"##
     let copy = r##"{"$id": "http://x.org/s", "properties": {"d": {"$ref": "#/$defs/x"}, "e": {"$ref": "#n"}}, "$defs": {"x": {"type": "string"}, "y": {"$anchor": "n", "type": "string"}}}"##
-    let both: Vec<jyt.rules.Document> = [given("http://x.org/a", main), given("http://x.org/copy", copy)]
-    assert says_all(both.clone(), r#"{"a": {"d": "", "e": ""}, "b": 1, "c": 1}"#) == "fits"
-    assert says_all(both, r#"{"a": {"d": 1, "e": 1}, "b": "", "c": ""}"#) == "breaks\n/0/a/d not string (1#/$$defs/x/type)\n/0/a/e not string (1#/$$defs/y/type)\n/0/b not integer (#/$$defs/x/type)\n/0/c not integer (#/$$defs/y/type)"
+    let both: Vec<(str, str)> = [given("http://x.org/a", main), given("http://x.org/copy", copy)]
+    assert says_all(both, r#"{"a": {"d": "", "e": ""}, "b": 1, "c": 1}"#) == "valid"
+    assert says_all(both, r#"{"a": {"d": 1, "e": 1}, "b": "", "c": ""}"#) == "invalid\nLine 1: .a.d is 1, and the schema takes a string.\nLine 1: .a.e is 1, and the schema takes a string.\nLine 1: .b is \"\", and the schema takes a whole number.\nLine 1: .c is \"\", and the schema takes a whole number."
     for id in ["", "http://x.org/s"] {
         let inner = r##"{"$id": "http://x.org/s", "properties": {"a": {"$id": "ID", "type": "integer"}, "b": {"$ref": "#/definitions/x"}}, "definitions": {"x": {"type": "integer"}}}"##
-        assert says_old(inner.replace("ID", id), r#"{"a": 1, "b": 1}, {"b": ""}"#) == "fits\nbreaks\n/1/b not integer (#/definitions/x/type)"
+        assert says_old(inner.replace("ID", id), r#"{"a": 1, "b": 1} | {"b": ""}"#) == "invalid\nOf 2 lines, 1 does not fit the schema.\nLine 2: .b is \"\", and the schema takes a whole number."
     }
 }
 
 test "of two parts of a schema with the same name, the first one has it" {
-    assert says(r##"{"$ref": "#n", "$defs": {"a": {"$anchor": "n", "type": "string"}, "b": {"$anchor": "n", "type": "integer"}}}"##, "1") == "breaks\n/0 not string (#/$$defs/a/type)"
-    assert says_old(r##"{"allOf": [{"$ref": "#n"}], "definitions": {"a": {"$id": "#n", "type": "string"}, "b": {"$id": "#n", "type": "integer"}}}"##, "1") == "breaks\n/0 not string (#/definitions/a/type)"
+    assert says(r##"{"$ref": "#n", "$defs": {"a": {"$anchor": "n", "type": "string"}, "b": {"$anchor": "n", "type": "integer"}}}"##, "1") == "invalid\nThe file is 1, and the schema takes a string."
+    assert says_old(r##"{"allOf": [{"$ref": "#n"}], "definitions": {"a": {"$id": "#n", "type": "string"}, "b": {"$id": "#n", "type": "integer"}}}"##, "1") == "invalid\nThe file is 1, and the schema takes a string."
     let schema = r##"{"$id": "http://x.org/a", "$dynamicAnchor": "n", "$ref": "b", "$defs": {
         "other": {"$dynamicAnchor": "n", "type": "string"},
         "b": {"$id": "b", "$dynamicAnchor": "n", "properties": {"x": {"$dynamicRef": "#n"}}}}}"##
-    assert says(schema, r#"{"x": 1}"#) == "fits"
+    assert says(schema, r#"{"x": 1}"#) == "valid"
 }
 
 test "a name beyond ASCII is found however the link spells it" {
     for link in ["#\u{e9} b", "#%C3%A9%20b", "http://x.org/a#\u{e9} b"] {
-        assert says_all([given("http://x.org/a", "{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"allOf\": [{\"$$ref\": \"$link\"}], \"definitions\": {\"a\": {\"$$id\": \"#\u{e9} b\", \"type\": \"string\"}}}")], "1") == "breaks\n/0 not string (#/definitions/a/type)"
+        assert says_all([given("http://x.org/a", "{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"allOf\": [{\"$$ref\": \"$link\"}], \"definitions\": {\"a\": {\"$$id\": \"#\u{e9} b\", \"type\": \"string\"}}}")], "1") == "invalid\nThe file is 1, and the schema takes a string."
     }
-    assert says(r##"{"$ref": "#n%31", "$defs": {"a": {"$anchor": "n1", "type": "string"}}}"##, "1") == "breaks\n/0 not string (#/$$defs/a/type)"
+    assert says(r##"{"$ref": "#n%31", "$defs": {"a": {"$anchor": "n1", "type": "string"}}}"##, "1") == "invalid\nThe file is 1, and the schema takes a string."
 }
 
 test "a percent sign in a link is read before the steps of its path are told apart" {
     let schema = r##"{"$ref": "LINK", "$defs": {"a/b": {"type": "string"}, "a%2Fb": {"type": "null"}, "a": {"b": {"type": "boolean"}}}}"##
-    for (link, want) in [("#%2F$$defs%2Fa~1b", "string (#/$$defs/a/b/type)"), ("#/%24defs/a%7E1b", "string (#/$$defs/a/b/type)"), ("#/$$defs/a%2Fb", "boolean (#/$$defs/a/b/type)"), ("#/$$defs/a%252Fb", "null (#/$$defs/a%2Fb/type)")] {
-        assert says(schema.replace("LINK", link), "1") == "breaks\n/0 not $want"
+    for (link, want) in [("#%2F$$defs%2Fa~1b", "a string"), ("#/%24defs/a%7E1b", "a string"), ("#/$$defs/a%2Fb", "true or false"), ("#/$$defs/a%252Fb", "null")] {
+        assert says(schema.replace("LINK", link), "1") == "invalid\nThe file is 1, and the schema takes $want."
     }
 }
 
@@ -64,7 +64,7 @@ test "a link by scope to a name that is not meant for that is a plain link" {
         "one": {"$id": "one", "$dynamicAnchor": "n", "type": "object", "properties": {"x": {"$ref": "two"}, "y": {"$dynamicRef": "#n"}}},
         "two": {"$id": "two", "$dynamicRef": "#n", "$defs": {"n": {"$anchor": "n", "type": "string"}}},
         "three": {"$id": "three", "$dynamicAnchor": "n"}}}"##
-    assert says(schema, r#"{"x": "", "y": {}}"#) == "fits"
+    assert says(schema, r#"{"x": "", "y": {}}"#) == "valid"
 }
 
 test "a link by scope finds a name in a schema that only another link by scope leads to" {
@@ -72,69 +72,70 @@ test "a link by scope finds a name in a schema that only another link by scope l
     let l = r##"{"$id": "http://x.org/l", "properties": {"i": {"$dynamicRef": "#n"}}, "$defs": {"n": {"$dynamicAnchor": "n"}}}"##
     let k = r##"{"$id": "http://x.org/k", "properties": {"j": {"$dynamicRef": "#m"}}, "$defs": {"m": {"$dynamicAnchor": "m"}}}"##
     let o = r##"{"$id": "http://x.org/o", "properties": {"y": {"$ref": "k"}}, "$defs": {"m": {"$dynamicAnchor": "m", "$ref": "#/$defs/t"}, "t": {"type": "string"}}}"##
-    let all: Vec<jyt.rules.Document> = [given("file:///a.json", main), given("http://x.org/l", l), given("http://x.org/k", k), given("http://x.org/o", o)]
-    assert says_all(move all, r#"{"k": {"j": 5}}, {"l": {"i": {"o": {"y": {"j": 5}}}}}"#) == "fits\nbreaks\n/1/l/i/o/y/j not string (3#/$$defs/t/type)"
+    let all: Vec<(str, str)> = [given("file:///a.json", main), given("http://x.org/l", l), given("http://x.org/k", k), given("http://x.org/o", o)]
+    assert says_all(all, r#"{"k": {"j": 5}} | {"l": {"i": {"o": {"y": {"j": 5}}}}}"#) == "invalid\nOf 2 lines, 1 does not fit the schema.\nLine 2: .l.i.o.y.j is 5, and the schema takes a string."
 }
 
 test "a link that leads nowhere is open, and the findings say why" {
-    assert says(r#"{"$ref": "b.json"}"#, "1") == "unsure\n? /0 missing: file:///b.json, no such file (#/$$ref)"
-    assert says(r##"{"$ref": "b.json#/x"}"##, "1") == "unsure\n? /0 missing: file:///b.json, no such file (#/$$ref)"
-    assert says(r##"{"$ref": "#/$defs/a"}"##, "1") == "unsure\n? /0 nowhere: file:///a.json#/$$defs/a (#/$$ref)"
-    assert says(r##"{"$ref": "#a"}"##, "1") == "unsure\n? /0 nowhere: file:///a.json#a (#/$$ref)"
+    assert says(r#"{"$ref": "b.json"}"#, "1") == "not checked\n? The file was not fully checked: the schema links to file:///b.json, which could not be used: no such file."
+    assert says(r##"{"$ref": "b.json#/x"}"##, "1") == "not checked\n? The file was not fully checked: the schema links to file:///b.json, which could not be used: no such file."
+    assert says(r##"{"$ref": "#/$defs/a"}"##, "1") == "not checked\n? The file was not fully checked: the schema links to file:///a.json#/$$defs/a, and nothing is there."
+    assert says(r##"{"$ref": "#a"}"##, "1") == "not checked\n? The file was not fully checked: the schema links to file:///a.json#a, and nothing is there."
     // The same file is the same reason, wherever the schema asks for it, and so is the same tag
-    assert says(r#"{"prefixItems": [{"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}]}"#, "[1, 2, 3, 4]").ends_with("/0/2 missing: file:///b.json, no such file (#/prefixItems/2/$$ref) x2")
-    assert says(r#"{"prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "string"}, {"type": "string"}]}"#, r#"["!tag !x", "!tag !x", "!tag !x", "!tag !x"]"#).ends_with("/0/2 tag !x (#/prefixItems/2/type) x2")
+    assert says(r#"{"prefixItems": [{"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}, {"$ref": "b.json"}]}"#, "[1, 2, 3, 4]")== "not checked\n? Line 1: .[0] was not fully checked: the schema links to file:///b.json, which could not be used: no such file. This is so for other values too."
+    assert says_of("/a.yaml", alone(r#"{"prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "string"}]}"#), "[!x 1, !x 1, !y 1]") == "not checked\n? Line 1: .[0] was not fully checked: it has the tag !x, and only the program that reads the file knows what that makes of it. This is so for other values too.\n? Line 1: .[2] was not fully checked: it has the tag !y, and only the program that reads the file knows what that makes of it."
     // Only a value that needs the link is open
-    assert says(r#"{"type": "object", "properties": {"a": {"$ref": "b.json"}}}"#, r#"{"b": 1}, {"a": 1}, 1"#) == "fits\nunsure\nbreaks\n/2 not object (#/type)\n? /1/a missing: file:///b.json, no such file (#/properties/a/$$ref)"
+    assert says(r#"{"type": "object", "properties": {"a": {"$ref": "b.json"}}}"#, r#"{"b": 1} | {"a": 1} | 1"#) == "invalid\nOf 3 lines, 1 does not fit the schema and 1 was not fully checked.\nLine 3 is 1, and the schema takes an object.\n? Line 2: .a was not fully checked: the schema links to file:///b.json, which could not be used: no such file."
 }
 
 test "a schema that leads to itself on the same value is open" {
-    assert says(r##"{"$ref": "#"}"##, "1") == "unsure\n? /0 endless (#)"
-    assert says(r##"{"$ref": "#/$defs/a", "$defs": {"a": {"allOf": [{"$ref": "#/$defs/b"}]}, "b": {"$ref": "#/$defs/a", "type": "string"}}}"##, r#"1, "a""#) == "breaks\nunsure\n/0 not string (#/$$defs/b/type)\n? /0 endless (#/$$defs/a)\n? /1 endless (#/$$defs/a)"
+    assert says(r##"{"$ref": "#"}"##, "1") == "not checked\n? The file was not fully checked: the schema leads back to itself without an end."
+    assert says(r##"{"$ref": "#/$defs/a", "$defs": {"a": {"allOf": [{"$ref": "#/$defs/b"}]}, "b": {"$ref": "#/$defs/a", "type": "string"}}}"##, r#"1 | "a""#) == "invalid\nOf 2 lines, 1 does not fit the schema and 1 was not fully checked.\nLine 1 is 1, and the schema takes a string.\n? Line 1 was not fully checked: the schema leads back to itself without an end. This is so for other values too."
 }
 
 test "in draft 7, a name at `$$id` and an address beside a link are no address of a schema" {
-    assert says_old(r##"{"type": "object", "properties": {"x": {"$ref": "#foo"}, "y": {"$ref": "#"}}, "definitions": {"a": {"$id": "#foo", "type": "string"}}}"##, r#"{"x": "", "y": {}}"#) == "fits"
+    assert says_old(r##"{"type": "object", "properties": {"x": {"$ref": "#foo"}, "y": {"$ref": "#"}}, "definitions": {"a": {"$id": "#foo", "type": "string"}}}"##, r#"{"x": "", "y": {}}"#) == "valid"
     assert says_old(r##"{"$ref": "http://x.org/b", "definitions": {"a": {"$id": "http://x.org/b", "$ref": "#/definitions/c"}, "c": true}}"##, "1") == "needs http://x.org/b"
     let schema = r##"{"properties": {"a": {"$ref": "#/definitions/b", "type": "string", "$id": "http://x.org/"}}, "definitions": {"b": {"minimum": 3}}}"##
-    assert says_old(schema, r#"{"a": 1}"#) == "breaks\n/0/a minimum (#/definitions/b/minimum)"
+    assert says_old(schema, r#"{"a": 1}"#) == "invalid\nLine 1: .a is 1, and the schema takes a number of at least 3."
 }
 
 test "a version that is not known leaves everything open" {
     let schema = r#"{"$schema": "http://x.org/own#", "type": "string"}"#
     assert says(schema, "1") == "needs http://x.org/own"
-    for document in [jyt.rules.Document { address: "http://x.org/own", given: .Missing("no such file") }, given("http://x.org/own", r#"{"type": "object"}"#)] {
-        assert says_all([given("file:///a.json", schema), document.clone()], r#"1, "a""#) == "unsure\nunsure\n? /0 version http://x.org/own (#)\n? /1 version http://x.org/own (#)"
+    for (document, why) in [(GONE, "which is none of draft 4, 6, 7, 2019-09, and 2020-12, and could not be used: no such file"), (r#"{"type": "object"}"#, "and only draft 4, 6, 7, 2019-09, and 2020-12 are known here")] {
+        assert says_all([given("file:///a.json", schema), given("http://x.org/own", document)], r#"1 | "a""#) == "not checked\nOf 2 lines, 2 were not fully checked.\n? Line 1 was not fully checked: the schema is written in the version http://x.org/own, $why. This is so for other values too."
     }
     // No version means the newest one
-    assert says(r#"{"prefixItems": [{"type": "string"}]}"#, "[1]").starts_with("breaks")
+    assert says(r#"{"prefixItems": [{"type": "string"}]}"#, "[1]") == "invalid\nLine 1: .[0] is 1, and the schema takes a string."
 }
 
 test "a schema can change which rules there are" {
     let own = r#"{"$id": "http://x.org/own", "$schema": "https://json-schema.org/draft/2020-12/schema", "$vocabulary": {"https://json-schema.org/draft/2020-12/vocab/core": true, "https://json-schema.org/draft/2020-12/vocab/applicator": true, "http://x.org/vocab/more": MORE}}"#
     let schema = r#"{"$schema": "http://x.org/own", "properties": {"a": false, "b": {"minimum": 3}, "c": {"contains": true, "minContains": 2}}, "unevaluatedProperties": false}"#
-    assert says_all([given("file:///a.json", schema), given("http://x.org/own", own.replace("MORE", "false"))], r#"{"b": 1, "c": [1], "d": 1}, {"a": 1}"#) == "fits\nbreaks\n/1/a never (#/properties/a)"
+    assert says_all([given("file:///a.json", schema), given("http://x.org/own", own.replace("MORE", "false"))], r#"{"b": 1, "c": [1], "d": 1} | {"a": 1}"#) == "invalid\nOf 2 lines, 1 does not fit the schema.\nLine 2: .a is not allowed by the schema."
     let more = own.replace("http://x.org/vocab/more", "https://json-schema.org/draft/2020-12/vocab/unevaluated").replace("MORE", "true")
-    assert says_all([given("file:///a.json", schema), given("http://x.org/own", more)], r#"{"b": 1, "d": 1}"#) == "breaks\n/0/d unknown (#/unevaluatedProperties)"
-    assert says_all([given("file:///a.json", schema), given("http://x.org/own", own.replace("MORE", "true"))], "1") == "unsure\n? /0 vocabulary http://x.org/vocab/more (#)"
+    assert says_all([given("file:///a.json", schema), given("http://x.org/own", more)], r#"{"b": 1, "d": 1}"#) == "invalid\nLine 1: .d is not allowed by the schema, in which no rule is about this name."
+    assert says_all([given("file:///a.json", schema), given("http://x.org/own", own.replace("MORE", "true"))], "1") == "not checked\n? The file was not fully checked: the schema needs the vocabulary http://x.org/vocab/more, which is not known here."
 }
 
 test "a rule that is written in a wrong way is open, and the others still count" {
-    for (rule, want) in [
-        (r#""type": "strin""#, "a type (#/type)"), (r#""type": ["string", 1]"#, "a type (#/type)"), (r#""enum": 1"#, "a list (#/enum)"), (r#""minimum": "1""#, "a number (#/minimum)"),
-        (r#""maxProperties": -1"#, "a count (#/maxProperties)"), (r#""pattern": 1"#, "a text (#/pattern)"), (r#""uniqueItems": 1"#, "true or false (#/uniqueItems)"), (r#""properties": []"#, "an object (#/properties)"),
-        (r#""patternProperties": 1"#, "an object (#/patternProperties)"), (r#""required": "a""#, "a list (#/required)"), (r#""required": [1]"#, "a text (#/required/0)"), (r#""dependentRequired": []"#, "an object (#/dependentRequired)"),
-        (r#""dependentRequired": {"a": "b"}"#, "a list (#/dependentRequired/a)"), (r#""prefixItems": {}"#, "schemas (#/prefixItems)"), (r#""allOf": {}"#, "schemas (#/allOf)"), (r#""dependentSchemas": 1"#, "an object (#/dependentSchemas)"),
-        (r#""allOf": []"#, "schemas (#/allOf)"), (r#""anyOf": []"#, "schemas (#/anyOf)"), (r#""oneOf": []"#, "schemas (#/oneOf)"),
-        (r#""not": 1"#, "a schema (#/not)"), (r#""$ref": 1"#, "a text (#/$$ref)"),
+    for (rule, what, takes) in [
+        (r#""type": "strin""#, ".type in the schema is \"strin\"", "the name of a type"), (r#""type": ["string", 1]"#, ".type in the schema is a list", "the name of a type"), (r#""enum": 1"#, ".enum in the schema is 1", "a list"), (r#""minimum": "1""#, ".minimum in the schema is \"1\"", "a number"),
+        (r#""maxProperties": -1"#, ".maxProperties in the schema is -1", "a whole number that is not negative"), (r#""pattern": 1"#, ".pattern in the schema is 1", "a string"), (r#""uniqueItems": 1"#, ".uniqueItems in the schema is 1", "true or false"), (r#""properties": []"#, ".properties in the schema is a list", "an object"),
+        (r#""patternProperties": 1"#, ".patternProperties in the schema is 1", "an object"), (r#""required": "a""#, ".required in the schema is \"a\"", "a list"), (r#""required": [1]"#, ".required[0] in the schema is 1", "a string"), (r#""dependentRequired": []"#, ".dependentRequired in the schema is a list", "an object"),
+        (r#""dependentRequired": {"a": "b"}"#, ".dependentRequired.a in the schema is \"b\"", "a list"), (r#""prefixItems": {}"#, ".prefixItems in the schema is an object", "a list with at least one schema"), (r#""allOf": {}"#, ".allOf in the schema is an object", "a list with at least one schema"), (r#""dependentSchemas": 1"#, ".dependentSchemas in the schema is 1", "an object"),
+        (r#""allOf": []"#, ".allOf in the schema is a list", "a list with at least one schema"), (r#""anyOf": []"#, ".anyOf in the schema is a list", "a list with at least one schema"), (r#""oneOf": []"#, ".oneOf in the schema is a list", "a list with at least one schema"),
+        (r#""not": 1"#, ".not in the schema is 1", "a schema"), (r#""$ref": 1"#, "[\"$$ref\"] in the schema is 1", "a string"),
     ] {
-        assert says("{$rule}", "{}") == "unsure\n? /0 wants $want"
-        assert says("{$rule, \"minProperties\": 1}", "{}") == "breaks\n/0 min members (#/minProperties)\n? /0 wants $want"
+        let open = "? The file was not fully checked: .[\"x-part\"]$what, and JSON Schema takes $takes there."
+        assert says("{${apart(rule)}}", "{}") == "not checked\n$open"
+        assert says("{${apart("$rule, \"minProperties\": 1")}}", "{}") == "invalid\nThe file is an object with 0 names, and the schema takes an object with at least 1 name.\n$open"
     }
-    assert says(r#"{"contains": true, "minContains": "a"}"#, "[]") == "unsure\n? /0 wants a count (#/minContains)"
-    assert says(r#"{"contains": true, "maxContains": "a"}"#, "[1, 2], []") == "unsure\nbreaks\n/1 contains 0, not 1 to any (#/contains)\n? /0 wants a count (#/maxContains)\n? /1 wants a count (#/maxContains)"
-    assert says(r#"{"required": [1, "a"]}"#, "{}") == "breaks\n/0 misses a (#/required)\n? /0 wants a text (#/required/0)"
-    assert says(r#"{"enum": []}"#, "1") == "breaks\n/0 never (#/enum)"
+    assert says("{${apart(r#""contains": true, "minContains": "a""#)}}", "[]") == "not checked\n? The file was not fully checked: .[\"x-part\"].minContains in the schema is \"a\", and JSON Schema takes a whole number that is not negative there."
+    assert says("{${apart(r#""contains": true, "maxContains": "a""#)}}", "[1, 2] | []") == "invalid\nOf 2 lines, 1 does not fit the schema and 1 was not fully checked.\nLine 2 has no item that is any value, and the schema requires one.\n? Line 1 was not fully checked: .[\"x-part\"].maxContains in the schema is \"a\", and JSON Schema takes a whole number that is not negative there. This is so for other values too."
+    assert says("{${apart(r#""required": [1, "a"]"#)}}", "{}") == "invalid\nThe file does not have \"a\", which the schema requires.\n? The file was not fully checked: .[\"x-part\"].required[0] in the schema is 1, and JSON Schema takes a string there."
+    assert says(r#"{"enum": []}"#, "1") == "invalid\nThe file is not allowed by the schema."
     // Nobody knows which names are the others
-    assert says(r#"{"properties": 1, "additionalProperties": false}"#, r#"{"a": 1}"#) == "unsure\n? /0 wants an object (#/properties)"
+    assert says("{${apart(r#""properties": 1, "additionalProperties": false"#)}}", r#"{"a": 1}"#) == "not checked\n? The file was not fully checked: .[\"x-part\"].properties in the schema is 1, and JSON Schema takes an object there."
 }
