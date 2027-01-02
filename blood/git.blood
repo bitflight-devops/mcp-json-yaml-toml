@@ -114,9 +114,10 @@ priv fn Run.shown(r: Run, why: str, said: str) -> str needs { std.sys.Process, s
     try {
         let used = std.text.from_utf8_lossy(r.git(["ls-remote", "--get-url", "--end-of-options", r.url.clone()], "")?).trim()
         if used.contains("?") || jyt.place.has_login(used) { return "$hidden a setting of Git puts a login or a query into the address. git ls-remote shows it" }
+        if !used.starts_with("http") { return why.clone() }
         let settings = [jyt.place.halves(s, "\n") for s in std.text.from_utf8_lossy(r.git(["config", "--list", "-z"], "")?).split("\0")]
         for v in r.env { settings.push(jyt.place.halves(v, "=")) }
-        for (name, address) in settings { if std.text.ascii_lower_str(name).ends_with("proxy") && shows_login(said, address) { return "$hidden a login for a proxy can be in it. In the address of the proxy, a login needs %2F for /, %3F for ?, and %23 for #" } }
+        for (name, address) in settings { if std.text.ascii_lower_str(name).ends_with("proxy") && shows_login(said, address) { return "$hidden a login for a proxy can be in it. In the address of the proxy, a login needs %40 for @, %2F for /, %3F for ?, and %23 for #" } }
         why.clone()
     } catch { Stopped { why: about, said: all, .. } => {
         // This is about the settings. An address can be the name of one
@@ -124,13 +125,13 @@ priv fn Run.shown(r: Run, why: str, said: str) -> str needs { std.sys.Process, s
     } }
 }
 
-/// Whether a text can hold the login in the address of a proxy, or a part of it. Git reads the address with curl, which
-/// ends the host at the first of three marks. So if one of them is in the login, what is before it counts as the host
+/// Whether a text can hold the login in the address of a proxy, or a part of it. Git ends a login at the first @, and the
+/// host at the first of the other marks. So if one of them is in the login, a part of the login counts as the host
 priv fn shows_login(said: str, proxy: str) -> bool {
     let (scheme, rest) = jyt.place.halves(proxy, "://")
     let all = if rest.is_empty() { scheme } else { rest }
     let login = all[0..std.text.rfind(all, "@") catch { std.NotFound { .. } => { return false } }].clone()
-    ["/", "?", "#"].any({ mark => login.contains(mark) }) || said.contains("$login@")
+    ["@", "/", "?", "#"].any({ mark => login.contains(mark) }) || said.contains("$login@")
 }
 
 priv fn Run.git(r: Run, args: Vec<str>, input: str) -> Vec<u8> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stopped } {
@@ -158,11 +159,13 @@ priv fn Run.git(r: Run, args: Vec<str>, input: str) -> Vec<u8> needs { std.sys.P
     std.sys.Fs.read(out) catch { std.sys.IoError { .. } => { fail Stopped { why: "what Git wrote cannot be read" } } }
 }
 
-/// If Git fails, its SSH can still run. What Git leaves behind over HTTP stays, because it can be the server for logins that
-/// `credential-cache` starts.
+/// If Git fails, its SSH can still run. What Git leaves behind in the end stays, as the server for logins that
+/// `credential-cache` starts, or the connection that SSH keeps open for the next one. So does what it leaves behind over
+/// HTTP if it fails
 priv fn Run.wait(r: Run, move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
     if !r.url.starts_with("ssh:") { return (move child).wait()? }
     let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(std.u64.MAX)
+    if waited is .Ok(.Some(.Code { code: 0 })) { return (move child).wait()? }
     (move child).abort()
     if waited? is .Some(exit) { exit } else { fail std.sys.io(.Other { code: std.os.EINTR }, "wait") }
 }

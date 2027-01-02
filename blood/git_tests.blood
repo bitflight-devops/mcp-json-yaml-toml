@@ -52,7 +52,7 @@ priv fn Bed.publish(b: Bed, name: str, files: Vec<(str, str)>, tag: str = "v1", 
     b.git(folder, ["rev-parse", "HEAD"])?
 }
 
-priv fn Bed.orders(b: Bed, schema: str = "order.json") -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+pub fn Bed.orders(b: Bed, schema: str = "order.json") -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
     put("${b.top}/p/x.json", "{}")?
     put("${b.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)?
     b.publish("orders", [(".schemas/catalog.json", catalog([(schema.clone(), "*.json")])), (".schemas/$schema", "{\"title\": \"one\"}"), ("settings", "{}")])?
@@ -277,7 +277,7 @@ priv fn Bed.serve(b: Bed, command: str) needs { std.sys.Fs } fails { std.sys.IoE
 
 priv const HANGS: str = "for i in `seq 600`; do echo >> alive; sleep 0.05; done"
 
-priv fn Bed.server_goes_on(b: Bed) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+pub fn Bed.server_goes_on(b: Bed) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let signs = std.sys.Fs.read("${b.top}/alive")?.len()
     assert signs > 0
     std.sys.Clock.sleep(std.time.millis(300))
@@ -492,32 +492,49 @@ test "the folder for temporary files can have any form, and a full one keeps not
     }
 }
 
+/// What Git says over HTTP. Without a program of its own for that, Git takes one from its settings
+priv fn Bed.says(b: Bed, message: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    put("${b.top}/says", "$message\n")?
+    let settings = "${b.top}/settings"
+    put(settings, "${std.sys.Fs.read_text(settings)?}[alias]\n\tremote-https = \"!cat '${b.top}/says' >&2; false\"\n")?
+}
+
 test "no part of a login for a proxy gets into an answer" {
-    // curl looks for the host before the first / or ? or #, and for the login only in there
     let refused = "Unsupported proxy 'https://me:hunter2@127.0.0.1:1', libcurl is built without the HTTPS-proxy support."
     let parts: Vec<(str, str, bool)> = [
         ("http://me:hunter2/x@127.0.0.1:1", "", true),
         ("me:hunter2?x@127.0.0.1:1", "", true),
         ("http://me:x@hunter2:y#z@127.0.0.1:1", "", true),
+        ("http://me:x@hunter 2@127.0.0.1:1", "", true),
         ("https://me:hunter2@127.0.0.1:1", refused.clone(), true),
         ("http://me:hunter2@127.0.0.1:1", "Could not resolve proxy: 127.0.0.1", false),
         ("http://127.0.0.1:1", refused.replace("me:hunter2@", ""), false),
     ]
-    for (proxy, ssh_says, hidden) in parts {
+    for (proxy, message, hidden) in parts {
         for by_setting in [false, true] {
             provide { std.sys.Host, std.tasks.PoolTasks } {
                 let bed = bed(if by_setting { "[http \"https://h2/\"]\n\tproxy = \"$proxy\"\n" } else { "" })?
                 defer bed.remove()
-                let scheme = if ssh_says.is_empty() { "https" } else { "ssh" }
-                put("${bed.top}/p/x.json", "{\"$$schema\": \"git+$scheme://h2/r.git#v1:a.json\"}")?
-                let more: Vec<(str, str)> = [("GIT_ALLOW_PROTOCOL", "https:ssh"), ("GIT_SSH_COMMAND", "echo \"$ssh_says\" >&2; false")]
+                put("${bed.top}/p/x.json", r#"{"$schema": "git+https://h2/r.git#v1:a.json"}"#)?
+                let more: Vec<(str, str)> = [("GIT_ALLOW_PROTOCOL", "https")]
+                if !message.is_empty() { bed.says(message)?; more.push(("GIT_EXEC_PATH", bed.top.clone())) }
                 if !by_setting { more.push(("https_proxy", proxy.clone())) }
                 provide { std.sys.Env.Fixed(bed.variables(more)) } {
                     let answers = bed.check()?.answers
-                    assert !answers.contains("hunter2") && answers.contains("a login for a proxy can be in it") == hidden && (hidden || answers.contains(ssh_says))
+                    assert !answers.contains("hunter") && answers.contains("a login for a proxy can be in it") == hidden && (hidden || answers.contains(message))
                 }
             }
         }
+    }
+}
+
+test "the reason of SSH is shown, whatever the proxy for HTTP is, because SSH does not use that" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+ssh://h2/r.git#v1:a.json"}"#)?
+        let more: Vec<(str, str)> = [("GIT_ALLOW_PROTOCOL", "ssh"), ("GIT_SSH_COMMAND", "echo no key >&2; false"), ("https_proxy", "http://me:a/b@127.0.0.1:1")]
+        provide { std.sys.Env.Fixed(bed.variables(more)) } { assert bed.check()?.answers.contains("no key; fatal: ") }
     }
 }
 

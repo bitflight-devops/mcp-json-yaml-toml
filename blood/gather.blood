@@ -46,11 +46,8 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move done)
     close(move watch)
-    if signal is .Some(s) {
-        // Git is gone now. If this program is still there after that, it goes on
-        let _ = jyt.system.raise(s)
-        return answers(subjects, reach, upto, until)
-    }
+    // Git is gone now
+    if signal is .Some(s) { jyt.system.end(s) }
     let out = [f.clone() for f in found if f is .Some(f)]
     if !(reach is .Everyone) { return out }
     supply.stay()
