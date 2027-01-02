@@ -142,6 +142,10 @@ def trusting_context(way: type[ssl.SSLContext]) -> ssl.SSLContext:
             if file.is_file():
                 context.load_verify_locations(file)
     context.load_verify_locations(certifi.where())
+    context.set_alpn_protocols(["http/1.1"])
+    # httpcore2, and httpcore below httpx, set it again for each connection. That frees the
+    # old list, which another thread can still be reading to connect (python/cpython#141012)
+    context.set_alpn_protocols = lambda alpn_protocols: None
     return context
 
 

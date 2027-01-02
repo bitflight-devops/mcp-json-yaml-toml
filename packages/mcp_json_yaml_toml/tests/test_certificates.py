@@ -7,15 +7,17 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from socketserver import ThreadingTCPServer
+from socketserver import BaseRequestHandler, ThreadingTCPServer
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -23,6 +25,7 @@ import certifi
 import httpx
 import pytest
 import trustme
+import truststore
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from cryptography.hazmat.primitives.hashes import SHA256
@@ -509,6 +512,58 @@ def test_schema_when_another_host_is_silent_then_does_not_wait_for_it(
             assert not silent.done()
         finally:
             end.set()
+
+
+@pytest.mark.parametrize("way", [ssl.SSLContext, truststore.SSLContext])
+def test_context_when_threads_share_it_then_each_connection_works(
+    company: trustme.CA,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    way: type[ssl.SSLContext],
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / CA_FILE))
+    shared = certificates.trusting_context(way)
+    of_server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    of_server.set_alpn_protocols(["http/1.1"])
+    # macOS refuses a certificate that is valid for years
+    soon = datetime.now(UTC) + timedelta(days=30)
+    company.issue_cert("127.0.0.1", not_after=soon).configure_cert(of_server)
+
+    class Connection(BaseRequestHandler):
+        def handle(self) -> None:
+            with contextlib.suppress(OSError):
+                of_server.wrap_socket(self.request, server_side=True).close()
+
+    class Server(ThreadingTCPServer):
+        # Each thread that connects can wait here. Python 3.11 keeps 5, and not 8
+        request_queue_size = 8
+
+    def connect() -> None:
+        while time.monotonic() < end:
+            with (
+                socket.create_connection(("127.0.0.1", port)) as line,
+                shared.wrap_socket(line, server_hostname="127.0.0.1") as inside,
+            ):
+                assert inside.selected_alpn_protocol() == "http/1.1"
+
+    def set_protocols() -> None:
+        while time.monotonic() < end:
+            shared.set_alpn_protocols(["http/1.1"])
+
+    with contextlib.ExitStack() as stack:
+        server = stack.enter_context(Server(("127.0.0.1", 0), Connection))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, args=[0.01]).start()
+        stack.callback(server.shutdown)
+        # A change does harm only at the wrong moment of a connection. Threads that
+        # change the context all the time, and take turns often, meet that moment
+        stack.callback(sys.setswitchinterval, sys.getswitchinterval())
+        sys.setswitchinterval(1e-5)
+        pool = stack.enter_context(ThreadPoolExecutor(9))
+        end = time.monotonic() + 1.3
+        calls = [pool.submit(call) for call in [set_protocols, *[connect] * 8]]
+        for call in calls:
+            call.result()
 
 
 @pytest.fixture
