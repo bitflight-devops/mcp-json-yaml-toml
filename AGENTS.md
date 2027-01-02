@@ -10,9 +10,10 @@
 
 - Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs.
 - Agents edit files with their own tools, and this server checks the result. It has no tool for edits.
+- A schema, public or the project's own, checks a data file in place of tests that an agent would write for it. An agent knows how to write one, and the server shows it how to connect one.
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
-- The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` links to a guide.
+- The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` and the prompt `convert_to_schema` link to a guide.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
 - In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
@@ -35,7 +36,8 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks: break the code on purpose and watch. It must also survive a rewrite of the inside, so test what a caller can see, in the way a caller asks for it. Give the code no parameter or field that only a test uses. A comment must say something the code does not.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
-- Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows.
+- Put the code for each operating system in a file of its own, behind an interface. The rest of the code asks the interface for what it needs, and never which system it runs on.
+- Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows. Before you merge a change to such behavior, start them for its branch with `gh workflow run platform.yml --ref <branch>`, and wait until both jobs pass.
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
 - Read input of unknown form, such as prose, a shell command, or a broken file, with something that knows the form: a parser, a library, or a command. If nothing does, leave it to the agent. A regex suits only text whose form you know.
 - A message to an agent states only what the server saw, and no conclusion from it: after a failed download, nobody knows that the saved copy is out of date. It names each option with its steps. The agent chooses. Give advice only on what the server controls.

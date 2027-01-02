@@ -78,10 +78,13 @@ ON_THIS_COMPUTER = (
     "name a file of its own repository, with a path"
 )
 COULD_NOT_KEEP = "this computer could not fetch or keep it"
+ASKS_AGAIN = (
+    "(a running server asks again in the first check after it gets data_schema "
+    'action="refresh", or after a minute)'
+)
 TOOK_TOO_LONG = (
-    "the Git server took too long. For a first copy, validate and the command check wait "
-    "30 seconds, and a check after an edit 8. For a minute, only a check that waits longer "
-    "tries again"
+    f"the Git server took too long {ASKS_AGAIN}. If only an outline or a check after an "
+    "edit was too slow, validate asks again at once"
 )
 
 # A release arrives within this time. A refresh takes about a second
@@ -606,7 +609,8 @@ class GitFiles:
     def unless_failed(self, name: str, get: Callable[[], T], deadline: float) -> T:
         """Fetch something, or raise the same problem again if that failed just now."""
         now = time.monotonic()
-        failure = self.failures.get(name)
+        failures = self.failures
+        failure = failures.get(name)
         if (
             failure
             and now - failure.at < RETRY_SECONDS
@@ -616,12 +620,12 @@ class GitFiles:
         try:
             return get()
         except OutOfTimeError as e:
-            self.failures[name] = Failure(time.monotonic(), str(e), 2 * e.seconds)
+            failures[name] = Failure(time.monotonic(), str(e), 2 * e.seconds)
             raise
         except (OSError, UnusableSchemaError) as e:
             why = f"{COULD_NOT_KEEP}: {e}" if isinstance(e, OSError) else e
-            problem = f"{why} (a running server tries again a minute after a failure)"
-            self.failures[name] = Failure(time.monotonic(), problem, math.inf)
+            problem = f"{why} {ASKS_AGAIN}"
+            failures[name] = Failure(time.monotonic(), problem, math.inf)
             raise UnusableSchemaError(problem) from e
 
 
@@ -1297,6 +1301,7 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 
 __all__ = [
+    "ASKS_AGAIN",
     "FETCH_SECONDS",
     "IS_A_LINK",
     "NOT_IN_COMMIT",

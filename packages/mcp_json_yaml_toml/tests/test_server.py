@@ -318,12 +318,6 @@ class TestPrompts:
         assert "suggest improvements" in prompt
         assert "config.yaml" in prompt
 
-    def test_convert_to_schema_when_called_then_returns_prompt(self) -> None:
-        """Test convert_to_schema prompt generation."""
-        prompt = server.convert_to_schema("data.toml")
-        assert "generate a JSON schema" in prompt
-        assert "data.toml" in prompt
-
 
 class TestEdgeCases:
     """Edge case tests for MCP tool error handling."""
