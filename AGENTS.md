@@ -10,7 +10,7 @@
 
 - Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs.
 - Agents edit files with their own tools, and this server checks the result. It has no tool for edits.
-- A schema, public or the project's own, checks a data file in place of tests that an agent would write for it. An agent knows how to write a schema, so the server only links to a guide for that, and tells it how to connect one.
+- A schema, public or the project's own, checks a data file in place of tests that an agent would write for it. An agent knows how to write one, and the server shows it how to connect one.
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
 - The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` links to a guide.
