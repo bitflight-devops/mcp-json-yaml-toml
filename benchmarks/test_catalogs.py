@@ -10,11 +10,12 @@ the numbers. The web host and the Git host run on the same computer, so their wo
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import pytest
 
 from mcp_json_yaml_toml import downloads
+from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.schemas import git_files
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.test_git_files import (
@@ -26,7 +27,7 @@ from mcp_json_yaml_toml.tests.test_git_files import (
     start_manager,
     validate,
 )
-from mcp_json_yaml_toml.tests.test_linked_schemas import start_server
+from mcp_json_yaml_toml.tests.test_linked_schemas import start_web_host
 from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.tests.test_linked_schemas import SchemaServer
 
 
-def build_catalog(order: str) -> dict[str, Any]:
+def build_shop_catalog(order: str) -> dict[str, Any]:
     """Build a catalog with 100 entries. The last one is for the file of the shop.
 
     Args:
@@ -52,12 +53,24 @@ def build_catalog(order: str) -> dict[str, Any]:
     return {"schemas": [*others, entry("Order", order, "data/orders/*")]}
 
 
-class AddedCatalog:
-    """A catalog on the web that the user added. Its host does not have it at first.
+class Catalog(Protocol):
+    """A catalog that the shop uses. Its host does not have it at first.
 
     Attributes:
         refusal: The part of the host's answer that a check repeats then.
     """
+
+    refusal: str
+
+    def publish(self) -> str:
+        """Let the host have the catalog, and return the address of the shop's schema."""
+
+    def times_asked(self) -> int:
+        """Count the requests that the host got."""
+
+
+class AddedCatalog:
+    """A catalog on the web that the user added."""
 
     refusal = "HTTP 404"
 
@@ -69,7 +82,7 @@ class AddedCatalog:
     def publish(self) -> str:
         """Let the host have the catalog, and return the address of the shop's schema."""
         order = self.web.address("/order.json")
-        self.web.schemas["/catalog.json"] = build_catalog(order)
+        self.web.schemas["/catalog.json"] = build_shop_catalog(order)
         self.web.schemas["/order.json"] = {"properties": {"id": {"type": "string"}}}
         return order
 
@@ -79,11 +92,7 @@ class AddedCatalog:
 
 
 class SharedCatalog:
-    """A catalog in Git that the shop extends. Its host does not have the tag at first.
-
-    Attributes:
-        refusal: The part of the host's answer that a check repeats then.
-    """
+    """A catalog in Git that the shop extends. What its host does not have is the tag."""
 
     refusal = "couldn't find remote ref v9"
 
@@ -95,7 +104,7 @@ class SharedCatalog:
 
     def publish(self) -> str:
         """Let the host have the tag, and return the address of the shop's schema."""
-        catalog = build_catalog("../contracts/order.schema.json")
+        catalog = build_shop_catalog("../contracts/order.schema.json")
         files = {".schemas/catalog.json": json.dumps(catalog)}
         commit = self.host.publish("orders", files, "v9")
         return f"git+{HOST}/orders.git#{commit}:contracts/order.schema.json"
@@ -109,7 +118,9 @@ class SharedCatalog:
 def nothing_saved(
     tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Start a server with nothing saved, whatever this computer has."""
+    """Start a server that has nothing saved, and whose time limits keep the numbers stable."""
+    for name in REPOSITORY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
     start_manager(tmp_path, mocker)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("no_proxy", "*")
@@ -131,23 +142,23 @@ def shop(tmp_path: Path) -> Path:
     return shop
 
 
-@pytest.fixture(params=["web", "git"])
+@pytest.fixture(params=["added-web", "shared-git"])
 def catalog(
     request: pytest.FixtureRequest,
     shop: Path,
     tmp_path: Path,
     mocker: MockerFixture,
     monkeypatch: pytest.MonkeyPatch,
-) -> Generator[AddedCatalog | SharedCatalog]:
+) -> Generator[Catalog]:
     """Let the shop use a catalog, and start a host for it.
 
     Yields:
         The catalog. No check has asked for it yet.
     """
-    if request.param == "git":
+    if request.param == "shared-git":
         yield SharedCatalog(start_host(tmp_path, monkeypatch), shop)
         return
-    with start_server() as web:
+    with start_web_host() as web:
         added = AddedCatalog(web)
         # The server asked the host when the catalog was added, and a check can repeat that
         # answer without the catalog. A server that starts now has to ask for itself
@@ -156,7 +167,7 @@ def catalog(
 
 
 def test_check_with_saved_catalog(
-    benchmark: BenchmarkFixture, shop: Path, catalog: AddedCatalog | SharedCatalog
+    benchmark: BenchmarkFixture, shop: Path, catalog: Catalog
 ) -> None:
     """Check a file when the catalog and the schema that it names are saved."""
     schema = catalog.publish()
@@ -171,7 +182,7 @@ def test_check_with_saved_catalog(
 
 
 def test_check_after_catalog_failed(
-    benchmark: BenchmarkFixture, shop: Path, catalog: AddedCatalog | SharedCatalog
+    benchmark: BenchmarkFixture, shop: Path, catalog: Catalog
 ) -> None:
     """Check a file less than a minute after its catalog failed, without a new request."""
     validate(shop)
@@ -184,7 +195,7 @@ def test_check_after_catalog_failed(
 
 
 def test_first_check_after_refresh_when_catalog_fails_again(
-    benchmark: BenchmarkFixture, shop: Path, catalog: AddedCatalog | SharedCatalog
+    benchmark: BenchmarkFixture, shop: Path, catalog: Catalog
 ) -> None:
     """Check a file when a refresh lets the server ask for its failed catalog again.
 

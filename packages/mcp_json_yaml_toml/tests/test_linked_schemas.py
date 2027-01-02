@@ -56,7 +56,7 @@ class SchemaAnswer(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def start_server() -> Generator[SchemaServer]:
+def start_web_host() -> Generator[SchemaServer]:
     with SchemaServer() as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -69,7 +69,7 @@ def start_server() -> Generator[SchemaServer]:
 def server(monkeypatch: pytest.MonkeyPatch) -> Generator[SchemaServer]:
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
-    with start_server() as server:
+    with start_web_host() as server:
         yield server
 
 
