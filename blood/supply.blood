@@ -131,7 +131,9 @@ priv fn beside(commit: jyt.commit.Commit, paths: Vec<str>, files: Vec<Result<str
             .Ok(file) => jyt.beside.said(file),
             .Err(why) => { if commit.at(paths[i]) is .File { return .Err(why.clone()) }; .Err(why.clone()) },
         }
-        out.push(.{ name: jyt.place.decoded(paths[i].split("/")[paths[i].split("/").len() - 1]), says, owner: "" })
+        // At the top, no slash is between the commit and the name
+        let parts = paths[i][commit.top.len()..paths[i].len()].clone().split("/")
+        out.push(.{ name: jyt.place.decoded(parts[parts.len() - 1]), says, owner: "" })
     }
     .Ok(.{ shared: false, files: out })
 }

@@ -601,6 +601,19 @@ test "two processes that start at once give one answer" {
     }
 }
 
+test "a file beside a catalog at the top of a repository can have the address" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", "{}")?
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/r.git#v1:list.json"]}"#)?
+        bed.publish("r", [("list.json", catalog([("https://w/s.json", "*.json")])), ("s.json", r#"{"$id": "https://w/s.json"}"#)])?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            assert text_of(bed.check()?) == r#"{"$id": "https://w/s.json"}"#
+        }
+    }
+}
+
 test "the side file of a repository leads to another one, and the file beside the catalog there has the address" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
