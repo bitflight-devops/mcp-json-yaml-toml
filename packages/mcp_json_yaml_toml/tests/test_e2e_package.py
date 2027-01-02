@@ -347,12 +347,21 @@ def test_package_when_a_copy_no_longer_answers_then_has_the_program_of_the_proje
     git(tmp_path, "clone", "-q", "--mirror", project.as_uri(), str(copy))
     source = clone(copy, "v7.9.0")
     copy.rename(tmp_path / "moved")
+
+    assert built_program(project, source) == STARTS[system]
+
+
+def test_package_when_it_is_built_then_leaves_no_folder_that_names_the_repository(
+    project: Path, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
     temporary = tmp_path / "temporary"
     temporary.mkdir()
 
     places = dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary))
-    assert built_program(project, source, **places) == STARTS[system]
-    # The address of the copy was there, which can hold a login
+    assert build(project, clone(project, "v7.9.0"), **places).returncode == 0
+
+    # The address of a repository can hold a login
     assert not any(temporary.iterdir())
 
 
@@ -490,8 +499,9 @@ def test_package_when_nothing_answers_then_the_build_stops_and_names_the_way_out
     assert result.returncode != 0
     assert f"'{project.as_posix()}' does not appear to be a git" in result.stderr
     assert "HATCH_BUILD_NO_HOOKS=true" in result.stderr
-    # uv and the runners keep that package, also when the program can be had again
-    assert "uv cache clean" in result.stderr
+    # Each keeps that package, also when the program can be had again
+    for command in ("uv cache clean", "prek clean", "pre-commit clean"):
+        assert command in result.stderr
     assert built_program(project, source, HATCH_BUILD_NO_HOOKS="true") is None
 
 

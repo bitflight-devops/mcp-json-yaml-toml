@@ -127,8 +127,8 @@ def find_kept(source: Path) -> Path | None:
             if address == PROJECT:
                 raise SystemExit(
                     f"The build could not get jyt-core for this commit from {PROJECT}. Without it, "
-                    "the package reads no file. HATCH_BUILD_NO_HOOKS=true builds that package, which "
-                    "stays until `uv cache clean`, `prek clean`, or `pre-commit clean`."
+                    "the package reads no file. HATCH_BUILD_NO_HOOKS=true builds that package. uv keeps it "
+                    "until `uv cache clean`, prek until `prek clean`, and pre-commit until `pre-commit clean`."
                 ) from error
     return None
 
