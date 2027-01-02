@@ -92,44 +92,44 @@ priv fn fits(mut r: Run, s: jyt.rules.Schema, move nodes: Vec<Held>, at: u64, ty
 pub fn Run.allowed_by(mut r: Run, s: jyt.rules.Schema, h: Held, at: u64, name: bool = false) -> Allowed { fits(mut r, s, [h.clone()], at, if name { jyt.rules.STRING } else { ALL_TYPES }) }
 
 /// What may stand at `at`, which is the value that `a` is about or one in it. `forms` are as in `Fault`
-pub fn Run.allowed_at(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, at: u64, forms: [(u64, Held)]) -> Allowed {
-    let stops = r.way(t, a.at, at).numbers()
+pub fn Run.allowed_at(mut r: Run, c: Case, a: Allowed, at: u64, forms: [(u64, Held)]) -> Allowed {
+    let stops = r.way(c.tape, a.at, at).numbers()
     let nodes = a.nodes.clone()
     for i in 0..stops.len() {
         let (row, number) = stops[i]
         if i > 0 {
             let around = stops[i - 1].0
-            nodes = below(mut r, s, together(mut r, s, t, nodes, around), t.rows[around].type is .Object, t.key(row), number)
+            nodes = below(mut r, c.schema, together(mut r, c, nodes, around), c.tape.rows[around].type is .Object, c.tape.key(row), number)
         }
         for (of, h) in forms { if of == row { work(mut r, 1 + (nodes.len() + h.scope.len()) / 8); if !nodes.contains(h) { nodes.push(h.clone()) } } }
     }
-    if at == a.at { fits(mut r, s, move nodes, at, a.types, a.around.clone()) } else { fits(mut r, s, move nodes, at, ALL_TYPES) }
+    if at == a.at { fits(mut r, c.schema, move nodes, at, a.types, a.around.clone()) } else { fits(mut r, c.schema, move nodes, at, ALL_TYPES) }
 }
 
 /// What may be a name of the object that `a` is about
-pub fn Run.allowed_names(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, at: u64) -> Allowed {
+pub fn Run.allowed_names(mut r: Run, c: Case, a: Allowed, at: u64) -> Allowed {
     let nodes: Vec<Held> = []
-    let around = together(mut r, s, t, a.nodes, a.at)
-    for h in around { for step in s.steps_of(h.node) { work(mut r, 1); if step.rule is .Names(names) { nodes.push(h.to(mut r, s, names)) } } }
-    fits(mut r, s, move nodes, at, jyt.rules.STRING, move around)
+    let around = together(mut r, c, a.nodes, a.at)
+    for h in around { for step in c.schema.steps_of(h.node) { work(mut r, 1); if step.rule is .Names(names) { nodes.push(h.to(mut r, c.schema, names)) } } }
+    fits(mut r, c.schema, move nodes, at, jyt.rules.STRING, move around)
 }
 
 /// What may stand behind a name of the object that `a` is about, which the object does not have
-pub fn Run.allowed_behind(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, name: [u8]) -> Allowed {
-    let nodes = below(mut r, s, together(mut r, s, t, a.nodes, a.at), true, name, 0)
-    fits(mut r, s, move nodes, a.at, ALL_TYPES)
+pub fn Run.allowed_behind(mut r: Run, c: Case, a: Allowed, name: [u8]) -> Allowed {
+    let nodes = below(mut r, c.schema, together(mut r, c, a.nodes, a.at), true, name, 0)
+    fits(mut r, c.schema, move nodes, a.at, ALL_TYPES)
 }
 
 /// The rows of names, or of patterns for names, in an object of the schema that the object which `a` is about may
 /// have. No more than `most` are read, and `more` says that some were left
-pub fn Run.usable(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: Allowed, place: jyt.rules.Place, by_pattern: bool, most: u64, mut more: bool) -> Vec<u64> {
-    let names = r.allowed_names(s, t, a, a.at)
-    let own = s.tape_of(place)
+pub fn Run.usable(mut r: Run, c: Case, a: Allowed, place: jyt.rules.Place, by_pattern: bool, most: u64, mut more: bool) -> Vec<u64> {
+    let names = r.allowed_names(c, a, a.at)
+    let own = c.schema.tape_of(place)
     let out: Vec<u64> = []
     let i = place.row.to_u64() + 1
     for _ in 0..most {
         if i >= own.after(place.row.to_u64()) || !r.spend(reading(own.key(i))) { break }
-        if !std.bytes.eq(own.value(i), "false") && (by_pattern || takes_name(mut r, s, names, own.key(i))) { out.push(i) }
+        if !std.bytes.eq(own.value(i), "false") && (by_pattern || takes_name(mut r, c.schema, names, own.key(i))) { out.push(i) }
         i = own.after(i)
     }
     if i < own.after(place.row.to_u64()) { more = true }
@@ -141,7 +141,7 @@ pub fn Run.takes(mut r: Run, s: jyt.rules.Schema, a: Allowed, place: jyt.rules.P
     let own = s.tape_of(place)
     let row = place.row.to_u64()
     let room = ""
-    if a.around.is_empty() { takes_row(mut r, s, a, own, row) } else { takes_name(mut r, s, a, jyt.same.plain(own.value(row), mut room)) }
+    if a.around.is_empty() { takes_row(mut r, .{ schema: s, tape: own }, a, row) } else { takes_name(mut r, s, a, jyt.same.plain(own.value(row), mut room)) }
 }
 
 priv fn takes_name(mut r: Run, s: jyt.rules.Schema, a: Allowed, name: [u8]) -> bool {
@@ -149,14 +149,14 @@ priv fn takes_name(mut r: Run, s: jyt.rules.Schema, a: Allowed, name: [u8]) -> b
     work(mut r, 4)
     let t = jyt.tape.Tape.new()
     t.simple(.String, "", name, 0)
-    takes_row(mut r, s, a, t, 0)
+    takes_row(mut r, .{ schema: s, tape: t }, a, 0)
 }
 
-priv fn takes_row(mut r: Run, s: jyt.rules.Schema, a: Allowed, t: jyt.tape.Tape, row: u64) -> bool {
+priv fn takes_row(mut r: Run, c: Case, a: Allowed, row: u64) -> bool {
     // Rows of another table would be taken for rows of this one
     let known = std.mem.take(mut r.known)
     let simple = std.mem.replace(mut r.known_simple, false)
-    let out = for h in a.nodes { r.scope = h.scope.clone(); if walk(mut r, s, t, .Ask, h.node, row) is .Breaks { break false } } else { true }
+    let out = for h in a.nodes { r.scope = h.scope.clone(); if walk(mut r, c, .Ask, h.node, row) is .Breaks { break false } } else { true }
     r.scope.clear()
     r.known = move known
     r.known_simple = simple
@@ -164,25 +164,25 @@ priv fn takes_row(mut r: Run, s: jyt.rules.Schema, a: Allowed, t: jyt.tape.Tape,
 }
 
 /// These schemas, and all that hold with them for the value at `at`
-priv fn together(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, nodes: Vec<Held>, at: u64) -> Vec<Held> {
+priv fn together(mut r: Run, c: Case, nodes: Vec<Held>, at: u64) -> Vec<Held> {
     let out: Set<Held> = Set.new()
     for h in nodes { work(mut r, 1 + h.scope.len() / 8); let _ = out.insert(h.clone()) }
     let i: u64 = 0
     while i < out.len() && out.len() < MOST_THERE && r.left > 0 {
         let h = out.items_view()[i].clone()
-        let node = s.node_of(h.node)
-        for step in s.steps_of(h.node) {
+        let node = c.schema.node_of(h.node)
+        for step in c.schema.steps_of(h.node) {
             work(mut r, 1)
             match step.rule {
-                .Link(n) => { let _ = out.insert(h.to(mut r, s, n)) },
-                .Dynamic { node: n, name } => { let _ = out.insert(h.by_scope(mut r, s, n, name)) },
-                .All { from, until } => { for k in from..until { let _ = out.insert(h.to(mut r, s, s.lists[k.to_u64()])) } },
-                .When(n) => { if t.rows[at].type is .Object && find(mut r, t, at, s.tape_of(node.place).key(step.row.to_u64())).is_some() { let _ = out.insert(h.to(mut r, s, n)) } },
+                .Link(n) => { let _ = out.insert(h.to(mut r, c.schema, n)) },
+                .Dynamic { node: n, name } => { let _ = out.insert(h.by_scope(mut r, c.schema, n, name)) },
+                .All { from, until } => { for k in from..until { let _ = out.insert(h.to(mut r, c.schema, c.schema.lists[k.to_u64()])) } },
+                .When(n) => { if c.tape.rows[at].type is .Object && find(mut r, c.tape, at, c.schema.tape_of(node.place).key(step.row.to_u64())).is_some() { let _ = out.insert(h.to(mut r, c.schema, n)) } },
                 .If { condition, then, other } => {
-                    r.scope = h.to(mut r, s, condition).scope
-                    let n = match walk(mut r, s, t, .Ask, condition, at) { .Fits => then, .Breaks => other, .Unsure => NONE }
+                    r.scope = h.to(mut r, c.schema, condition).scope
+                    let n = match walk(mut r, c, .Ask, condition, at) { .Fits => then, .Breaks => other, .Unsure => NONE }
                     r.scope.clear()
-                    if n != NONE { let _ = out.insert(h.to(mut r, s, n)) }
+                    if n != NONE { let _ = out.insert(h.to(mut r, c.schema, n)) }
                 },
                 _ => {},
             }

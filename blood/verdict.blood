@@ -205,12 +205,13 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
 /// Check one value.
 priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.words.Part, tells: bool) {
     let (faults, doubts) = (c.run.found.faults.len(), c.run.found.doubts.len())
-    match c.run.whole(c.schema, t, at) { .Fits => { return }, .Unsure => { seen.open_parts += 1 }, .Breaks => { seen.broken_parts += 1 } }
+    let case = jyt.check.Case { schema: c.schema, tape: t }
+    match c.run.whole(case, at) { .Fits => { return }, .Unsure => { seen.open_parts += 1 }, .Breaks => { seen.broken_parts += 1 } }
     if !tells { return }
     let new = c.run.found.faults[faults..].to_vec()
-    if !new.is_empty() { jyt.words.of_faults(mut seen.faults, mut c.run, c.schema, t, at, part, new[0..], faults) }
+    if !new.is_empty() { jyt.words.of_faults(mut seen.faults, mut c.run, case, at, part, new[0..], faults) }
     for d in c.run.found.doubts[doubts..].to_vec() {
-        let said = jyt.words.of_doubt(mut c.run, c.schema, t, at, part, d)
+        let said = jyt.words.of_doubt(mut c.run, case, at, part, d)
         let known = for j in 0..seen.open.len() { if seen.open[j].said.why == said.why { if seen.open[j].said.link == said.link { seen.open[j].values = true } else { seen.open[j].links = true }; break true } } else { false }
         if !known { seen.open.push(Open { said, values: false, links: false }) }
     }
@@ -312,10 +313,11 @@ priv fn misfits(t: jyt.tape.Tape, version: str) -> Vec<str> {
     let .Some(text) = jyt.metaschemas.text(address) else { return [] }
     let rules = jyt.rules.prepare([jyt.rules.Document { address, given: .Tape(jyt.json.read(text) ?? jyt.tape.Tape.new()) }]) catch { jyt.rules.Needed { .. } => { return [] } }
     let run = jyt.check.Run.new(rules)
-    if !(run.whole(rules, t, 0) is .Breaks) { return [] }
+    let case = jyt.check.Case { schema: rules, tape: t }
+    if !(run.whole(case, 0) is .Breaks) { return [] }
     let seen = Seen.new()
     let faults = run.found.faults.clone()
-    jyt.words.of_faults(mut seen.faults, mut run, rules, t, 0, .Schema, faults[0..], 0)
+    jyt.words.of_faults(mut seen.faults, mut run, case, 0, .Schema, faults[0..], 0)
     faults_of(seen, run.found, MOST_TEXT)
 }
 

@@ -152,45 +152,45 @@ priv fn about(t: jyt.tape.Tape, at: u64) -> u64 { if t.rows[at].type.holds() { i
 /// positions in lists, with the same name or value. Where the rule stands does not count: a change elsewhere in
 /// an object can make another form the closest one, and the fault is still the same for the reader.
 @overflow(wrap)
-priv fn identity(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault, likeness: u64) -> u64 {
-    let own = s.tape_of(f.place)
+priv fn identity(c: Case, f: Fault, likeness: u64) -> u64 {
+    let own = c.schema.tape_of(f.place)
     let rule = f.place.row.to_u64()
     let at = f.at
     let detail = match f.broken {
         // The path has the name
         .Unknown { .. } | .Name(_) => 0,
-        .Never => if t.key(at).len > 0 { 0 } else { about(t, at) },
+        .Never => if c.tape.key(at).len > 0 { 0 } else { about(c.tape, at) },
         .Missing(name) | .Needs(name) => own.hash(name.to_u64()),
-        .Values { missing: .Some(name), .. } => std.hash.xxh64(s.tape_of(name).key(name.row.to_u64()), 2),
-        .Const | .Enum | .Twice(_) | .Values { .. } => t.hash(at),
-        .Type(bits) => joined(bits.to_u64(), about(t, at)),
-        .MinItems | .MaxItems | .MinMembers(_) | .MaxMembers => joined(own.hash(rule), size(t, at)),
+        .Values { missing: .Some(name), .. } => std.hash.xxh64(c.schema.tape_of(name).key(name.row.to_u64()), 2),
+        .Const | .Enum | .Twice(_) | .Values { .. } => c.tape.hash(at),
+        .Type(bits) => joined(bits.to_u64(), about(c.tape, at)),
+        .MinItems | .MaxItems | .MinMembers(_) | .MaxMembers => joined(own.hash(rule), size(c.tape, at)),
         .Contains { found, .. } => found,
-        .Several { forms, .. } => { let h = about(t, at); for i in forms { h = joined(h, i.to_u64()) }; h },
+        .Several { forms, .. } => { let h = about(c.tape, at); for i in forms { h = joined(h, i.to_u64()) }; h },
         .NoForm { forms, .. } => {
-            let h = about(t, at)
+            let h = about(c.tape, at)
             for form in forms { for g in form.faults { h = joined(h, g.id + g.times) } }
             h
         },
-        .Not(_) | .Hidden { .. } => about(t, at),
-        .Minimum | .Above | .Maximum | .Below | .Multiple | .MinLength | .MaxLength | .Pattern => joined(own.hash(rule), about(t, at)),
+        .Not(_) | .Hidden { .. } => about(c.tape, at),
+        .Minimum | .Above | .Maximum | .Below | .Multiple | .MinLength | .MaxLength | .Pattern => joined(own.hash(rule), about(c.tape, at)),
     }
     joined(joined(std.hash.xxh64(own.key(rule), 3), likeness), detail)
 }
 
 @overflow(wrap)
-priv fn add_fault(mut f: Found, s: jyt.rules.Schema, t: jyt.tape.Tape, move fault: Fault) {
-    let detail = match fault.broken { .Never | .Unknown { .. } | .Name(_) => std.hash.xxh64(t.key(fault.at), 1), .Missing(name) | .Needs(name) => name.to_u64(), _ => 0 }
+priv fn add_fault(mut f: Found, c: Case, move fault: Fault) {
+    let detail = match fault.broken { .Never | .Unknown { .. } | .Name(_) => std.hash.xxh64(c.tape.key(fault.at), 1), .Missing(name) | .Needs(name) => name.to_u64(), _ => 0 }
     let kind = joined(kind_of_place(fault.place), detail)
     let here = joined(kind, fault.at)
     f.said += 1
     if f.told.contains(here) { return }
     remember(mut f.told, here, .Breaks)
-    f.way.go(t, fault.at)
-    fault.id = identity(s, t, fault, f.way.likeness())
+    f.way.go(c.tape, fault.at)
+    fault.id = identity(c, fault, f.way.likeness())
     f.sum += jyt.tape.mix(fault.id, 1)
-    let item = f.way.item(t)
-    if !f.since.tells(fault.id, if !f.since.compares() || t.after(item) - item > MOST_COMPARED { 0 } else { t.hash(item) }, jyt.tape.mix(f.number, f.way.place())) { return }
+    let item = f.way.item(c.tape)
+    if !f.since.tells(fault.id, if !f.since.compares() || c.tape.after(item) - item > MOST_COMPARED { 0 } else { c.tape.hash(item) }, jyt.tape.mix(f.number, f.way.place())) { return }
     let rule = joined(kind_of_place(fault.place), 0)
     let is_new = !f.kinds.contains(rule)
     match room(mut f, kind, f.faults.len(), if is_new { 2 * f.most } else { f.most }) {

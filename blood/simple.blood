@@ -103,42 +103,42 @@ pub fn count(mut r: Run, t: jyt.tape.Tape, at: u64) -> u64 {
 }
 
 @inline(never)
-priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64) -> Answer {
-    let type = t.rows[at].type
+priv fn simple(mut r: Run, c: Case, rule: jyt.rules.Rule, place: jyt.rules.Place, at: u64) -> Answer {
+    let type = c.tape.rows[at].type
     let (kept, broken): (bool, Broken) = match rule {
         .Never => (false, .Never),
-        .Undecided(k) => { return skipped(mut r, t, at, place, s.whys[k.to_u64()]) },
+        .Undecided(k) => { return skipped(mut r, c.tape, at, place, c.schema.whys[k.to_u64()]) },
         .Type(types) => {
-            let kept = types & type_of(t, at) != 0
+            let kept = types & type_of(c.tape, at) != 0
             if !kept && type is .Number && types & jyt.rules.INTEGER != 0 {
-                let .Some(whole) = is_whole(t.value(at)) else { return doubt(mut r, t, at, place, .Number) }
-                kept = whole && (types & jyt.rules.AS_WRITTEN == 0 || is_written_whole(t.value(at)))
+                let .Some(whole) = is_whole(c.tape.value(at)) else { return doubt(mut r, c.tape, at, place, .Number) }
+                kept = whole && (types & jyt.rules.AS_WRITTEN == 0 || is_written_whole(c.tape.value(at)))
             }
             (kept, .Type(types))
         },
         .Const | .Enum => {
             let list = rule is .Enum
-            let own = s.tape_of(place)
-            let .Some(kept) = is_one_of(mut r, own, place, list, t, at) else {
-                if unclear(t, at) is .Some((row, why)) { return doubt(mut r, t, row, place, move why) }
+            let own = c.schema.tape_of(place)
+            let .Some(kept) = is_one_of(mut r, own, place, list, c.tape, at) else {
+                if unclear(c.tape, at) is .Some((row, why)) { return doubt(mut r, c.tape, row, place, move why) }
                 let (row, _) = unclear(own, place.row.to_u64()) ?? (place.row.to_u64(), .Number)
-                return doubt(mut r, t, at, place, .Unlike(row.to_u32()))
+                return doubt(mut r, c.tape, at, place, .Unlike(row.to_u32()))
             }
-            if r.mode is .Weigh { note_own(mut r, s, t, place, list, at, kept) }
+            if r.mode is .Weigh { note_own(mut r, c, place, list, at, kept) }
             (kept, if list { .Enum } else { .Const })
         },
         .Minimum(k) | .Above(k) | .Maximum(k) | .Below(k) | .Multiple(k) => {
             if !(type is .Number) { return .Fits }
-            work(mut r, t.value(at).len / BYTES_IN_ONE)
-            let .Some(n) = jyt.number.read(t.value(at)) else { return doubt(mut r, t, at, place, .Number) }
-            let limit = s.numbers[k.to_u64()]
+            work(mut r, c.tape.value(at).len / BYTES_IN_ONE)
+            let .Some(n) = jyt.number.read(c.tape.value(at)) else { return doubt(mut r, c.tape, at, place, .Number) }
+            let limit = c.schema.numbers[k.to_u64()]
             match rule {
                 .Minimum(_) => (!(n.compare(limit) is .Less), .Minimum),
                 .Above(_) => (n.compare(limit) is .Greater, .Above),
                 .Maximum(_) => (!(n.compare(limit) is .Greater), .Maximum),
                 .Below(_) => (n.compare(limit) is .Less, .Below),
                 _ => {
-                    let .Some(kept) = n.multiple_of(limit) else { return doubt(mut r, t, at, place, .Divisor) }
+                    let .Some(kept) = n.multiple_of(limit) else { return doubt(mut r, c.tape, at, place, .Divisor) }
                     (kept, .Multiple)
                 },
             }
@@ -146,46 +146,46 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
         .MinLength(k) | .MaxLength(k) => {
             if !(type is .String) { return .Fits }
             let room = ""
-            work(mut r, t.value(at).len / BYTES_IN_ONE)
-            let n = characters(jyt.same.plain(t.value(at), mut room))
+            work(mut r, c.tape.value(at).len / BYTES_IN_ONE)
+            let n = characters(jyt.same.plain(c.tape.value(at), mut room))
             if rule is .MinLength(_) { (n >= k.to_u64(), .MinLength) } else { (n <= k.to_u64(), .MaxLength) }
         },
         .Pattern(k) => {
             if !(type is .String) { return .Fits }
             let room = ""
-            work(mut r, t.value(at).len / BYTES_IN_ONE)
-            let kept = finds(mut r, s, k, jyt.same.plain(t.value(at), mut room)) catch { problem => { return doubt(mut r, t, at, place, .Pattern { pattern: s.patterns[k.to_u64()].clone(), problem }) } }
+            work(mut r, c.tape.value(at).len / BYTES_IN_ONE)
+            let kept = finds(mut r, c.schema, k, jyt.same.plain(c.tape.value(at), mut room)) catch { problem => { return doubt(mut r, c.tape, at, place, .Pattern { pattern: c.schema.patterns[k.to_u64()].clone(), problem }) } }
             (kept, .Pattern)
         },
         .MinItems(k) | .MaxItems(k) => {
             if !(type is .List) { return .Fits }
-            let n = count(mut r, t, at)
+            let n = count(mut r, c.tape, at)
             if rule is .MinItems(_) { (n >= k.to_u64(), .MinItems) } else { (n <= k.to_u64(), .MaxItems) }
         },
         .MinMembers(k) | .MaxMembers(k) => {
             if !(type is .Object) { return .Fits }
-            let n = count(mut r, t, at)
+            let n = count(mut r, c.tape, at)
             if rule is .MinMembers(_) { (n >= k.to_u64(), .MinMembers(k)) } else { (n <= k.to_u64(), .MaxMembers) }
         },
         .Unique => {
             if !(type is .List) { return .Fits }
-            work(mut r, 2 * weight(t, at))
-            if r.left == 0 { return skipped(mut r, t, at, place, .Long) }
-            match jyt.same.repeats(t, at, mut r.left) {
+            work(mut r, 2 * weight(c.tape, at))
+            if r.left == 0 { return skipped(mut r, c.tape, at, place, .Long) }
+            match jyt.same.repeats(c.tape, at, mut r.left) {
                 .Never => { return .Fits },
-                .Twice { first, second } => { return fault(mut r, s, t, second, place, .Twice(first)) },
-                .Unclear(_) if r.left == 0 => { return skipped(mut r, t, at, place, .Long) },
+                .Twice { first, second } => { return fault(mut r, c, second, place, .Twice(first)) },
+                .Unclear(_) if r.left == 0 => { return skipped(mut r, c.tape, at, place, .Long) },
                 .Unclear(item) => {
-                    let (row, why) = unclear(t, item) ?? (item, .Number)
-                    return doubt(mut r, t, row, place, move why)
+                    let (row, why) = unclear(c.tape, item) ?? (item, .Number)
+                    return doubt(mut r, c.tape, row, place, move why)
                 },
             }
         },
         .Needs => {
-            if !(type is .Object) || !find(mut r, t, at, s.tape_of(place).key(place.row.to_u64())).is_some() { return .Fits }
-            return missing(mut r, s, t, place, NONE, at)
+            if !(type is .Object) || !find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { return .Fits }
+            return missing(mut r, c, place, NONE, at)
         },
         _ => { return .Fits },
     }
-    if kept { .Fits } else { fault(mut r, s, t, at, place, move broken) }
+    if kept { .Fits } else { fault(mut r, c, at, place, move broken) }
 }
