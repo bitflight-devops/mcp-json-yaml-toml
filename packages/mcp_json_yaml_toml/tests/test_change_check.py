@@ -801,7 +801,7 @@ def test_check_when_reports_are_too_long_then_names_the_rest_and_reports_them_la
     assert "39.json: breaks its schema" in report(later)
 
 
-def test_check_when_one_file_has_many_errors_then_its_report_is_cut(
+def test_check_when_one_file_has_many_errors_then_its_report_counts_the_rest(
     tmp_path: Path,
 ) -> None:
     schema = tmp_path / "s.json"
@@ -813,8 +813,10 @@ def test_check_when_one_file_has_many_errors_then_its_report_is_cut(
 
     result = report(check_changed_files(str(tmp_path), file_path=str(path)))
 
-    assert result.endswith("(cut)")
-    assert len(result) < 3000 + len(f"{path}{schema}") + 100
+    *faults, last = result.splitlines()
+    assert all(fault.endswith("the schema takes a whole number.") for fault in faults)
+    assert last == f"  {20 - len(faults)} more faults are not listed."
+    assert len(result) < 3000 + len(f"{path}{schema}") + 200
 
 
 def test_check_when_one_document_cannot_be_checked_then_reports_the_others(

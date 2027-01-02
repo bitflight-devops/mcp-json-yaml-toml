@@ -19,7 +19,9 @@ from mcp_json_yaml_toml.schemas.manager import is_web_address
 from mcp_json_yaml_toml.schemas.messages import (
     SEARCH_NOTES,
     address_of,
+    cut_middle,
     implied_note,
+    list_places,
     no_schema_message,
     place_of,
     several_schemas_message,
@@ -58,6 +60,7 @@ MAX_LINKED = 5000
 
 # A side file can have a mistake in every entry
 MAX_FAULTS = 10
+MAX_FAULT_CHARS = 300
 
 
 @dataclass
@@ -314,11 +317,13 @@ def judge_side_file(path: Path, report: FileReport) -> FileReport:
         broken = broken or [f"The server cannot use this file, because {e}."]
         verdict = None
     else:
-        faults += side.faults[:MAX_FAULTS]
+        faults += [
+            cut_middle(text, MAX_FAULT_CHARS) for text in side.faults[:MAX_FAULTS]
+        ]
         if len(side.faults) > MAX_FAULTS:
             faults.append(f"and {len(side.faults) - MAX_FAULTS:,} more")
         if side.unknown_keys:
-            keys = ", ".join(side.unknown_keys)
+            keys = list_places(side.unknown_keys)
             faults.append(f"{SEARCH_NOTES['unknown_keys']}: {keys}")
         verdict = "invalid" if faults else "valid"
     return replace(

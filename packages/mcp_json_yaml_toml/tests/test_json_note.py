@@ -413,7 +413,7 @@ def test_check_when_the_faults_fill_the_report_then_the_note_is_still_whole(
 
     found = edit(path, f"// why\n{values}\n")
 
-    assert "... (cut)" in found
+    assert "more faults are not listed.\n" in found
     assert found.endswith("or take the comments out.")
 
 

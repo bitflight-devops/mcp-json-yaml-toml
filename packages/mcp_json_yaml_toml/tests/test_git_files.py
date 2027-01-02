@@ -1575,7 +1575,7 @@ def test_hook_when_there_are_many_errors_then_the_note_about_an_unknown_key_is_n
 
     told = hook_report(shop)
 
-    assert "(cut)" in told
+    assert "more faults are not listed.\n" in told
     assert f"{NO_EFFECT}{place}: $.future." in told
 
 
@@ -2258,6 +2258,20 @@ def test_side_file_when_an_unknown_key_holds_a_login_then_it_is_hidden(
     [keys] = validate(shop)["unknown_keys"].values()
 
     assert keys == "$.git+https://...@a.example"
+
+
+def test_side_file_when_it_has_many_mistakes_then_the_hook_names_some_and_counts_the_rest(
+    shop: Path,
+) -> None:
+    content = {f"key{n}": n for n in range(10, 40)}
+    wrong = {"explicitOnly": [{"x" * 900: n} for n in range(30)]}
+    write(shop / SIDE_FILE, json.dumps(content | wrong))
+
+    told = hook_report(shop, SIDE_FILE)
+
+    assert told.count(" is not of type 'string'\n") == 10
+    assert "\n  and 20 more\n" in told
+    assert told.endswith(f"\n  {NO_EFFECT}$.key10; $.key11; $.key12; and 27 more")
 
 
 @pytest.mark.parametrize("version", ["", "#v2", "#v2:"])

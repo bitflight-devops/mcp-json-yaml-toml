@@ -16,7 +16,7 @@ pub struct Ask {
     pub document: Option<u64> = .None
 }
 
-/// Every list of sentences is short, and its last one counts what is left out
+/// Every list of sentences is short, and its last one counts what is left out. So whoever passes them on need not cut them
 @derive(std.Json)
 pub struct Answer {
     /// See `jyt.source.Source`
@@ -58,8 +58,8 @@ pub struct Refused { pub text: str }
 
 /// Sentences in one list
 pub const MOST_LISTED: u64 = 20
-/// Bytes of the sentences in one list. The first one is there in any case
-priv const MOST_TEXT: u64 = 8_000
+/// Bytes of the sentences in `broken`, `faults`, and `undecided` together. The first one of each is there in any case
+priv const MOST_TEXT: u64 = 3_000
 /// An object with so many names is compared name by name
 priv const FEW: u64 = 12
 
@@ -213,19 +213,26 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
 
 priv fn counted(n: u64, one: str, more: str) -> str { if n == 1 { "1 $one" } else { "$n $more" } }
 
-/// The first sentences, as far as they are short
-priv fn short(all: Vec<str>) -> Vec<str> {
+/// The first sentences, as far as they have room
+priv fn short(all: Vec<str>, room: u64) -> Vec<str> {
     let out: Vec<str> = []
     let size: u64 = 0
     for text in all {
         size += text.len()
-        if out.len() == MOST_LISTED || (!out.is_empty() && size > MOST_TEXT) { break }
+        if out.len() == MOST_LISTED || (!out.is_empty() && size > room) { break }
         out.push(text.clone())
     }
     out
 }
 
-priv fn faults_of(seen: Seen, found: jyt.check.Found) -> Vec<str> {
+/// The room that is left beside these sentences
+priv fn room_beside(said: Vec<str>, room: u64) -> u64 {
+    let left = room
+    for text in said { left -= std.num.min(text.len(), left) }
+    left
+}
+
+priv fn faults_of(seen: Seen, found: jyt.check.Found, room: u64) -> Vec<str> {
     // If there is no room for all, each rule has its first sentence there, then its second one, and so on
     let order: Vec<(u64, u64)> = []
     for i in 0..seen.faults.len() {
@@ -234,7 +241,7 @@ priv fn faults_of(seen: Seen, found: jyt.check.Found) -> Vec<str> {
         order.push((before, i))
     }
     order.sort()
-    let shown = [i for (_, i) in order[0..short([seen.faults[i].text.clone() for (_, i) in order]).len()]]
+    let shown = [i for (_, i) in order[0..short([seen.faults[i].text.clone() for (_, i) in order], room).len()]]
     shown.sort()
     let out = [seen.faults[i].text.clone() for i in shown]
     let all = found.more_faults
@@ -245,9 +252,9 @@ priv fn faults_of(seen: Seen, found: jyt.check.Found) -> Vec<str> {
     out
 }
 
-priv fn open_of(seen: Seen, found: jyt.check.Found) -> Vec<str> {
+priv fn open_of(seen: Seen, found: jyt.check.Found, room: u64) -> Vec<str> {
     let all: Vec<str> = ["${o.said.text}${if o.links { " This is so for other links too." } else if o.values { " This is so for other values too." } else { "" }}" for o in seen.open]
-    let out = short(all)
+    let out = short(all, room)
     if all.len() > out.len() || found.more_doubts > 0 { out.push("Other reasons are not listed.") }
     out
 }
@@ -306,7 +313,7 @@ priv fn misfits(t: jyt.tape.Tape, version: str) -> Vec<str> {
     let seen = Seen.new()
     let faults = run.found.faults.clone()
     jyt.words.of_faults(mut seen.faults, mut run, rules, t, 0, .Schema, faults[0..], 0)
-    faults_of(seen, run.found)
+    faults_of(seen, run.found, MOST_TEXT)
 }
 
 /// What the older version of a file had
@@ -409,7 +416,7 @@ pub fn check(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
 @overflow(wrap)
 priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, allowed: Allowed, move undecided: Vec<str>) -> Answer {
     let found = c.run.found
-    let broken = short(seen.unread)
+    let broken = short(seen.unread, MOST_TEXT)
     if seen.unread_count > broken.len() { broken.push("${counted(seen.unread_count - broken.len(), "more line", "more lines")} cannot be read.") }
     let print = seen.unread_sum + found.sum + if seen.yaml { seen.twice_sum } else { 0 }
     if seen.fault is .Some(f) { broken.push(f.text.clone()); print += f.id }
@@ -430,7 +437,9 @@ priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, allowed: Allowed, m
     if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
     for text in undecided { print += std.hash.xxh64(std.bytes.of_str(text), 3) }
     let gap = !undecided.is_empty() || found.doubts.any({ (d: jyt.check.Doubt) -> bool => !(d.why is .Date | .Tag(_) | .Number | .Unseen) })
-    undecided.append_move(open_of(seen, found))
+    let room = room_beside(broken, MOST_TEXT)
+    let faults = faults_of(seen, found, room)
+    undecided.append_move(open_of(seen, found, room_beside(faults, room)))
     let verdict: Option<str> = if seen.parts == 0 { .None } else if seen.broken_parts > 0 { .Some("invalid") } else if !c.given || seen.open_parts > 0 || unread > 0 || twice || too_many || seen.others > 0 || seen.large { .Some("not checked") } else { .Some("valid") }
     let odd = std.mem.take(mut seen.odd.seen)
     if too_many { odd.insert("lines", 1) }
@@ -438,5 +447,5 @@ priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, allowed: Allowed, m
     if json && seen.comment > 0 && !allowed.comment { odd.insert("comment", 1); if !old.comment { comment = .Some(seen.comment) } }
     if json && seen.comma > 0 && !allowed.comma { odd.insert("comma", 1); if !old.comma { comma = .Some(seen.comma) } }
     print += std.hash.xxh64(std.bytes.of_str("${verdict ?? ""} ${seen.empty} $too_many"), 4)
-    Answer { schema_named: seen.schema_named.clone(), empty: seen.empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: faults_of(seen, found), undecided: move undecided, gap, comment, comma, notes: [n.text.clone() for n in notes], note_ids: [n.ids.clone() for n in notes], odd: move odd, print: "$print" }
+    Answer { schema_named: seen.schema_named.clone(), empty: seen.empty, broken: move broken, verdict: move verdict, summary: summary_of(seen, found, old), faults: move faults, undecided: move undecided, gap, comment, comma, notes: [n.text.clone() for n in notes], note_ids: [n.ids.clone() for n in notes], odd: move odd, print: "$print" }
 }

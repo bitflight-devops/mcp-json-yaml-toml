@@ -211,7 +211,7 @@ def test_report_when_it_is_cut_then_still_says_what_the_schema_is_and_how_to_fin
     told = hook_report(path)
 
     *faults, first, second, third, fourth = told.splitlines()
-    assert faults[-1].endswith("... (cut)")
+    assert faults[-1].endswith("more faults are not listed.")
     assert first.endswith("There are at least 0 other possible schema it matches.")
     assert second.endswith(f": {long['url']}")
     assert third.endswith(f'file_path="{path}"')

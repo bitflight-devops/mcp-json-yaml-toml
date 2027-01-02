@@ -141,7 +141,7 @@ The server process keeps what the check reported. A session that starts a new pr
 
 ## Limits of one check
 
-A report lists up to 3,000 characters of faults for one file, and has up to 9,000 characters for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it begins no other file and names the files that are left, also one whose [check is off](#turn-the-check-off-for-a-file). The names come on top of the 9,000 characters. A check ends after 22 seconds. A file that is not finished by then is not checked, and the check says so. If only the comparison with the last commit is not finished, the check lists all faults of the file, and says that it does not know which are new.
+A report lists up to 3,000 characters of faults for one file, and then says how many more there are. It has up to 9,000 characters for all files. If the report on a file no longer fits, the check gives only the name of the file. After 6 seconds, it begins no other file and names the files that are left, also one whose [check is off](#turn-the-check-off-for-a-file). The names come on top of the 9,000 characters. A check ends after 22 seconds. A file that is not finished by then is not checked, and the check says so. If only the comparison with the last commit is not finished, the check lists all faults of the file, and says that it does not know which are new.
 
 Each client also stops a check that takes too long:
 

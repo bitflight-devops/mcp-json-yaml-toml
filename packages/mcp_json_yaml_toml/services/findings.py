@@ -24,8 +24,8 @@ if TYPE_CHECKING:
 
 __all__ = ["Told", "shorten", "tell"]
 
-# The program lists up to 8,000 bytes, and a client shows only so much of a report
-MAX_LIST_CHARS = 3000
+# A client shows only so much of a report. The program keeps its own sentences short
+MAX_MESSAGE_CHARS = 3000
 MAX_ABOUT_CHARS = 1700
 MAX_REMINDED_FAULT_CHARS = 200
 
@@ -62,7 +62,7 @@ def tell(checked: FileCheck, known: Mapping[str, int], *, was_emptied: bool) -> 
     if was_emptied:
         broken = ["The file is empty, and the last commit had content."]
     way = way_to_ignore(checked.path) if broken and not was_emptied else ""
-    about_broken = shorten("\n".join(broken), MAX_LIST_CHARS) + way
+    about_broken = "\n".join(broken) + way
     # The path and the lines below it stand as the command ``check`` prints them
     parts = [
         f"{checked.path}: {part}".replace("\n", "\n  ")
@@ -91,12 +91,13 @@ def tell_schema(checked: FileCheck) -> str:
         is_open = checked.problem or len(found.schemas) > 1 or found.unavailable
     about = [search_note(found.notes)]
     if report.faults:
-        # Only the list can be cut
-        listed = shorten("\n".join(checked.findings()), MAX_LIST_CHARS)
+        listed = "\n".join(checked.findings())
         text = f"{checked.breach}: {listed}"
         about.insert(0, implied_note(checked.path, found))
     elif is_open and not report.empty:
-        text = shorten(checked.message, MAX_LIST_CHARS)
+        text = checked.message
+        if not checked.schema_file:
+            text = shorten(text, MAX_MESSAGE_CHARS)
     else:
         return ""
     after = shorten("\n".join(filter(None, about)), MAX_ABOUT_CHARS)

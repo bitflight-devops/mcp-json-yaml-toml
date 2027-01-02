@@ -580,7 +580,7 @@ test "a list is short, and its last sentence counts the rest" {
     let item = "{\"items\": {\"enum\": [${std.text.join(["\"$long$i\"" for i in 0..10], ", ")}]}}"
     let schema = "{\"prefixItems\": [${std.text.join([item.clone() for _ in 0..20], ", ")}]}"
     let a = checked("/a.json", "[${std.text.join(["[1]" for _ in 0..20], ", ")}]", schema)?
-    assert a.faults.len() == 11 && a.faults[10] == "10 more faults are not listed."
+    assert a.faults.len() == 4 && a.faults[3] == "17 more faults are not listed."
 }
 
 /// An object with so many names, without the brackets
@@ -654,4 +654,18 @@ test "the print is the same for the same faults, and another for others" {
         let a = checked(name, one, PERSON)?
         assert (a.print == checked(name, other, PERSON)?.print) == same
     }
+}
+
+test "the lists share the room for their sentences, and each sentence is whole" {
+    let long = "v".repeat(70)
+    let schema = "{\"additionalProperties\": {\"items\": {\"enum\": [${std.text.join(["\"$long$i\"" for i in 0..10], ", ")}]}}}"
+    let many = std.text.join(["a$i: [1]" for i in 0..20], "\n")
+    let tags = std.text.join(["b$i: [!t$i 1]" for i in 0..30], "\n")
+    let a = checked("/a.yaml", "$many\n$tags\n", schema)?
+    let size: u64 = 0
+    for text in a.faults { size += text.len() }
+    for text in a.undecided { size += text.len() }
+    assert size > 2_000 && size < 3_100
+    assert a.faults.len() == 4 && a.faults[2].starts_with("Line 3: .a2[0] is 1, and the schema takes ") && a.faults[2].ends_with(".") && a.faults[3] == "17 more faults of the same kinds are not listed."
+    assert a.undecided.len() > 2 && a.undecided[0] == "Line 21: .b0[0] was not fully checked: it has the tag !t0, and only the program that reads the file knows what that makes of it." && a.undecided[a.undecided.len() - 1] == "Other reasons are not listed."
 }
