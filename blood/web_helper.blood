@@ -59,13 +59,15 @@ priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> 
         if h.open.is_empty() { return .None }
         let answer = h.take() catch { Unreadable => { h.stop("the program that downloads gave an answer that cannot be read"); continue } }
         if answer.is_some() { return move answer }
-        let left = std.time.between(std.sys.Clock.wall(), until).ns
-        if left <= 0 { return .None }
         h.room.consume(h.at)
         h.at = 0
+        // What is in the pipe already counts, also when the time is up
+        let left = std.num.max(std.time.between(std.sys.Clock.wall(), until).ns, 0)
+        let before = h.room.len()
         let program = move h.program
         h.program = receive(move program, mut h.room, left.to_u64())
         h.settle()
+        if left == 0 && h.room.len() == before && h.own.is_empty() { return .None }
     }
 }
 

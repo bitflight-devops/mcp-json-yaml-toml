@@ -188,11 +188,23 @@ priv fn runs(pid: u64) -> bool needs { std.sys.Process } {
     try { std.sys.Process.kill(pid, 0)?; true } catch { e => e.code != std.os.ESRCH }
 }
 
-test "a test can leave an address open" {
+test "a caller that never waits gets its answer too" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("for a in addresses: say(a)")) } {
+            Web.ask(["http://h/a"])
+            let limit = after(10_000)
+            let answer = Web.next(after(0))
+            while answer.is_none() && std.time.between(std.sys.Clock.wall(), limit).ns > 0 { answer = Web.next(after(0)) }
+            assert answer.is_some()
+        }
+    }
+}
+
+test "an address that the test has no file for gets a reason" {
     provide { std.sys.Host } {
         provide { Web.Canned(Map.new()) } {
-            Web.ask(["http://h/a"])
-            assert Web.next(after(0)).is_none()
+            Web.ask(["http://me:secret@h/1"])
+            assert answers() == ["http://me:secret@h/1! the test has no file for this address"]
         }
     }
 }
