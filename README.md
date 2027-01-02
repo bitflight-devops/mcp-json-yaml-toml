@@ -135,7 +135,7 @@ The tests of the outline need the program `jyt-core`, so build it first.
 
 The tool `data` runs `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, `data` cannot show a file or a schema, and `data_schema` works.
 
-You can build it on those systems, except on an Intel Mac, which has no Blood compiler. On Debian and Ubuntu, install `musl-dev` first. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
+You can build it on those systems, except on an Intel Mac, which has no Blood compiler. Blood needs Clang 16 or newer. On ARM it needs Clang 18 or newer, or Apple Clang 17 or newer on a Mac. On Debian and Ubuntu, also install `musl-dev`. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
 
 ```bash
 scripts/install_blood.sh  # Puts the Blood compiler into ~/.blood
