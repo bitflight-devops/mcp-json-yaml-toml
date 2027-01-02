@@ -1,10 +1,10 @@
 # Audit the description of a pull request
 
-Before you ask the maintainer for a merge, give the description to an agent that did not write it, with the instructions below, the branch, the commit before the change, the writing skill that you used, and a folder for its files. Do not say which sentence you doubt. Then correct the text. If you write a sentence that is not the agent's own, let an agent that did not write it check that sentence too.
+Before you ask the maintainer for a merge, give the description to an agent that did not write it, with the instructions below, the branch, the commit before the change, and a folder for its files. Do not say which sentence you doubt. Then correct the text. If you write a sentence that is not the agent's own, let an agent that did not write it check that sentence too.
 
 ## Instructions for the agent
 
-Check the text against the writing skill that the author used and against `.github/pull_request_template.md`. Then try to disprove each sentence. Write down what it claims, also what it takes for granted:
+Check the text against the skill `technical-writing` and against `.github/pull_request_template.md`. `AGENTS.md` says how to read that skill. Then try to disprove each sentence. Write down what it claims, also what it takes for granted:
 
 - **What was not possible before,** or had to be done by hand. Look for another way in the code without the change, through each tool, command, and setting, and run it.
 - **Who has the problem, and how often.** Is there an issue, a report, or a measurement? An idea of the author is no evidence.
