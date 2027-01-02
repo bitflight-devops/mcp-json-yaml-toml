@@ -16,5 +16,17 @@ pub fn watch() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } { if s
 
 pub fn unwatch(move w: std.sys.SignalWatcher) -> Result<(), std.sys.IoError> needs { std.sys.Signals } { try std.sys.Signals.close(move w) }
 
-/// Lets a signal do what it does to a program that does not watch. That can be nothing, as under `nohup`
-pub fn raise(s: std.sys.Signal) -> Result<(), std.os.Errno> needs { std.sys.Process } { try std.sys.Process.kill(std.sys.Process.pid().to_u64(), s.number()) }
+/// Leaves out a signal that this program was started to ignore. To watch for one would end the program after all
+pub layer Heeded: std.sys.Signals needs { std.sys.Signals, std.sys.ProcSys } {
+    fn open(signals: Vec<std.sys.Signal>) -> std.sys.SignalWatcher fails { std.sys.IoError } {
+        std.sys.Signals.open(if std.os.target() is .Windows { signals.clone() } else { [s for s in signals if !jyt.posix.ignores(s)] })?
+    }
+    ..
+}
+
+/// Ends this program as the signal does if nothing watches for it. The first program of a container gets no such signal,
+/// so it ends with the code that a shell gives for one
+pub fn end(s: std.sys.Signal) needs { std.sys.Process } {
+    let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), s.number())
+    std.sys.Process.exit((128 + s.number()).to_u8())
+}

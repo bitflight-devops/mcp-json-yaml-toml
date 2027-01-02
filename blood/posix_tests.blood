@@ -11,6 +11,21 @@ test "a server for logins that Git started stays after Git has ended" {
     }
 }
 
+test "a connection that SSH keeps open for the next one stays after Git has its files" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let _ = bed.orders()?
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+ssh://git@h/orders.git#v1:.schemas/order.json"}"#)?
+        let keeps = "cd ${bed.top}; ($HANGS) > /dev/null 2>&1 & exec git upload-pack ${bed.top}/hosts/orders.git #"
+        provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "ssh"), ("GIT_SSH_COMMAND", keeps)])) } {
+            assert text_of(bed.check()?) == "{\"title\": \"one\"}"
+            assert bed.server_goes_on()?
+        }
+    }
+}
+
 test "the message of Git is not shown if there was no time to ask for its settings" {
     if std.os.target() is .Windows { return }
     provide { std.sys.Host, std.tasks.PoolTasks } {

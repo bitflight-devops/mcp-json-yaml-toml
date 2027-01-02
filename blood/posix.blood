@@ -6,3 +6,12 @@ pub fn alone() -> std.sys.SpawnOptions { .{ detached: true, ..std.sys.SpawnOptio
 
 /// These end this program, and never reach what it has started in another session
 pub fn watch() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } { try std.sys.Signals.open([.Int, .Term, .Hup]) }
+
+/// Whether this program was started to ignore a signal, as by `nohup`. The only way to ask that is the same on both
+/// systems also sets it
+pub fn ignores(s: std.sys.Signal) -> bool needs { std.sys.ProcSys } {
+    let before = std.sys.ProcSys.signal(s.number(), std.sys.SIG_IGN)
+    if before == std.sys.SIG_IGN { return true }
+    std.sys.ProcSys.signal(s.number(), before)
+    false
+}

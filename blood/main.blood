@@ -80,7 +80,7 @@ priv fn searched(args: Vec<str>) -> Option<Search> {
 }
 
 /// No search is made for a file that cannot be read.
-priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } {
+priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.ProcSys, std.tasks.Tasks } {
     let out: Vec<Searched> = []
     let subjects: Vec<jyt.search.Subject> = []
     for path in ask.files {
@@ -91,7 +91,7 @@ priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env,
         out.push(Searched { path: path.clone(), unread, answer: .None })
     }
     let now = std.sys.Clock.wall()
-    provide { jyt.web.Web.Helper(ask.helper), jyt.users.Users.Disk } {
+    provide { jyt.web.Web.Helper(ask.helper), jyt.users.Users.Disk, jyt.system.Heeded } {
         let answers = jyt.search.find(subjects, ask.reach, ask.upto, std.time.add(now, std.time.seconds(WAIT)) ?? now)
         let next: u64 = 0
         for i in 0..out.len() { if out[i].unread is .None { out[i].answer = .Some(answers[next].clone()); next += 1 } }
@@ -100,7 +100,7 @@ priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env,
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks } {
         let args = std.os.args()
         if searched(args) is .Some(ask) { std.sys.Stdio.write_out(search(ask))?; return 0 }
         let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }

@@ -159,7 +159,7 @@ def start_hanging(
     ssh, pipe = folder / "ssh", folder / "pipe"
     os.mkfifo(pipe)
     ssh.write_text(
-        f"#!/bin/sh\n[ -p {pipe} ] && exec 3>{pipe} && rm {pipe}\n"
+        f"#!/bin/sh\necho >> {folder / 'starts'}\n[ -p {pipe} ] && exec 3>{pipe} && rm {pipe}\n"
         f"for i in `seq 600`; do [ -e {folder / 'go'} ] && break; sleep 0.1; done\n"
         "echo no route >&2; false\n"
     )
@@ -242,6 +242,7 @@ def test_search_when_it_ignores_a_signal_then_it_goes_on(
 
     [found] = json.loads(program.communicate(timeout=10)[0])
     assert "no route" in found["answer"]["outcome"]["Unusable"]["why"]
+    assert (tmp_path / "starts").read_text() == "\n"
 
 
 @pytest.mark.e2e
