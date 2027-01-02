@@ -15,7 +15,11 @@ priv const TOO_LONG: str = "it took too long"
 pub struct Git { priv program: Option<str>, priv env: Vec<str>, priv temp: str }
 
 /// `why` holds no login, whatever address the settings of Git lead to
-pub struct Failed { pub why: str }
+pub struct Failed {
+    pub why: str
+    /// Whether the tag or branch leads to another commit now, and the server sends nothing of the one before
+    pub moved: bool = false
+}
 
 pub struct Got {
     pub commit: jyt.commit.Commit
@@ -40,8 +44,8 @@ pub fn Git.get(g: Git, version: jyt.place.Version, known: Option<jyt.commit.Comm
     match try g.get_with(long, version, known, wants, until) {
         .Ok(got) => got,
         .Err(stopped) => {
-            if long || !(stopped.said.contains("mismatched algorithms") || stopped.said.contains("not support this repository's object format")) { fail Failed { why: stopped.why } }
-            g.get_with(true, version, known, wants, until) catch { Stopped { why, .. } => { fail Failed { why } } }
+            if long || !(stopped.said.contains("mismatched algorithms") || stopped.said.contains("not support this repository's object format")) { fail Failed { why: stopped.why, moved: stopped.moved } }
+            g.get_with(true, version, known, wants, until) catch { Stopped { why, moved, .. } => { fail Failed { why, moved } } }
         },
     }
 }
@@ -59,19 +63,23 @@ priv fn Git.get_with(g: Git, long: bool, version: jyt.place.Version, known: Opti
     let ids = wants(commit)
     // Without an ID, Git would fetch the default branch
     if ids.is_empty() { return Got { commit, contents: Map.new() } }
+    let by_name = false
     run.fetch(["--filter=blob:none", "--stdin"], ids) catch { Stopped { why, said } => {
         // An old server only sends what a tag or branch leads to. Git would still leave out the contents, as in the
         // first fetch
         if !(said.contains("unadvertised object") || said.contains("not our ref")) { fail Stopped { why, said } }
         run.fetch(["--no-filter"], [version.name.clone()])?
+        by_name = true
     } }
     let contents = split(run.git(["cat-file", "--batch"], lines(ids))?)
-    if !ids.all({ id => contents.contains(id) }) { fail Stopped { why: "the server did not send all files that are needed" } }
-    Got { commit, contents }
+    if ids.all({ id => contents.contains(id) }) { return Got { commit, contents } }
+    // By its name, all files of a commit come. So this is another one
+    if by_name { fail Stopped { why: "${version.name} leads to another commit now, and the server sends nothing of the one before. The next check asks for the new one", moved: true } }
+    fail Stopped { why: "the server did not send all files that are needed" }
 }
 
 /// Why Git did not do something, and all that it said, which can hold a login
-priv struct Stopped { why: str, said: str = "" }
+priv struct Stopped { why: str, said: str = "", moved: bool = false }
 
 priv struct Run { program: str, env: Vec<str>, folder: str, url: str, until: std.time.Timestamp }
 

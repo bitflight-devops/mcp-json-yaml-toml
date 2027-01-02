@@ -344,6 +344,28 @@ test "an old server that sends nothing by its ID sends the whole commit, also fo
     }
 }
 
+test "if a tag has moved and an old server sends nothing of the saved commit any more, the next check uses the new one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed("[protocol]\n\tversion = 0\n")?
+        defer bed.remove()
+        let id = bed.orders()?
+        let (there, gone) = ("${bed.top}/hosts/orders.git", "${bed.top}/hosts/gone.git")
+        let both: Vec<str> = ["${bed.top}/p/x.json", "${bed.top}/p/y.json"]
+        put(both[1], r#"{"$schema": "git+https://h/orders.git#v1:settings"}"#)?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            let first = bed.check()?.answers
+            bed.publish("orders", [(".schemas/order.json", "{\"title\": \"two\"}"), ("settings", "[]")])?
+            let why = "git+https://h/orders.git#$id:settings by ${both[1]}: v1 leads to another commit now, and the server sends nothing of the one before. The next check asks for the new one"
+            assert search(both, wait: 30)?.answers == "$first\n$why"
+            std.sys.Fs.rename(there, gone)?
+            assert bed.check()?.answers == first
+            std.sys.Fs.rename(gone, there)?
+            let next = search(both, wait: 30)?
+            assert text_of(next) == "{\"title\": \"two\"}" && !next.answers.contains(id) && !next.answers.contains(": ")
+        }
+    }
+}
+
 test "a repository with long IDs works like the others, by a tag and by the ID, with the new and the old protocol" {
     for protocol in ["2", "0"] {
         provide { std.sys.Host, std.tasks.PoolTasks } {
