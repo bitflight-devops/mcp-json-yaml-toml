@@ -27,7 +27,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Before you settle the design of a hard part, compare how other projects solve it. `docs/agents/compare-projects.md` says how to find them, and a pull request with the type `feat` names them.
-- Before you build on a library or a tool, also one that is installed already, look up who maintains it now and whether it has a successor. Then run it against the others on the real task, and name them with the results in the pull request.
+- Before you choose a library or a tool for new or redesigned code, also one that is installed already, look up who maintains it now, whether it has a successor, and what else does the job. Run the candidates on the real task, and say under `## Tradeoffs` in the pull request why you rejected the others.
 - Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle. In the question, say who meets the problem, what happens to them, and why the goals do not settle it.
 
 ## Code
@@ -48,6 +48,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Text for an agent says only what the agent does not know. Test the text before you claim that it helps.
 - Do not wrap prose by hand in pull requests, commits, issues, and docs. Write each paragraph and each list item as one line.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
+- Write the description of a pull request by the skill `technical-writing` of the plugin pstack. You cannot invoke that skill, but the maintainer allows you to read its `SKILL.md` in the folder of the plugin. If the plugin is not installed, read [the public copy](https://github.com/cursor/plugins/blob/main/pstack/skills/technical-writing/SKILL.md).
 - Start the body of a pull request from `.github/pull_request_template.md`. The release prints its `## Why` section to people who have not seen the code. It comes from the squash commit, so finish it before the merge.
 
 ## Workflow
@@ -59,7 +60,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Commit and pull request titles have the form `<type>(<scope>): <description>`, and the scope is required.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
 - Before you ask for a merge, let an agent that did not write the description try to disprove it. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
-- A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description found.
+- A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description by `technical-writing` found.
 - Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, `.claude/rules/yq-wrapper.md` before you change how the server runs yq, and `.claude/rules/blood.md` before you change `blood/`, the outline, or what a wheel holds.
 
 ## When the maintainer corrects you
