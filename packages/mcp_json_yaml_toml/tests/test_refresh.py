@@ -11,11 +11,12 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -49,6 +50,7 @@ from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from concurrent.futures import Future
 
     from pytest_mock import MockerFixture
 
@@ -696,24 +698,32 @@ def test_refresh_when_a_check_still_waits_for_git_then_its_failure_does_not_coun
     assert validate(shop)["schema_message"] == breaks("string")
 
 
+def write_when_read(pipe: Path, check: Future[dict[str, Any]]) -> IO[bytes]:
+    """Open a pipe once a check reads it. The check goes on when this is closed."""
+    while not check.done():
+        with suppress(OSError):  # Nobody reads it yet
+            return os.fdopen(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK), "wb")
+        time.sleep(0.01)
+    pytest.fail(f"The check ended without a look at the saved copy: {check.result()}")
+
+
 def test_refresh_when_a_check_just_heard_of_a_failure_then_it_still_says_why(
-    shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    shop: Path, manager: SchemaManager
 ) -> None:
     add_catalog()
     refresh()
-    read = Path.read_bytes
-
-    def refresh_first(file: Path) -> bytes:
-        if file == download_path(manager.cache_dir, CATALOG):
+    # After the server refused, a check looks for a saved copy. A pipe makes it wait there
+    saved = download_path(manager.cache_dir, CATALOG)
+    os.mkfifo(saved)
+    os.utime(saved, (0, 0))
+    with ThreadPoolExecutor() as executor:
+        check = executor.submit(validate, shop)
+        with write_when_read(saved, check):
+            saved.unlink()
             refresh()
-        return read(file)
 
-    # A check looks for a saved copy after the server refused, and nothing is saved here
-    monkeypatch.setattr(Path, "read_bytes", refresh_first)
-
-    assert (
-        f"{CATALOG}: the server answered HTTP 404" in validate(shop)["schema_message"]
-    )
+    message = check.result()["schema_message"]
+    assert f"{CATALOG}: the server answered HTTP 404" in message
 
 
 def test_add_catalog_when_a_refresh_comes_meanwhile_then_it_still_says_that_it_failed(
