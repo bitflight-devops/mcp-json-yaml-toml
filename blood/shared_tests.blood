@@ -2,7 +2,7 @@
 namespace jyt.search
 
 test "an address in another repository is shown in one spelling" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/x.json", "{}")?
         for (given, shown) in [
             ("git+https://h/r.git#v1:a.json", "https://h/r.git#v1:a.json"),
@@ -13,7 +13,7 @@ test "an address in another repository is shown in one spelling" {
             ("git+https://h/r.git#fix/%2312:gr%C3%B6%C3%9Fe %231%25.json", "https://h/r.git#fix/%2312:gr%C3%B6%C3%9Fe%20%231%25.json"),
         ] {
             let answer = search(["/p/x.json"], given: given.clone())?.answers
-            assert answer.starts_with("git+$shown by : ") && told(answer) == "none yet"
+            assert answer.starts_with("git+$shown by : ") && told(answer) == "no Git"
          }
     }
 }
@@ -28,12 +28,12 @@ test "only the whole ID of a commit stays the same, and any other version can le
 
 /// What is wrong with an address, in the words that somebody needs to correct it
 priv fn told(answer: str) -> str {
-    for (words, what) in [("in the form", "form"), ("only https:// and ssh://", "scheme"), ("holds a login", "login"), ("as %3F", "query"), ("a part of a schema", "part"), ("inside the repository", "outside"), ("reads none yet", "none yet")] { if answer.contains(words) { return what.clone() } }
+    for (words, what) in [("in the form", "form"), ("only https:// and ssh://", "scheme"), ("holds a login", "login"), ("as %3F", "query"), ("a part of a schema", "part"), ("inside the repository", "outside"), ("no Git here", "no Git")] { if answer.contains(words) { return what.clone() } }
     answer.clone()
 }
 
 test "an address that no repository can have is refused, and no answer repeats a login" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         for (given, shown, why) in [
             ("https://h/r.git", "", "form"),
             ("https://h/r.git#v2", "", "form"),
@@ -113,7 +113,7 @@ test "an address that no repository can have is refused, and no answer repeats a
 }
 
 test "a login stays hidden where an answer names several schemas, or one that does not count" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         let entries = [("git+https://SECRET@h/$name.git#v1:s.json", "**") for name in ["a", "b"]]
         project("/p/x.json", entries)?
         assert search(["/p/x.json"])?.answers == "several: git+https://...@h/a.git#v1:s.json, git+https://...@h/b.git#v1:s.json"
@@ -124,12 +124,12 @@ test "a login stays hidden where an answer names several schemas, or one that do
 }
 
 test "a side file names a catalog in another repository by its path, by its folder, or by the repository alone" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         for (named, shown, why) in [
-            ("https://h/r.git", "https://h/r.git#HEAD:.schemas/catalog.json", "none yet"),
-            ("https://h/r.git#v2:", "https://h/r.git#v2:.schemas/catalog.json", "none yet"),
-            ("ssh://git@h/r.git#v2:parts/a%20b/", "ssh://git@h/r.git#v2:parts/a%20b/.schemas/catalog.json", "none yet"),
-            ("https://h/r.git#v2:.schemas/public.json", "https://h/r.git#v2:.schemas/public.json", "none yet"),
+            ("https://h/r.git", "https://h/r.git#HEAD:.schemas/catalog.json", "no Git"),
+            ("https://h/r.git#v2:", "https://h/r.git#v2:.schemas/catalog.json", "no Git"),
+            ("ssh://git@h/r.git#v2:parts/a%20b/", "ssh://git@h/r.git#v2:parts/a%20b/.schemas/catalog.json", "no Git"),
+            ("https://h/r.git#v2:.schemas/public.json", "https://h/r.git#v2:.schemas/public.json", "no Git"),
             ("https://h/r.git#v2:../parts", "https://h/r.git#v2:../parts", "outside"),
             ("https://SECRET@h/r.git", "https://...@h/r.git", "login"),
             ("https://h/r.git?token=SECRET", "https://h/r.git?...", "query"),

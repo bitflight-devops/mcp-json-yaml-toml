@@ -9,8 +9,9 @@ pub struct Entry { pub url: str, pub name: str, pub description: str, pub patter
 /// A path in an entry starts in `folder`. An entry without a pattern fits no file, and is left out
 pub struct Catalog { pub folder: str, pub entries: Vec<Entry> }
 
-pub fn read(path: str) -> Catalog needs { std.sys.Fs } fails { jyt.source.Fault } {
-    jyt.source.whole(.{ path: path.clone() }) { t =>
+/// The text is in `file`, and `path` says where the catalog is. The two differ for one in a commit.
+pub fn read(file: str, path: str) -> Catalog needs { std.sys.Fs } fails { jyt.source.Fault } {
+    jyt.source.whole(.{ path: file.clone() }) { t =>
         let .Some(found) = entries(t) else { return .Err(jyt.source.Fault { text: "This file is not a catalog in the format of SchemaStore.org." }) }
         .Ok(Catalog { folder: jyt.place.above(path) ?? "", entries: found })
     }?

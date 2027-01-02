@@ -16,6 +16,9 @@ layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
     fn share(folder: str) -> bool { folder == "/tmp" }
 }
 
+/// A computer without files and without Git
+layer Computer = { std.sys.MemFs, std.sys.Clock.Test, std.sys.SystemProcess, std.sys.Random.Live, std.tasks.PoolTasks }
+
 /// One answer on each line, and the addresses in the order of the questions
 priv struct Seen { first: Answer, answers: str, asked: str }
 
@@ -26,12 +29,14 @@ priv struct With {
     given: str = ""
     reach: Reach = .Computer
     upto: Upto = .Text
+    /// How many seconds it can take
+    wait: i64 = 0
     /// What belongs to another user
     others: Vec<str> = []
 }
 
 /// One call, as of a new process
-priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault } {
+priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } {
     let subjects = [Subject { path: p.clone(), given: with.given.clone(), names: jyt.source.named(p)? } for p in paths]
     let canned: Map<str, Result<str, str>> = Map.new()
     for (address, body) in with.web { canned.insert(address.clone(), body.clone()) }
@@ -39,7 +44,7 @@ priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, st
     defer std.sync.Shared.release_mutex(move heard)
     provide { jyt.web.Web.Canned(canned) } {
         provide { jyt.web.Web.Heard(heard), jyt.users.Users.Told(with.others) } {
-            let found = find(subjects, with.reach, with.upto, std.sys.Clock.wall())
+            let found = find(subjects, with.reach, with.upto, std.time.add(std.sys.Clock.wall(), std.time.seconds(with.wait)) ?? std.sys.Clock.wall())
             Seen { first: found[0].clone(), answers: std.text.join([shown(a) for a in found], "\n"), asked: std.sync.Shared.with_mutex(heard) { mut h => std.text.join(h, " ") } }
         }
     }
@@ -79,7 +84,7 @@ priv fn catalog(entries: Vec<(str, str)>) -> str {
 }
 
 test "the call counts before the file, and the file before the nearest catalog that fits" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         for name in ["call", "file", "far", "near"] { put("/p/$name.schema.json", "{}")? }
         project("/p/a/y.json", [("../far.schema.json", "**")])?
         put("/p/a/.schemas/catalog.json", catalog([("../../near.schema.json", "x.json")]))?
@@ -93,7 +98,7 @@ file:///p/far.schema.json by /p/.schemas/catalog.json"
 }
 
 test "a file can turn its schema off, but not the one of the call" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("x.schema.json", "**")])?
         put("/p/x.json", r#"{"$schema": "None"}"#)?
         put("/p/call.schema.json", "{}")?
@@ -103,7 +108,7 @@ test "a file can turn its schema off, but not the one of the call" {
 }
 
 test "a project ends at the top of its repository, or else at the top of the disk, but without the home folder" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/home/me/.schemas/catalog.json", catalog([("s.json", "**")]))?
         put("/home/.schemas/catalog.json", catalog([("t.json", "**")]))?
         put("/home/me/.schemas/s.json", "{}")?
@@ -124,7 +129,7 @@ nothing  (Topic.LeftOut file:///home/.schemas/t.json: /home/.schemas/catalog.jso
 }
 
 test "in a folder that all users share, what another user added does not count" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/.schemas/catalog.json", catalog([("s.json", "**")]))?
         put("/.schemas/s.json", "{}")?
         put("/tmp/.schemas/catalog.json", catalog([("t.json", "**")]))?
@@ -142,7 +147,7 @@ test "in a folder that all users share, what another user added does not count" 
 }
 
 test "a file belongs to the project where it really is" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/a/x.json", [("s.json", "a/x.json")])?
         put("/p/.schemas/s.json", "{}")?
         std.sys.Fs.make_dir_all("/q")?
@@ -160,7 +165,7 @@ test "a pattern fits the same files on each system" {
         ("!(old|new).json", "x.json", true), ("!(old|new).json", "old.json", false),
     ]
     for (pattern, file, fits) in all {
-        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
             project("/p/$file", [("s.json", pattern.clone())])?
             put("/p/.schemas/s.json", "{}")?
             let expected = if fits { "file:///p/.schemas/s.json by /p/.schemas/catalog.json" } else { "nothing " }
@@ -170,7 +175,7 @@ test "a pattern fits the same files on each system" {
 }
 
 test "of several that fit, the one that names the folder counts, or else none" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/a/x.json", [("s.json", "**/x.json"), ("t.json", "a/*.json")])?
         put("/p/.schemas/t.json", "{}")?
         let seen = search(["/p/a/x.json"])?
@@ -185,7 +190,7 @@ test "of several that fit, the one that names the folder counts, or else none" {
 }
 
 test "only a whole schema that is there can be used" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/a b.json", "{}")?
         put("/p/d/HEAD", "")?
         put("/p/x.json", "{}")?
@@ -195,7 +200,7 @@ test "only a whole schema that is there can be used" {
             ("file:///p/a%20b.json", "file:///p/a%20b.json by "),
             ("a%20b.json#/$$defs/port", "a%20b.json#/$$defs/port by : it names a part of a schema, and only a whole schema can be used"),
             ("https://h/s.json#/$$defs/port", "https://h/s.json#/$$defs/port by : it names a part of a schema, and only a whole schema can be used"),
-            ("git+https://h/r.git#v1:s.json", "git+https://h/r.git#v1:s.json by : it is in another Git repository, and this program reads none yet"),
+            ("git+https://h/r.git#v1:s.json", "git+https://h/r.git#v1:s.json by : it takes Git to read it, and there is no Git here"),
             ("gone.json", "file:///p/gone.json by : there is no such file"),
             ("d", "file:///p/d by : it is a folder"),
         ] {
@@ -206,7 +211,7 @@ test "only a whole schema that is there can be used" {
 }
 
 test "a catalog that cannot be read is the answer of the files that need it" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [])?
         put("/p/y.json", r#"{"$schema": "s.json"}"#)?
         put("/p/s.json", "{}")?
@@ -230,7 +235,7 @@ file:///p/s.json by /p/a/.schemas/catalog.json"
 }
 
 test "an entry without patterns fits no file" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [])?
         put("/p/.schemas/catalog.json", r#"{"schemas": [{"url": "r.json"}, {"url": "s.json", "fileMatch": ["x.json"]}]}"#)?
         put("/p/.schemas/s.json", "{}")?
@@ -263,7 +268,7 @@ test "nothing takes the place of a catalog or a side file that is there and that
         (at.clone(), "/p/gone", "catalog.json", "the link $at leads nowhere"),
         ("$at/catalog.json", "/p/far", "catalog.json", "it is a folder"),
     ] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
             project("/p/a/x.json", [("../far/s.json", "**")])?
             put("/p/far/s.json", "{}")?
             std.sys.Fs.make_dir_all(std.path.parent(link)?)?
@@ -272,7 +277,7 @@ test "nothing takes the place of a catalog or a side file that is there and that
             assert search(["/p/a/x.json"])?.answers == " by $at/$file: $why"
         }
     }
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/a/x.json", [("http://h/s.json", "**")])?
         put("$at/s.json", r#"{"$id": "http://h/s.json"}"#)?
         put("/p/a/y.json", r#"{"$schema": "http://h/s.json"}"#)?
@@ -285,7 +290,7 @@ test "nothing takes the place of a catalog or a side file that is there and that
 }
 
 test "a folder that this user may not enter has no catalog, because nothing says that there is one" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [])?
         put("/home/me/.schemas/catalog.json", catalog([("s.json", "**")]))?
         put("/home/me/.schemas/s.json", "{}")?
@@ -297,7 +302,7 @@ test "a folder that this user may not enter has no catalog, because nothing says
 }
 
 test "a file that is called .schemas holds no catalog" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/a/x.json", [("s.json", "**")])?
         put("/p/.schemas/s.json", "{}")?
         put("/p/a/.schemas", "")?
@@ -306,7 +311,7 @@ test "a file that is called .schemas holds no catalog" {
 }
 
 test "a path counts with its escapes resolved, or else as it is written" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("../a%20b/s.json", "x.json"), ("https://h/s.json", "z.json")])?
         put("/p/.schemas/config.json", r#"{"extends": ["../a%20b"], "sources": {"https://h/": "../a%20b"}}"#)?
         for name in ["w", "z"] { put("/p/$name.json", "{}")? }
@@ -333,7 +338,7 @@ file:///p/$url/.schemas/s.json by /p/$folder/.schemas/catalog.json through /p/.s
 }
 
 test "a name that is too long for the disk is not there" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/x.json", "{}")?
         provide { Shut("/p/a%20b", .Other { code: std.os.ENAMETOOLONG }) } { assert search(["/p/x.json"], given: "a%20b/s.json")?.answers == "file:///p/a%20b/s.json by : there is no such file" }
     }
@@ -353,7 +358,7 @@ priv layer Read(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs ne
 }
 
 test "the schema files of a folder are read once for all catalogs in it and all data files" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("urn:gone", "x.json")])?
         put("/p/y.json", r#"{"$schema": "urn:none"}"#)?
         put("/p/.schemas/config.json", r#"{"extends": ["one.json", "../c/.schemas/one.json", "../c/.schemas/two.json"]}"#)?
@@ -372,7 +377,7 @@ test "the schema files of a folder are read once for all catalogs in it and all 
 }
 
 test "a download is asked for once, and a failed one is the answer of the files that need it" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("http://h/a.json", "x*.json"), ("http://h/b.json", "y*.json"), ("http://h/c.json", "z.json")])?
         for name in ["x2", "y", "y2", "z"] { put("/p/$name.json", "{}")? }
         let seen = search(["/p/x.json", "/p/y.json", "/p/x2.json", "/p/y2.json", "/p/z.json"], web: [("http://h/a.json", .Ok("{}")), ("http://h/b.json", .Err("the server answered HTTP 404")), ("http://h/c.json", .Ok("<html>"))])?
@@ -387,7 +392,7 @@ http://h/c.json by /p/.schemas/catalog.json: the server did not send valid JSON.
 }
 
 test "only a search for the text asks the web" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("http://h/a.json", "**")])?
         let seen = search(["/p/x.json"], upto: .Choice)?
         assert seen.answers == "http://h/a.json by /p/.schemas/catalog.json" && seen.asked == ""
@@ -396,7 +401,7 @@ test "only a search for the text asks the web" {
 
 /// The text that counts for one address, or why there is none, and whether somebody asked for it. Without
 /// a body, the server is silent.
-priv fn fetched(body: Option<Result<str, str>>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
+priv fn fetched(body: Option<Result<str, str>>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault, std.sys.IoError, std.Malformed } {
     put("/p/x.json", "{}")?
     let web: Vec<(str, Result<str, str>)> = if body is .Some(b) { [("http://h/a.json", b.clone())] } else { [] }
     let seen = search(["/p/x.json"], web: web, given: "http://h/a.json")?
@@ -405,7 +410,7 @@ priv fn fetched(body: Option<Result<str, str>>) -> str needs { std.sys.Fs, std.s
 }
 
 test "a saved schema counts for a day, and longer if the server fails" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         assert fetched(.Some(.Ok("1")))? == "1, asked"
         std.sys.Clock.Test.advance(std.time.seconds(86_399))
         assert fetched(.Some(.Ok("2")))? == "1"
@@ -418,7 +423,7 @@ test "a saved schema counts for a day, and longer if the server fails" {
 }
 
 test "a failed download counts for a minute" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         assert fetched(.Some(.Err("gone")))? == "gone, asked"
         std.sys.Clock.Test.advance(std.time.seconds(59))
         assert fetched(.Some(.Ok("1")))? == "gone (59 seconds ago, and the next try is a minute after that one)"
@@ -428,14 +433,14 @@ test "a failed download counts for a minute" {
 }
 
 test "without a home folder, nothing is saved" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Empty } {
+    provide { Computer, std.sys.Env.Empty } {
         assert fetched(.Some(.Ok("1")))? == "it cannot be saved, because no home folder is known, asked"
         assert fetched(.Some(.Err("gone")))? == "gone, asked"
     }
 }
 
 test "the end of the wait is a failed download" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         assert fetched(.None)? == "it took too long, asked"
         std.sys.Clock.Test.advance(std.time.seconds(60))
         assert fetched(.Some(.Ok("1")))? == "1, asked"
@@ -446,7 +451,7 @@ test "the end of the wait is a failed download" {
 
 test "the values of a file do not decide what is asked for" {
     for values in [r#""a": "b""#, r#""a": "http://h/1.json", "b": {"$schema": "http://h/2.json"}, "$id": "http://h/beside.json", "c": "http://h/source/s.json""#] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
             project("/p/x.json", [("http://h/x.json", "x.json"), ("http://h/beside.json", "beside.json"), ("http://h/source/s.json", "source.json")])?
             put("/p/.schemas/config.json", r#"{"extends": ["../b"], "sources": {"http://h/source/": "."}}"#)?
             for name in ["beside", "s"] { put("/p/.schemas/$name.json", "{\"$$id\": \"http://h/$name.json\"}")? }
@@ -460,7 +465,7 @@ test "the values of a file do not decide what is asked for" {
 }
 
 test "a file that cannot be read names nothing" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         for (name, text) in [("x.json", r#"{"$schema": "http://h/a.json", "a": }"#), ("x.yaml", "# yaml-language-server: $$schema=http://h/a.json\na: [\n"), ("x.toml", "#:schema http://h/a.json\na = \n")] {
             put("/p/$name", text)?
             assert try { jyt.source.named("/p/$name")?.is_some() } catch { jyt.source.Fault { .. } => true }

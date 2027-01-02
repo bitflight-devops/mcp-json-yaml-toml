@@ -113,15 +113,11 @@ pub fn Facts.tip(f: Facts, shared: jyt.place.Shared) -> Result<str, str> fails {
     }
 }
 
-/// What the commit of a path has there, or nothing for a path on this disk
-priv fn Facts.in_commit(f: Facts, path: str) -> Option<jyt.disk.Thing> {
-    let top = jyt.place.commit_of(path)?
-    let commit = f.commits.get_view(top)?
-    .Some(commit.at(jyt.place.decoded(path[top.len()..path.len()].clone())))
-}
+/// The commit that has a path, or nothing for a path on this disk
+pub fn Facts.commit(f: Facts, path: str) -> Option<view jyt.commit.Commit> from { f } { f.commits.get_view(jyt.place.commit_of(path)?) }
 
 pub fn Facts.at(f: Facts, path: str) -> There fails { Wants } {
-    if f.in_commit(path) is .Some(thing) { return There { real: path.clone(), thing } }
+    if f.commit(path) is .Some(commit) { return There { real: path.clone(), thing: commit.at(path) } }
     let .Some(found) = f.at.get_view(path) else { fail Wants { facts: [.At(path.clone())] } }
     found.to_owned()
 }
@@ -143,7 +139,7 @@ pub fn Facts.side(f: Facts, path: str) -> jyt.disk.Read<view jyt.side.Side> from
 
 /// What a file holds. Its commit says so if there is none.
 priv fn Facts.content<T>(f: Facts, files: Map<str, jyt.disk.Read<T>>, fact: Fact, path: str) -> jyt.disk.Read<view T> from { files } fails { Wants } {
-    if f.in_commit(path) is .Some(thing) && thing.unread<view T>() is .Some(none) { return none }
+    if f.commit(path) is .Some(commit) && commit.at(path).unread<view T>() is .Some(none) { return none }
     let .Some(found) = files.get_view(path) else { fail Wants { facts: [fact.clone()] } }
     if found is .Holds(what) { return .Holds(what) }
     if found is .Broken(why) { .Broken(why.clone()) } else { .Absent }

@@ -9,7 +9,7 @@ priv fn holds(folder: str, entries: Vec<(str, str)>, side: str = "") needs { std
 }
 
 test "a catalog that a side file names counts after the one of its folder, for the files that it is for" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/c/list.json", catalog([("s.json", "**")]))?
         put("/p/c/s.json", "{}")?
@@ -25,7 +25,7 @@ nothing "
 }
 
 test "the catalogs at one distance count alike, and before those further away" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         holds("/p", [("s.json", "**")])?
         // No catalog, only a side file
@@ -43,7 +43,7 @@ file:///p/.schemas/s.json by /p/.schemas/catalog.json"
 }
 
 test "the patterns of a shared catalog start where those of the folder do that brings it in" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         for folder in ["/p/a", "/p"] { holds(folder, [], "{\"extends\": [\"${if folder == "/p" { "../c" } else { "../../c" }}\"]}")? }
         holds("/p/c", [("s.json", "a/x.json")])?
@@ -55,7 +55,7 @@ file:///p/c/.schemas/s.json by /p/c/.schemas/catalog.json through /p/a/.schemas/
 }
 
 test "only the main catalog of a folder brings in others" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/.schemas/config.json", r#"{"extends": ["../b/.schemas/public.json"]}"#)?
         holds("/p/b", [("s.json", "**")], r#"{"extends": ["../../c"], "explicitOnly": ["**"]}"#)?
@@ -67,7 +67,7 @@ test "only the main catalog of a folder brings in others" {
 }
 
 test "a config.json that is not in a folder .schemas is no side file" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [])?
         put("/p/x.json", r#"{"$schema": "https://h/s.json"}"#)?
         put("/p/.schemas/config.json", r#"{"extends": ["../c/catalog.json"]}"#)?
@@ -84,9 +84,9 @@ test "nothing takes the place of a catalog that cannot be read" {
         ("../../b", "/p/b/.schemas/catalog.json through /p/a/.schemas/config.json: This file is not a catalog in the format of SchemaStore.org."),
         ("../../../q", "/p/a/.schemas/config.json: extends[0] leads out of the repository /p, to /q/.schemas/catalog.json"),
         ("../l", "/p/a/.schemas/config.json: extends[0] leads out of the repository /p through a link, to /q/.schemas/catalog.json"),
-        ("git+ssh://git@h/r.git#v1", "git+ssh://git@h/r.git#v1:.schemas/catalog.json through /p/a/.schemas/config.json: it is in another Git repository, and this program reads none yet"),
+        ("git+ssh://git@h/r.git#v1", "git+ssh://git@h/r.git#v1:.schemas/catalog.json through /p/a/.schemas/config.json: it takes Git to read it, and there is no Git here"),
     ] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
             put("/p/.git/HEAD", "")?
             holds("/p", [("s.json", "**")])?
             holds("/p/a", [("s.json", "x.json")], "{\"extends\": [\"$extends\"]}")?
@@ -100,7 +100,7 @@ test "nothing takes the place of a catalog that cannot be read" {
 }
 
 test "a side file in no repository can lead to any folder" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         holds("/p", [], r#"{"extends": ["../../q"], "sources": {"https://h/": "../../r"}}"#)?
         holds("/q", [("https://h/s.json", "**")])?
         put("/r/s.json", "{}")?
@@ -138,7 +138,7 @@ test "a side file with another form is the answer of the files that it could be 
         (r#"{"explicitOnly": "a"}"#, "$$.explicitOnly: a list of patterns was expected."),
         (r#"{"explicitOnly": [""]}"#, "$$.explicitOnly[0]: a pattern that does not end with a slash was expected."),
     ] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
             put("/p/.git/HEAD", "")?
             holds("/p/a", [("s.json", "x.json")], text.clone())?
             holds("/p", [("s.json", "**")])?
@@ -154,7 +154,7 @@ https://h/z.json by /p/a/z.json: /p/a/.schemas/config.json cannot be read, and i
 }
 
 test "a key that means nothing has no effect, and is named without a login" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         holds("/p", [], r#"{"future": 1, "https://user:password@h/": "../a", "extends": [{"catalog": "../b", "note": "b"}]}"#)?
         holds("/p/b", [("s.json", "**")])?
@@ -167,7 +167,7 @@ test "a key that means nothing has no effect, and is named without a login" {
 }
 
 test "the last of two keys with one name counts" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         holds("/p/b", [("s.json", "**")])?
         put("/p/.schemas/catalog.json", r#"{"schemas": 7, "schemas": []}"#)?
@@ -178,7 +178,7 @@ test "the last of two keys with one name counts" {
 }
 
 test "a root ends the search at its folder, and is named if it keeps others away" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/w/p/.git/HEAD", "")?
         for folder in ["/w/p", "/w", "/home/me"] { holds(folder, [("s.json", "**")])? }
         holds("/w/p/b", [("s.json", "y.json")], r#"{"root": true}"#)?
@@ -203,7 +203,7 @@ test "a root ends the search at its folder, and is named if it keeps others away
 }
 
 test "the patterns of explicitOnly count from each side file that counts" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/w/p/.git/HEAD", "")?
         holds("/w/p", [("s.json", "y.json")], r#"{"extends": [{"catalog": "../b", "files": ["a/*", "c/*"]}], "explicitOnly": ["y.json"]}"#)?
         holds("/w/p/b", [], r#"{"explicitOnly": ["**/x.json", "a/**"]}"#)?
@@ -218,7 +218,7 @@ nothing explicitOnly in /home/me/.schemas/config.json has the pattern d/x.json, 
 }
 
 test "outside the project, the nearest folder above counts first, and the home folder last" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/home/me/w/p/.git/HEAD", "")?
         holds("/home/me/w/p", [("s.json", "x.json")])?
         holds("/home/me/w", [("s.json", "p/y.json")])?
@@ -239,7 +239,7 @@ nothing  (Topic.LeftOut file:///home/me/.schemas/s.json: /home/me/.schemas/catal
 
 test "the patterns of the home folder start at the top of the repository, in the home folder, or at the top of the disk" {
     for (file, pattern) in [("/w/p/a/x.json", "a/x.json"), ("/home/me/p/a/x.json", "a/x.json"), ("/home/me/q/x.json", "q/x.json"), ("/r/x.json", "r/x.json")] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
             for top in ["/w/p", "/home/me/p"] { put("$top/.git/HEAD", "")? }
             holds("/home/me", [("s.json", pattern.clone())])?
             put(file, "{}")?
@@ -249,7 +249,7 @@ test "the patterns of the home folder start at the top of the repository, in the
 }
 
 test "above a repository, a folder of another user does not count, unless a side file names it" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/w/p/.git/HEAD", "")?
         holds("/w", [("s.json", "**")])?
         holds("/home/me", [("s.json", "z.json")])?
@@ -266,7 +266,7 @@ test "above a repository, a folder of another user does not count, unless a side
 }
 
 test "a source leads from the longest start of an address to a file" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/x.json", "{}")?
         for name in ["a b", "one/c", "two/c"] { put("/p/c/$name.json", "{}")? }
@@ -299,7 +299,7 @@ test "a source leads from the longest start of an address to a file" {
 }
 
 test "a source cannot lead out of its repository, also not through a link" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/x.json", "{}")?
         put("/q/s.json", "{}")?
@@ -312,7 +312,7 @@ test "a source cannot lead out of its repository, also not through a link" {
 }
 
 test "a source that leads nowhere hides what is further away, but not another catalog at its distance" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/a/x.json", r#"{"$schema": "https://h/s.json"}"#)?
         holds("/p/a", [], r#"{"extends": ["../../b", "../../c"]}"#)?
@@ -334,7 +334,7 @@ test "a source that leads nowhere hides what is further away, but not another ca
 }
 
 test "a folder outside the project does not change what an address in the project means" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/w/p/.git/HEAD", "")?
         holds("/w/p", [("https://h/s.json", "x.json")])?
         holds("/w", [("https://h/s.json", "*/y.json")], r#"{"sources": {"https://h/": "../c"}}"#)?
@@ -350,7 +350,7 @@ test "a folder outside the project does not change what an address in the projec
 }
 
 test "a shared catalog that cannot be read does not end the search for an address" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/a/x.json", r#"{"$schema": "https://h/s.json"}"#)?
         holds("/p/a", [], r#"{"extends": ["../../gone", "git+https://h/r.git", "../../../q"]}"#)?
@@ -358,13 +358,13 @@ test "a shared catalog that cannot be read does not end the search for an addres
         put("/p/c/s.json", "{}")?
         let seen = search(["/p/a/x.json"])?
         assert file_of(seen.first) == "/p/c/s.json"
-        assert seen.answers == "https://h/s.json by /p/a/x.json (Topic.NotRead /p/gone/.schemas/catalog.json: there is no such file) (Topic.NotRead git+https://h/r.git#HEAD:.schemas/catalog.json: it is in another Git repository, and this program reads none yet) (Topic.NotRead /p/a/.schemas/config.json: extends[2] leads out of the repository /p, to /q/.schemas/catalog.json)"
+        assert seen.answers == "https://h/s.json by /p/a/x.json (Topic.NotRead /p/gone/.schemas/catalog.json: there is no such file) (Topic.NotRead git+https://h/r.git#HEAD:.schemas/catalog.json: it takes Git to read it, and there is no Git here) (Topic.NotRead /p/a/.schemas/config.json: extends[2] leads out of the repository /p, to /q/.schemas/catalog.json)"
     }
 }
 
 test "a catalog that a side file names and that cannot be read has nothing for an address, and a note names it" {
     for (side, file) in [(r#"{"sources": {"https://h/": "../c"}}"#, "/p/a/c/s.json"), ("{}", "/p/a/.schemas/s.json"), (r#"{"extends": ["../../b"]}"#, "/p/b/.schemas/s.json")] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        provide { Computer, std.sys.Env.Fixed(me()) } {
             put("/p/.git/HEAD", "")?
             put("/p/x.json", r#"{"$schema": "https://h/s.json"}"#)?
             put("/p/a/x.json", r#"{"$schema": "https://h/s.json"}"#)?
@@ -383,7 +383,7 @@ test "a catalog that a side file names and that cannot be read has nothing for a
 }
 
 test "the catalog of the project itself is not lost, also if one that it names leads back to it" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/a/x.json", r#"{"$schema": "urn:x"}"#)?
         holds("/p/a", [], r#"{"extends": ["../../b"]}"#)?
@@ -394,7 +394,7 @@ test "the catalog of the project itself is not lost, also if one that it names l
 }
 
 test "a search for a side file names what nobody can use of it" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         holds("/p/b", [])?
         put("/p/c/.schemas/catalog.json", "{}")?
@@ -405,7 +405,7 @@ test "a search for a side file names what nobody can use of it" {
         put("/p/.schemas/config.json", r#"{"extends": ["../b", "../gone", {"catalog": "../c", "files": ["a"]}, "git+https://h/r.git"], "sources": {"https://h/c": "../c", "https://h/f": "../c/file", "https://h/d": "../d", "https://h/l": "../l", "https://h/q": "../../q"}}"#)?
         let notes = [
             "/p/gone/.schemas/catalog.json: there is no such file", "/p/c/.schemas/catalog.json: This file is not a catalog in the format of SchemaStore.org.",
-            "git+https://h/r.git#HEAD:.schemas/catalog.json: it is in another Git repository, and this program reads none yet", "/p/c/file: there is no such folder",
+            "git+https://h/r.git#HEAD:.schemas/catalog.json: it takes Git to read it, and there is no Git here", "/p/c/file: there is no such folder",
             "/p/.schemas/config.json: sources leads out of the repository /p through a link, to /q", "/p/l: the link /p/l leads nowhere", "/p/.schemas/config.json: sources leads out of the repository /p, to /q",
         ]
         assert search(["/p/.schemas/config.json"])?.answers == " by ${std.text.join([" (Topic.NotRead $n)" for n in notes], "")}"
@@ -414,7 +414,7 @@ test "a search for a side file names what nobody can use of it" {
 }
 
 test "only the call can give a side file another schema than its own" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+    provide { Computer, std.sys.Env.Fixed(me()) } {
         holds("/p", [("s.json", "**")], r#"{"$schema": "s.json"}"#)?
         let seen = search(["/p/.schemas/config.json"])?
         assert seen.answers == " by " && seen.first.outcome is .One { schema } && schema.layer is .Program

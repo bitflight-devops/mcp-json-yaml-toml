@@ -1,0 +1,141 @@
+/// Searches that take files from other repositories with the Git of this computer. Without a Git, these tests fail.
+namespace jyt.search
+
+/// The time of this computer and some seconds
+priv layer Later(seconds: i64): std.sys.Clock needs { std.sys.Clock } {
+    fn wall() -> std.time.Timestamp { std.time.add(std.sys.Clock.wall(), std.time.seconds(seconds)) ?? std.sys.Clock.wall() }
+    ..
+}
+
+/// A folder with all that a test has: the repositories of `https://h/` in `hosts`, a home folder, and the project `p`
+priv struct Bed { top: str, env: Vec<(str, str)> }
+
+priv fn bed(settings: str = "") -> Bed needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    if std.sys.which("git", .BinaryOnly) is .None { fail std.sys.io(.NotFound, "git, which this test needs") }
+    let top = jyt.place.under(std.sys.Fs.resolve(std.sys.temp_dir())?, "jyt-test-${std.enc.hex_str(std.sys.Random.bytes(6)?)}")
+    let hosts = jyt.place.Place.File("$top/hosts/").address()
+    let rest = if settings.is_empty() { "[uploadpack]\n\tallowFilter = true\n" } else { settings.clone() }
+    for folder in ["home", "hosts", "p/.git", "tmp"] { std.sys.Fs.make_dir_all("$top/$folder")? }
+    put("$top/settings", "[user]\n\tname = t\n\temail = t@example.org\n[url \"$hosts\"]\n\tinsteadOf = https://h/\n$rest")?
+    let env: Vec<(str, str)> = [("HOME", "$top/home"), ("USERPROFILE", "$top/home"), ("TMPDIR", "$top/tmp"), ("TEMP", "$top/tmp"), ("GIT_CONFIG_GLOBAL", "$top/settings"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_ALLOW_PROTOCOL", "file")]
+    for name in ["PATH", "SystemRoot"] { if std.sys.Env.var(name) is .Some(value) { env.push((name.clone(), value)) } }
+    Bed { top, env }
+}
+
+priv fn Bed.remove(b: Bed) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(b.top) }
+
+/// What the program finds in its environment. Git writes down in `trace` what it does
+priv fn Bed.variables(b: Bed, more: Vec<(str, str)> = []) -> std.sys.EnvMap {
+    let all: Vec<(str, str)> = [("GIT_TRACE", "${b.top}/trace"), ("GIT_TRACE_PACKET", "${b.top}/trace")]
+    all.append_cloned(b.env)
+    all.append_cloned(more)
+    std.sys.EnvMap.from(all) ?? std.sys.EnvMap.empty()
+}
+
+priv fn Bed.git(b: Bed, folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c = std.sys.command("git")
+    c.args = args.clone()
+    c.cwd = folder.clone()
+    c.env = .Some(["$name=$value" for (name, value) in b.env])
+    std.sys.Process.run(c)?.stdout.trim()
+}
+
+/// Commits files to a repository, lets a tag lead there, and gives the ID
+priv fn Bed.publish(b: Bed, name: str, files: Vec<(str, str)>, tag: str = "v1", init: Vec<str> = []) -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    let folder = "${b.top}/hosts/$name.git"
+    for (path, text) in files { put("$folder/$path", text)? }
+    if !std.sys.Fs.exists("$folder/.git")? {
+        let args: Vec<str> = ["init", "-q"]
+        args.append_cloned(init)
+        b.git(folder, args)?
+    }
+    b.git(folder, ["add", "-A"])?
+    b.git(folder, ["commit", "-q", "--allow-empty", "-m", "x"])?
+    b.git(folder, ["tag", "-f", "-a", "-m", "x", tag.clone()])?
+    b.git(folder, ["rev-parse", "HEAD"])?
+}
+
+/// A project, and the repository whose catalog it uses. The path of the schema starts in `.schemas`
+priv fn Bed.orders(b: Bed, schema: str = "order.json") -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    put("${b.top}/p/x.json", "{}")?
+    put("${b.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)?
+    b.publish("orders", [(".schemas/catalog.json", catalog([(schema.clone(), "*.json")])), (".schemas/$schema", "{\"title\": \"one\"}")])?
+}
+
+/// Searches for the schema of `x.json` in the project
+priv fn Bed.check(b: Bed, wait: i64 = 30) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { jyt.source.Fault } { search(["${b.top}/p/x.json"], .{ wait })? }
+
+/// The commands that the program ran since the last call, in their order, and what it asked the servers for
+priv fn Bed.ran(b: Bed) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("${b.top}/trace")? { return ([], []) }
+    let commands: Vec<str> = []
+    let wants: Vec<str> = []
+    for line in std.text.from_utf8_lossy(std.sys.Fs.read("${b.top}/trace")?).lines() {
+        if line.contains("trace: built-in: git ") {
+            let command = line.split("trace: built-in: git ")[1].clone()
+            if ["fetch ", "diff-tree ", "cat-file ", "ls-remote "].to_vec().any({ c => command.starts_with(c) }) { commands.push(command) }
+        }
+        if line.contains("fetch> want ") { wants.push(line.split("fetch> ")[1].clone()) }
+    }
+    std.sys.Fs.remove("${b.top}/trace")?
+    (commands, wants)
+}
+
+/// Only the names of the commands
+priv fn Bed.names(b: Bed) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.join([c.split(" ")[0].clone() for c in b.ran()?.0], " ") }
+
+/// The files that the program saved of other repositories
+priv fn Bed.saved(b: Bed) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let top = "${b.top}/home/.cache/mcp-json-yaml-toml/git"
+    let out: Vec<str> = []
+    for folder in std.sys.Fs.list(top)? { for file in std.sys.Fs.list("$top/${folder.name}")? { out.push("$top/${folder.name}/${file.name}") } }
+    out
+}
+
+/// What is in the file that holds the schema of the first answer
+priv fn text_of(seen: Seen) -> str needs { std.sys.Fs } {
+    let .One { schema } = seen.first.outcome else { return "" }
+    std.sys.Fs.read_text(schema.file) ?? ""
+}
+
+test "the first check of a file gets its schema with four commands of Git, and the next one with none" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let id = bed.orders()?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            let first = bed.check()?
+            assert first.answers == "git+https://h/orders.git#$id:.schemas/order.json by git+https://h/orders.git#$id:.schemas/catalog.json through ${bed.top}/p/.schemas/config.json"
+            assert text_of(first) == "{\"title\": \"one\"}"
+            assert bed.names()? == "fetch diff-tree fetch cat-file"
+            let second = bed.check()?
+            assert second.answers == first.answers && text_of(second) == text_of(first)
+            assert bed.names()? == ""
+            assert std.sys.Fs.list("${bed.top}/tmp")?.is_empty()
+        }
+    }
+}
+
+test "a saved commit counts for an hour, and a new one brings each file that was read before" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let _ = bed.orders("../parts/order.json")?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            let first = bed.check()?
+            let _ = bed.ran()?
+            let id = bed.publish("orders", [("parts/order.json", "{\"title\": \"two\"}")])?
+            provide { Later(3500) } { assert bed.check()?.answers == first.answers && bed.names()? == "" }
+            provide { Later(3700) } {
+                let seen = bed.check()?
+                assert seen.answers.starts_with("git+https://h/orders.git#$id:parts/order.json by ") && text_of(seen) == "{\"title\": \"two\"}"
+                assert bed.names()? == "fetch diff-tree fetch cat-file"
+            }
+            // The tag did not move
+            provide { Later(7400) } { assert text_of(bed.check()?) == "{\"title\": \"two\"}" && bed.names()? == "fetch diff-tree" }
+            provide { Later(7500) } { assert text_of(bed.check()?) == "{\"title\": \"two\"}" && bed.names()? == "" }
+            // Nothing leads to the list of the old commit any more
+            assert bed.saved()?.filter({ path => path.ends_with(".list") }).len() == 1
+        }
+    }
+}

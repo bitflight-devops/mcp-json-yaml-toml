@@ -26,15 +26,20 @@ pub fn stem_of(name: str) -> Option<str> {
     .None
 }
 
-/// The two files that a project keeps under fixed names hold no schema, and folders further down do not count.
+/// Whether a file in this folder can hold a schema. The two that a project keeps under fixed names hold none.
+pub fn counts(folder: str, name: str) -> bool {
+    let catalog = jyt.place.under(folder, "catalog.json")
+    let path = jyt.place.under(folder, name)
+    stem_of(name) is .Some(_) && !(jyt.side.of(catalog) is .Some(side) && (path == catalog || path == side))
+}
+
+/// Folders further down do not count.
 pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Users } {
     let found = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return .Err("the folder $folder cannot be listed") } }
-    let catalog = jyt.place.under(folder, "catalog.json")
-    let side = jyt.side.of(catalog)
     let files: Vec<Own> = []
     for f in found {
+        if !counts(folder, f.name) { continue }
         let path = jyt.place.under(folder, f.name)
-        if stem_of(f.name) is .None || side is .Some(s) && (path == catalog || path == s) { continue }
         let thing = jyt.disk.at(path)
         if thing is .Absent | .Folder { continue }
         let says: Result<str, str> = if thing.no_file() is .Some(why) { .Err(why) } else { said(path) }
@@ -43,8 +48,9 @@ pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Us
     .Ok(Beside { shared: jyt.users.Users.share(folder), files })
 }
 
-priv fn said(path: str) -> Result<str, str> needs { std.sys.Fs } {
-    try { .Ok(jyt.source.whole(.{ path: path.clone(), schema: true }) { t => .Ok(address_in(t)) }?) } catch { jyt.source.Fault { text } => .Err(text) }
+/// What the schema in a file says as its address, as in `Own`
+pub fn said(file: str) -> Result<str, str> needs { std.sys.Fs } {
+    try { .Ok(jyt.source.whole(.{ path: file.clone(), schema: true }) { t => .Ok(address_in(t)) }?) } catch { jyt.source.Fault { text } => .Err(text) }
 }
 
 /// The address that a schema has as its `$id`, or as its `id` in the drafts that call it so

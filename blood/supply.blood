@@ -4,40 +4,144 @@ namespace jyt.supply
 
 pub struct Supply {
     pub known: jyt.choice.Facts
-    /// The addresses that nobody has asked for yet
-    priv web: Vec<str> = []
+    priv began: std.time.Timestamp
+    /// Nothing before the first fact about another repository. Most projects need none
+    priv commits: Option<jyt.commits.Commits> = .None
+    /// By the top of each commit, the version that led to it
+    priv led: Map<str, jyt.place.Version>
+    /// What nobody has fetched yet
+    priv next: Orders = .{}
+    /// The facts that wait for something that is ordered
+    priv ordered: Set<jyt.choice.Fact>
 }
 
-pub fn open() -> Supply needs { std.sys.Fs, std.sys.Env } {
+/// What has to be fetched. Each address and each repository at a version is there once
+pub struct Orders { pub web: Vec<str> = [], pub git: Vec<Order> = [] }
+
+/// What Git has to get in one connection, and the facts that come of it
+pub struct Order { priv commits: jyt.commits.Commits, priv ask: jyt.commits.Ask, priv facts: Vec<jyt.choice.Fact> }
+
+/// An order that is done
+pub struct Done { priv facts: Vec<jyt.choice.Fact>, priv result: Result<jyt.commit.Commit, str> }
+
+pub fn open() -> Supply needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let home = std.sys.home_dir()
     if home is .Some(path) { home = .Some(jyt.disk.real(path)) }
-    Supply { known: jyt.choice.Facts.new(home) }
+    Supply { known: jyt.choice.Facts.new(home), began: std.sys.Clock.wall(), led: Map.new(), ordered: Set.new() }
 }
 
-/// Says whether the fact is known now. If not, what it needs is in the next `orders`.
-pub fn Supply.give(mut s: Supply, fact: jyt.choice.Fact) -> bool needs { jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+/// Says whether the fact is known now. If not, what it needs is in the next `orders`, or was in one before. `files` are
+/// those that the choice looks at next, as in `Wants`.
+pub fn Supply.give(mut s: Supply, fact: jyt.choice.Fact, files: Vec<jyt.place.Shared>) -> bool needs { jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match fact {
         .At(path) => s.known.give_at(path, .{ real: jyt.disk.real(path), thing: jyt.disk.at(path) }),
         .Folder(path) => s.known.give_folder(path, folder(path)),
-        .Catalog(path) => s.known.give_catalog(path, jyt.disk.read(path) { p => try jyt.catalog.read(p) }),
-        .Side(path) => s.known.give_side(path, jyt.disk.read(path) { p => try jyt.side.read(p) }),
+        .Tip(version) => return s.give_tip(version, [f.path.clone() for f in files if f.version == version]),
+        .Catalog(path) | .Side(path) | .Beside(path) | .Text(path) if jyt.place.commit_of(path) is .Some(_) => return s.give_shared(fact, path, .None),
+        .Catalog(path) => s.known.give_catalog(path, jyt.disk.read(path) { p => try jyt.catalog.read(p, p) }),
+        .Side(path) => s.known.give_side(path, jyt.disk.read(path) { p => try jyt.side.read(p, p) }),
         .Beside(path) => s.known.give_beside(path, jyt.beside.read(path)),
         .Text(address) => {
-            let .Some(saved) = jyt.store.look(address) else { s.web.push(address.clone()); return false }
+            if s.ordered.contains(fact) { return false }
+            let .Some(saved) = jyt.store.look(address) else {
+                s.ordered.insert(fact.clone())
+                s.next.web.push(address.clone())
+                return false
+            }
             s.known.give_text(address, saved)
         },
-        .Tip(version) => s.known.give_tip(version, .Err("it is in another Git repository, and this program reads none yet")),
     }
     true
 }
 
-/// What to ask the web for, each address once
-pub fn Supply.orders(mut s: Supply) -> Vec<str> { std.mem.take(mut s.web) }
+/// What to fetch now
+pub fn Supply.orders(mut s: Supply) -> Orders { std.mem.replace(mut s.next, .{}) }
 
-/// Gives the fact that an address was asked for
+pub fn Order.get(o: Order, until: std.time.Timestamp) -> Done needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } { Done { facts: o.facts.clone(), result: o.commits.get(o.ask, until) } }
+
+/// Says which facts are known now
+pub fn Supply.take(mut s: Supply, done: Done) -> Vec<jyt.choice.Fact> needs { std.sys.Fs, std.sys.Clock } {
+    let why: Option<str> = .Some(match done.result { .Ok(_) => "somebody has removed the saved file", .Err(why) => why.clone() })
+    for fact in done.facts {
+        if fact is .Tip(version) { s.lead(version, done.result) } else if fact is .Catalog(path) | .Side(path) | .Beside(path) | .Text(path) { s.give_shared(fact, path, why) }
+    }
+    done.facts.clone()
+}
+
 pub fn Supply.take_download(mut s: Supply, came: jyt.web.Answer) -> jyt.choice.Fact needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     s.known.give_text(came.address, jyt.store.keep(came.address, came.body.clone()))
     .Text(came.address.clone())
+}
+
+priv fn Supply.give_tip(mut s: Supply, version: jyt.place.Version, files: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if s.commits is .None { s.commits = jyt.commits.open(s.began) }
+    let .Some(commits) = s.commits else { s.known.give_tip(version, .Err(jyt.saved.NO_FOLDER.clone())); return true }
+    if !s.ordered.contains(.Tip(version.clone())) && commits.look(version) is .Some(counts) { s.lead(version, counts); return true }
+    s.order(.Tip(version.clone()), version, .None, files)
+    false
+}
+
+priv fn Supply.lead(mut s: Supply, version: jyt.place.Version, commit: Result<jyt.commit.Commit, str>) {
+    if commit is .Ok(c) && !s.led.contains(c.top) { s.led.insert(c.top.clone(), version.clone()) }
+    s.known.give_tip(version, commit.clone())
+}
+
+/// Gives a fact about a path in a commit. `late` is why a file is not there if Git was asked for it
+priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, late: Option<str>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let (.Some(commits), .Some(commit)) = (s.commits.clone(), s.known.commit(path)) else { return true }
+    let paths: Vec<str> = if fact is .Beside(_) { [jyt.place.under(path, name) for name in commit.names(path) if jyt.beside.counts(path, name)] } else { [path.clone()] }
+    let files: Vec<Result<str, str>> = []
+    let missing: Vec<str> = []
+    for p in paths {
+        if commits.file(commit, p) is .Some(file) { files.push(file) } else if late is .Some(why) { files.push(.Err(why.clone())) } else { missing.push(p[commit.top.len()..p.len()].clone()) }
+    }
+    if !missing.is_empty() {
+        s.order(fact, s.led.get(commit.top) ?? jyt.place.version_of(commit.top), .Some(commit.to_owned()), missing)
+        return false
+    }
+    match fact {
+        .Catalog(_) => s.known.give_catalog(path, read(files[0]) { file => try jyt.catalog.read(file, path) }),
+        .Side(_) => s.known.give_side(path, read(files[0]) { file => try jyt.side.read(file, path) }),
+        .Beside(_) => s.known.give_beside(path, beside(commit, paths, files)),
+        _ => s.known.give_text(path, files[0].clone()),
+    }
+    true
+}
+
+priv fn read<T>(file: Result<str, str>, use: (str) -> Result<T, jyt.source.Fault>) -> jyt.disk.Read<T> {
+    match file {
+        .Ok(at) => match use(at) { .Ok(holds) => .Holds(holds), .Err(fault) => .Broken(fault.text) },
+        .Err(why) => .Broken(why.clone()),
+    }
+}
+
+/// Nobody but its authors can add a file to a commit. If one of its files could not be fetched, nobody knows what it
+/// says, and it can have any name
+priv fn beside(commit: jyt.commit.Commit, paths: Vec<str>, files: Vec<Result<str, str>>) -> Result<jyt.beside.Beside, str> needs { std.sys.Fs } {
+    let out: Vec<jyt.beside.Own> = []
+    for i in 0..paths.len() {
+        let says: Result<str, str> = match files[i] {
+            .Ok(file) => jyt.beside.said(file),
+            .Err(why) => { if commit.at(paths[i]) is .File { return .Err(why.clone()) }; .Err(why.clone()) },
+        }
+        out.push(.{ name: jyt.place.decoded(paths[i].split("/")[paths[i].split("/").len() - 1]), says, owner: "" })
+    }
+    .Ok(.{ shared: false, files: out })
+}
+
+/// Lets a fact wait for files of a commit, or for the commit itself if none is `known`. What was ordered before is on
+/// its way
+priv fn Supply.order(mut s: Supply, fact: jyt.choice.Fact, version: jyt.place.Version, known: Option<jyt.commit.Commit>, paths: Vec<str>) {
+    for o in mut s.next.git {
+        if !(o.ask.version == version && o.ask.known.is_some() == known.is_some()) { continue }
+        if s.ordered.contains(fact) && !o.facts.contains(fact) { return }
+        for p in paths { if !o.ask.paths.contains(p) { o.ask.paths.push(p.clone()) } }
+        if !o.facts.contains(fact) { o.facts.push(fact.clone()) }
+        s.ordered.insert(fact.clone())
+        return
+    }
+    if !s.ordered.insert(fact.clone()) { return }
+    if s.commits is .Some(commits) { s.next.git.push(.{ commits: commits.clone(), ask: .{ version: version.clone(), known: known.clone(), paths: paths.clone() }, facts: [fact.clone()] }) }
 }
 
 priv fn folder(path: str) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.Fs } {

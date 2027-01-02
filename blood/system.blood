@@ -7,3 +7,6 @@ pub fn slashes(path: str) -> str { if std.os.target() is .Windows { jyt.windows.
 
 /// The path of a file from the one in its URL, which has no escapes any more
 pub fn from_url(path: str) -> str { if std.os.target() is .Windows { jyt.windows.from_url(path) } else { path.clone() } }
+
+/// How to start a program that finds nobody to ask, and that `abort` ends with all that it started
+pub fn alone() -> std.sys.SpawnOptions { if std.os.target() is .Windows { jyt.windows.alone() } else { jyt.posix.alone() } }

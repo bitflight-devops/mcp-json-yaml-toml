@@ -3,7 +3,7 @@ Package {
     name: "jyt"
     entry: "jyt.main"
     toolchain: "0.0.29"
-    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio]
     deps: [Dep { name: "yaml", source: .Blood }, Dep { name: "toml", source: .Blood }]
     // Not every computer with Windows has the C runtime, so the program holds its own copy
     ffi: Ffi { windows: Link { libs: ["libcmt", "libvcruntime", "libucrt"] } }

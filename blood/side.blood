@@ -46,8 +46,9 @@ pub struct Side {
     pub unknown: Vec<str> = []
 }
 
-pub fn read(path: str) -> Side needs { std.sys.Fs } fails { jyt.source.Fault } {
-    jyt.source.whole(.{ path: path.clone() }) { t => try { .Ok(side(t, jyt.place.above(path) ?? "")?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }) } }?
+/// The text is in `file`, and `path` says where the side file is. The two differ for one in a commit.
+pub fn read(file: str, path: str) -> Side needs { std.sys.Fs } fails { jyt.source.Fault } {
+    jyt.source.whole(.{ path: file.clone() }) { t => try { .Ok(side(t, jyt.place.above(path) ?? "")?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }) } }?
 }
 
 priv fn side(t: jyt.tape.Tape, folder: str) -> Side fails { jyt.source.Fault } {
