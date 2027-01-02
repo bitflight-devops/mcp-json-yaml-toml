@@ -256,18 +256,20 @@ def download_json(url: str) -> Schema:
 
 
 def download_unless_failed(
-    url: str, failed: dict[str, tuple[float, Exception]]
+    url: str,
+    failed: dict[str, tuple[float, Exception]],
+    download: Callable[[str], Schema],
 ) -> Schema:
-    """Download JSON data, or raise the same error again if that failed just now.
+    """Download something, or raise the same error again if that failed just now.
 
     Raises:
-        DOWNLOAD_ERRORS: If the URL does not give JSON data in time.
+        DOWNLOAD_ERRORS: If the URL does not give it in time.
     """
     failed_at, problem = failed.get(url, (0.0, None))
     if problem is not None and time.monotonic() - failed_at < RETRY_SECONDS:
         raise problem.with_traceback(None)
     try:
-        return download_json(url)
+        return download(url)
     except DOWNLOAD_ERRORS as e:
         failed[url] = (time.monotonic(), e)
         raise
@@ -425,24 +427,21 @@ class SchemaManager:
         # Why each catalog that the last lookup needed was unavailable, by its URL
         self.catalog_problems: dict[str, str] = {}
 
-    def load_catalog(self, uri: str) -> SchemaCatalog | None:
+    def load_catalog(self, uri: str) -> tuple[SchemaCatalog | None, str | None]:
         """Load a schema catalog from a URL, a file URL, or a file path.
 
         Returns:
             The catalog, or None if it is unavailable and no copy is cached. Then
-            ``catalog_problems`` says why.
+            ``catalog_problems`` says why. Beside it the reason why the download failed,
+            also if a saved copy counts, or None.
         """
-        failed = self.failed_catalog_requests
-        raw_catalog = self.get_raw_catalog(uri, failed)
+        raw_catalog, problem = self.get_raw_catalog(uri)
         catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
         if catalog is None:
-            _, error = failed.get(uri, (0.0, None))
-            self.catalog_problems[uri] = (
-                download_problem(error) if error else NOT_A_CATALOG
-            )
+            self.catalog_problems[uri] = NOT_A_CATALOG if problem is None else problem
         else:
             self.catalog_problems.pop(uri, None)
-        return catalog
+        return catalog, problem
 
     def load_custom_catalogs(self) -> dict[str, SchemaCatalog]:
         """Load the custom catalogs at the same time, without the unavailable ones.
@@ -464,7 +463,7 @@ class SchemaManager:
             return {}
         with ThreadPoolExecutor(max_workers=len(uris)) as executor:
             catalogs = zip(uris, executor.map(self.load_catalog, uris), strict=True)
-            return {uri: catalog for uri, catalog in catalogs if catalog}
+            return {uri: catalog for uri, (catalog, _) in catalogs if catalog}
 
     def get_schema_path(self, schema: SchemaInfo) -> Path:
         """Get the path of a schema file, after downloading the schema if needed.
@@ -706,7 +705,7 @@ class SchemaManager:
 
     def public_step(self, file_path: Path | None) -> Step:
         """Search editor extensions and Schema Store. Without a file, all schemas count."""
-        schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL) or SchemaCatalog()
+        schema_store = self.load_catalog(SCHEMA_STORE_CATALOG_URL)[0] or SchemaCatalog()
         extensions = []
         for named, patterns in self.ide_provider.schemas():
             fit, pattern = best_fit(file_path, patterns, match_in_any_folder)
@@ -753,20 +752,15 @@ class SchemaManager:
         with change_config(self.config_path) as config:
             return config.file_associations.pop(file_str, None) is not None
 
-    def get_raw_catalog(
-        self, uri: str, failed: dict[str, tuple[float, Exception]]
-    ) -> Schema | None:
+    def get_raw_catalog(self, uri: str) -> tuple[Schema | None, str | None]:
         """Get a catalog, using the cache if it was downloaded before.
-
-        Args:
-            uri: URL, file URL, or file path of the catalog.
-            failed: The requests that failed. A new failure is added.
 
         Returns:
             Parsed catalog dict if available, None if fetch fails and no cache exists.
+            Beside it the reason why the fetch failed, or None.
         """
         if not is_web_address(uri):
-            return try_load_local_schema(local_path(uri))
+            return try_load_local_schema(local_path(uri)), None
 
         catalog_path = self.catalog_cache_path(uri)
         if is_cache_valid(catalog_path):
@@ -775,23 +769,23 @@ class SchemaManager:
             except (OSError, ValueError):
                 pass  # Invalid cache, re-fetch
             else:
-                return cached
+                return cached, None
 
-        failed_at, _ = failed.get(uri, (-math.inf, None))
-        if time.monotonic() - failed_at > RETRY_SECONDS:
-            there = identity(catalog_path)
-            try:
-                catalog = download_catalog(uri)
-            except DOWNLOAD_ERRORS as e:
-                failed[uri] = (time.monotonic(), e)
-            else:
-                self.write_cache(catalog_path, uri, catalog, there)
-                return catalog
+        there = identity(catalog_path)
+        try:
+            catalog = download_unless_failed(
+                uri, self.failed_catalog_requests, download_catalog
+            )
+        except DOWNLOAD_ERRORS as e:
+            problem = download_problem(e)
+        else:
+            self.write_cache(catalog_path, uri, catalog, there)
+            return catalog, None
 
         try:
-            return read_saved(catalog_path)
+            return read_saved(catalog_path), problem
         except (OSError, ValueError):
-            return None
+            return None, problem
 
     def catalog_cache_path(self, url: str) -> Path:
         """Get the cache path for a catalog URL."""
@@ -861,7 +855,7 @@ class SchemaManager:
 
         there = identity(cache_path)
         try:
-            schema = download_unless_failed(url, self.failed_downloads)
+            schema = download_unless_failed(url, self.failed_downloads, download_json)
             self.write_cache(cache_path, url, schema, there)
         except DOWNLOAD_ERRORS as e:
             if cache_path.exists():
