@@ -8,12 +8,13 @@ from importlib import import_module
 from pathlib import Path
 
 from mcp_json_yaml_toml.check import check_files
+from mcp_json_yaml_toml.refresh import refresh_schemas
 
 __all__ = ["main"]
 
 
 def main() -> None:  # pragma: no cover
-    """Check files, or start the MCP server."""
+    """Check files, fetch new versions of schemas, or start the MCP server."""
     called = Path(sys.argv[0]).stem
     parser = argparse.ArgumentParser(
         prog=called if called == "jyt" else "mcp-json-yaml-toml",
@@ -28,8 +29,15 @@ def main() -> None:  # pragma: no cover
         "check", help="check that files can be parsed and fit their schemas"
     )
     check.add_argument("files", nargs="*", metavar="FILE")
+    commands.add_parser(
+        "refresh",
+        help="fetch new versions of all schemas, schema catalogs, and shared catalogs that "
+        "are saved on this computer",
+    )
     options = parser.parse_args()
     if options.command == "check":
         sys.exit(check_files(options.files))
+    if options.command == "refresh":
+        sys.exit(refresh_schemas())
     # Only now, because FastMCP takes longer to load than a check of files
     import_module("mcp_json_yaml_toml.server").serve(hook=options.hook)
