@@ -4,6 +4,7 @@ paths:
   - "hatch_build.py"
   - "scripts/*.sh"
   - "packages/mcp_json_yaml_toml/backends/core.py"
+  - "packages/mcp_json_yaml_toml/fetch.py"
   - "packages/mcp_json_yaml_toml/tests/test_outline.py"
 ---
 
@@ -32,6 +33,14 @@ After a change of a reader (`json.blood`, `yaml.blood`, `toml.blood`), compare t
 Python passes the path of the file, the key path, and the other parameters as text. The program reads the file and writes the finished outline as `{"text", "page", "pages", "notes", "names"}`, where `names` is the schema that the file names itself. For a schema, it writes `{"value"}` if the part is short, or else the outline with `title` and `description`, and it ends with 3 if the file holds no schema. It ends with 1 and a message for the agent if there is no outline, and with 2 if it was called in a wrong way. Put no rule about outlines into Python, because it goes when the program is the whole server.
 
 An outline never compares numbers as floats, and lists a value as it stands in the file. Which numbers are one kind depends on the tool that agents read the format with: `jq` compares their value, and `yq` how they are written. `number` in `path.blood` has both rules, for the paths of the program and of a caller.
+
+## Downloads
+
+Code that needs a file from the web asks the service `Web` in `web.blood`. `Web.Helper` starts `fetch.py` for that, because the HTTPS of Blood ignores the proxy settings. `Web.Canned` holds the files of a test. How many downloads run at once, and that another program makes them, stays behind `Web`, so that a layer in Blood can take its place.
+
+- The reason for a failed download never quotes the address, because it can hold a login.
+- `fetch.py` imports nothing that it does not need, because a check waits for its start. The rules for certificates are in `certificates.py`, which `downloads.py` uses too.
+- `web_tests.blood` tests the pipe to a program of a few lines, and `test_fetch.py` tests `fetch.py` against a server on this computer.
 
 ## Memory
 

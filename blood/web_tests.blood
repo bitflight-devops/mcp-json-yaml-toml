@@ -1,0 +1,198 @@
+/// What `Web` promises, with each of its layers. The program that `Web.Helper` starts is a few lines of
+/// Python here, because the pipe to it differs between Linux, macOS, and Windows.
+namespace jyt.web
+
+priv const START: str = r#"
+import os, sys, time
+addresses = (line[:-1] for line in sys.stdin.buffer)
+def write(data):
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+def say(address, body=b'{}', status=200):
+    write(b'%d %d %s\n' % (len(body), status, address) + body)
+"#
+
+priv fn python(script: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let program = std.sys.which("python", .BinaryOnly) ?? (std.sys.which("python3", .BinaryOnly) ?? "python")
+    [move program, "-I", "-c", "$START$script"]
+}
+
+priv fn after(ms: i64) -> std.time.Timestamp needs { std.sys.Clock } {
+    std.time.add(std.sys.Clock.wall(), std.time.millis(ms)) ?? std.sys.Clock.wall()
+}
+
+/// All answers until no address is open, as `ADDRESS: TEXT` or `ADDRESS! REASON`
+priv fn answers() -> Vec<str> needs { Web, std.sys.Clock } {
+    let all: Vec<str> = []
+    while Web.next(after(30_000)) is .Some(a) {
+        all.push(match a.body { .Ok(bytes) => "${a.address}: ${std.text.from_utf8_lossy(bytes)}", .Err(why) => "${a.address}! $why" })
+    }
+    all.sort()
+    all
+}
+
+priv fn one_answer_each() -> bool needs { Web, std.sys.Clock } {
+    Web.ask(["http://h/a", "http://h/b", "http://h/a"])
+    Web.ask(["http://h/b", "http://h/c"])
+    let first = answers()
+    Web.ask(["http://h/a"])
+    first == ["http://h/a: {}", "http://h/b: {}", "http://h/c! gone"] && answers().is_empty()
+}
+
+test "each address gives one answer, from a program" {
+    provide { std.sys.Host } {
+        let command = python("for a in addresses: say(a, b'gone', 404) if a == b'http://h/c' else say(a)")
+        provide { Web.Helper(command) } { assert one_answer_each() }
+    }
+}
+
+test "each address gives one answer, from a test" {
+    provide { std.sys.Host } {
+        let answers: Map<str, Result<str, str>> = Map.new()
+        answers.insert("http://h/a", .Ok("{}"))
+        answers.insert("http://h/b", .Ok("{}"))
+        answers.insert("http://h/c", .Err("gone"))
+        provide { Web.Canned(answers) } { assert one_answer_each() }
+    }
+}
+
+/// Asks for three addresses with a login, and for a fourth when all are answered.
+priv fn four() -> Vec<str> needs { Web, std.sys.Clock } {
+    Web.ask(["http://me:secret@h/1", "http://me:secret@h/2", "http://me:secret@h/3"])
+    let all = answers()
+    Web.ask(["http://me:secret@h/4"])
+    for a in answers() { all.push(a.clone()) }
+    all
+}
+
+priv fn all_say(reason: str) -> Vec<str> {
+    ["http://me:secret@h/1! $reason", "http://me:secret@h/2! $reason", "http://me:secret@h/3! $reason", "http://me:secret@h/4! $reason"]
+}
+
+test "a program that cannot start is the reason for each address" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(["no-such-program"]) } {
+            let all = four()
+            // The words behind it are those of the system
+            let reason = all[0][22..all[0].len()].clone()
+            assert reason.starts_with("the program that downloads did not start: no-such-program: ") && !reason.contains("secret")
+            assert all == all_say(reason)
+        }
+    }
+}
+
+test "a program that ends at once is the reason for each address" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("")) } { assert four() == all_say("the program that downloads ended too early") }
+    }
+}
+
+test "a program that ends in an answer is the reason for what it did not give" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("say(next(addresses)); write(b'2 200 ' + next(addresses) + b'\\n{')")) } {
+            let all = four()
+            assert all[0] == "http://me:secret@h/1: {}"
+            assert all[1..4].to_vec() == all_say("the program that downloads ended too early")[1..4].to_vec()
+        }
+    }
+}
+
+test "an answer that cannot be read is the reason for each address" {
+    provide { std.sys.Host } {
+        let wrong = ["hello", "x 200 http://me:secret@h/1", "2 x http://me:secret@h/1", "99999999999999999999 200 http://me:secret@h/1", "2 200 http://me:secret@h/9", "2 200", "-1 200 http://me:secret@h/1"]
+        for line in wrong {
+            // It goes on after that, so only the answer itself can show the fault
+            provide { Web.Helper(python("write(b'$line\\n{}')\nfor a in addresses: pass")) } {
+                assert four() == all_say("the program that downloads gave an answer that cannot be read")
+            }
+        }
+    }
+}
+
+test "the bytes of an answer are those that the program wrote" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("for a in addresses: say(a, bytes(range(256)) * 1000)")) } {
+            Web.ask(["http://h/a"])
+            let .Some(a) = Web.next(after(30_000)) else { assert false; return }
+            let .Ok(body) = a.body else { assert false; return }
+            assert body.len() == 256_000
+            for i in 0..body.len() { assert body.byte(i).to_u64() == i % 256 }
+        }
+    }
+}
+
+test "many addresses and large answers do not wait for each other" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("for a in addresses: say(a, a * 20)")) } {
+            let addresses: Vec<str> = []
+            for i in 0u64..400 { addresses.push("http://h/$i/${std.text.join(Vec.filled<str>(100, "0123456789"), "")}") }
+            Web.ask(addresses)
+            let count: u64 = 0
+            while Web.next(after(30_000)) is .Some(a) { if a.body is .Ok(body) && body.len() == a.address.len() * 20 { count += 1 } }
+            assert count == 400
+        }
+    }
+}
+
+test "an answer that is not whole in time comes later" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("a = next(addresses); write(b'4 200 ' + a + b'\\n{ '); b = next(addresses); write(b' }'); say(b)")) } {
+            Web.ask(["http://h/a"])
+            assert Web.next(after(500)).is_none()
+            Web.ask(["http://h/b"])
+            assert answers() == ["http://h/a: {  }", "http://h/b: {}"]
+        }
+    }
+}
+
+test "an address with a line end does not become two" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("for a in addresses: say(a)")) } {
+            Web.ask(["http://h/a\nhttp://h/b", "http://h/c"])
+            assert answers() == ["http://h/a\nhttp://h/b! the web address is not valid", "http://h/c: {}"]
+        }
+    }
+}
+
+test "the program starts with the first address and ends with the layer" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("web")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let idle = folder.join("idle")?
+        let started = folder.join("started")?
+        let pid: u64 = 0
+        provide { Web.Helper(marks(idle)) } {
+            Web.ask([])
+            assert Web.next(after(30_000)).is_none()
+            // While this one starts and answers, the other one would have started as well
+            provide { Web.Helper(marks(started)) } {
+                Web.ask(["http://h/a"])
+                if Web.next(after(30_000)) is .Some(a) { if a.body is .Ok(body) { pid = std.num.parse_u64(body.to_str()?)? } }
+                assert runs(pid)
+            }
+            assert !runs(pid)
+            assert std.sys.Fs.exists(started)?
+            assert !std.sys.Fs.exists(idle)?
+        }
+    }
+}
+
+/// Makes a file when it starts, answers with its number, and does not end when its input does.
+priv fn marks(file: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let command = python("open(sys.argv[1], 'w').close()\nfor a in addresses: say(a, b'%d' % os.getpid())\ntime.sleep(60)")
+    command.push(file.clone())
+    command
+}
+
+priv fn runs(pid: u64) -> bool needs { std.sys.Process } {
+    try { std.sys.Process.kill(pid, 0)?; true } catch { e => e.code != std.os.ESRCH }
+}
+
+test "a test can leave an address open" {
+    provide { std.sys.Host } {
+        provide { Web.Canned(Map.new()) } {
+            Web.ask(["http://h/a"])
+            assert Web.next(after(0)).is_none()
+        }
+    }
+}
