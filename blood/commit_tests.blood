@@ -15,18 +15,20 @@ priv struct Other {
     entries: Vec<(str, str)> = []
     side: jyt.side.Side = .{ folder: "" }
     beside: Result<Vec<jyt.beside.Own>, str> = .Ok([])
+    /// Whether nobody can get to the first of its two tags
+    v1_is_lost: bool = false
 }
 
 /// One that ends with `@` is a link, and one that ends with a slash is a submodule
 priv const FILES: [str; 10] = [".schemas/catalog.json", ".schemas/config.json", ".schemas/own.json", "c/x.json", "more/.schemas/catalog.json@", "only/.schemas/config.json", "parts/a #1.json", "parts/link.json@", "parts/order.json", "parts/sub/"]
 
-priv fn commit() -> Result<jyt.commit.Commit, str> {
+priv fn commit(top: str) -> Result<jyt.commit.Commit, str> {
     let list = "$ID\0"
     for f in FILES {
         let (mode, path) = if f.ends_with("@") { ("120000", f[0..f.len() - 1].clone()) } else if f.ends_with("/") { ("160000", f[0..f.len() - 1].clone()) } else { ("100644", f.clone()) }
         list.push(":000000 $mode 0000000000000000000000000000000000000000 $ID A\0$path\0")
     }
-    .Ok(.{ top: TOP.clone(), list: std.bytes.Bytes.from_vec(std.bytes.of_str(list)) })
+    .Ok(.{ top: top.clone(), list: std.bytes.Bytes.from_vec(std.bytes.of_str(list)) })
 }
 
 priv fn entry(url: str, pattern: str) -> jyt.catalog.Entry { .{ url: url.clone(), name: "", description: "", patterns: [pattern.clone()] } }
@@ -44,8 +46,8 @@ priv fn give_shared(mut f: Facts, which: u64, other: Other) {
         2 => f.give_folder("/home/me", .{ has_catalog: true }),
         3 => f.give_catalog("/p/.schemas/catalog.json", .Holds(.{ folder: "/p/.schemas", entries: [entry("git+https://h/r.git#v2:parts/order.json", "d/own.json"), entry("git+https://h/r.git#v1:parts/order.json", "d/own.json"), entry("git+https://h/unfit.git#v1:a.json", "*/own.json")] })),
         4 => f.give_side("/p/.schemas/config.json", .Holds(.{ folder: "/p/.schemas", extends: [extended(at("v1"), "**"), extended(at("v2"), "**"), extended(NEVER, "other/**")] })),
-        5 => f.give_tip(at("v1"), commit()),
-        6 => f.give_tip(at("v2"), commit()),
+        5 => f.give_tip(at("v1"), if other.v1_is_lost { .Err("the server did not answer") } else { commit(TOP) }),
+        6 => f.give_tip(at("v2"), commit(TOP)),
         7 => f.give_catalog("$TOP.schemas/catalog.json", .Holds(.{ folder: "$TOP.schemas", entries: [entry(url, pattern) for (url, pattern) in other.entries] })),
         8 => f.give_side("$TOP.schemas/config.json", .Holds(.{ folder: "$TOP.schemas", ..other.side.clone() })),
         9 => f.give_beside("$TOP.schemas", match other.beside { .Ok(files) => .Ok(.{ shared: false, files: files.clone() }), .Err(why) => .Err(why.clone()) }),
@@ -64,17 +66,16 @@ priv fn give_shared(mut f: Facts, which: u64, other: Other) {
         21 => f.give_text("https://s/own", .Ok("/cache/web")),
         22 => f.give_text("https://s/gone", .Err("the web does not have it")),
         23 => f.give_folder("/p/d", .{}),
-        24 => f.give_beside("${TOP}more/.schemas", .Ok(.{ shared: false, files: [] })),
-        25 => f.give_tip(NEVER, .Err("it is for other files")),
-        26 => f.give_folder("/p/.schemas", .{}),
-        27 => f.give_at("/p/.schemas/config.json", .{ real: "/p/.schemas/config.json", thing: .File }),
-        28 => f.give_side("${TOP}only/.schemas/config.json", .Holds(.{ folder: "${TOP}only/.schemas" })),
-        _ => f.give_at("/p/d/${NAMES[which - 29]}.json", .{ real: "/p/d/${NAMES[which - 29]}.json", thing: .File }),
+        24 => f.give_tip(NEVER, .Err("it is for other files")),
+        25 => f.give_folder("/p/.schemas", .{}),
+        26 => f.give_at("/p/.schemas/config.json", .{ real: "/p/.schemas/config.json", thing: .File }),
+        27 => f.give_side("${TOP}only/.schemas/config.json", .Holds(.{ folder: "${TOP}only/.schemas" })),
+        _ => f.give_at("/p/d/${NAMES[which - 28]}.json", .{ real: "/p/d/${NAMES[which - 28]}.json", thing: .File }),
     }
 }
 
 /// How many facts `give_shared` has
-priv const KINDS: u64 = 29 + NAMES.len
+priv const KINDS: u64 = 28 + NAMES.len
 priv const NAMES: [str; 9] = ["own", "path", "up", "disk", "link", "source", "id", "further", "gone"]
 
 priv fn known_of(other: Other) -> Facts {
@@ -103,8 +104,7 @@ priv fn said(answer: jyt.search.Answer) -> str {
     "$text${std.text.join(notes, "")}"
 }
 
-/// The answer for a file, or `MORE`
-priv fn about(name: str, known: Facts) -> str { try { said(choose(.{ path: "/p/d/$name.json" }, .Computer, .Text, known)?) } catch { Wants { .. } => MORE.clone() } }
+priv fn answer(name: str, known: Facts) -> str fails { Wants } { said(choose(.{ path: "/p/d/$name.json" }, .Computer, .Text, known)?) }
 
 test "each way to a schema in another repository, and each way out of it" {
     let known = known_of(full())
@@ -119,26 +119,19 @@ test "each way to a schema in another repository, and each way out of it" {
         ("id", "https://s/own in /cache/own of $TOP.schemas/own.json, follows , $by"),
         ("further", ", follows v1, by ${TOP}more/.schemas/catalog.json: it is a symbolic link, and links are not followed"),
         ("gone", "https://s/gone, follows , $by: the web does not have it. No source and no readable JSON file has this address in /p/.schemas, $TOP.schemas (Topic.NotRead ${TOP}more/.schemas/catalog.json: it is a symbolic link, and links are not followed)"),
-    ] { assert about(name, known) == expected }
+    ] { assert answer(name, known)? == expected }
 }
 
-test "the order in which the facts arrive does not change what another repository gives" (seed: u64, mut t: std.Tape) {
-    let _ = seed
-    let other = full()
-    let all = known_of(other)
-    let answers = [about(name, all) for name in NAMES]
-    for _ in 0..3 {
-        let known = Facts.new(.Some("/home/me"))
-        let left = [i for i in 0..KINDS]
-        // An answer that needs no more facts stays the same
-        let open = [i for i in 0..NAMES.len]
-        while !left.is_empty() {
-            give_shared(mut known, left.remove(t.pick(left.len()))?, other)
-            let waiting: Vec<u64> = []
-            for i in open { let now = about(NAMES[i], known); if now == MORE { waiting.push(i) } else { assert now == answers[i] } }
-            open = waiting
+test "without a fact, what another repository gives is the same or waits for that one" {
+    for other in [full(), Other { v1_is_lost: true, ..full() }] {
+        let all = known_of(other)
+        let answers = [answer(name, all)? for name in NAMES]
+        for missing in 0..KINDS {
+            let known = Facts.new(.Some("/home/me"))
+            let lacks = Facts.new(.None)
+            for i in 0..KINDS { if i == missing { give_shared(mut lacks, i, other) } else { give_shared(mut known, i, other) } }
+            for i in 0..NAMES.len { assert waits(try answer(NAMES[i], known), answers[i], lacks) }
         }
-        assert open.is_empty()
     }
 }
 
@@ -160,8 +153,8 @@ test "what a path in a commit leads to" {
         ("git+https://h/r.git#$ID:parts/order.json", "${TOP}parts/order.json in /cache/order of ${TOP}parts/order.json, follows "),
     ] {
         let known = known_of(.{ entries: [(url.clone(), "**")] })
-        known.give_tip(at(ID), commit())
-        assert about("path", known).replace(", by $TOP.schemas/catalog.json", "") == expected
+        known.give_tip(at(ID), commit(TOP))
+        assert answer("path", known)?.replace(", by $TOP.schemas/catalog.json", "") == expected
     }
 }
 
@@ -175,7 +168,7 @@ test "what the side file of another repository says stays in its commit" {
         (Other { entries: [("https://s/c/x.json", "**")], side: .{ folder: "", sources: [.{ start: "https://s/", folder: written("$TOP../w") }] } }, "https://s/c/x.json, follows , by $TOP.schemas/catalog.json: sources in $side does not lead to a file inside the repository"),
         (Other { entries: [("https://s/c/x.json", "**")], side: .{ folder: "", sources: [.{ start: "https://s/c/", folder: written("${TOP}parts") }] } }, "https://s/c/x.json, follows , by $TOP.schemas/catalog.json: sources in $side leads to ${TOP}parts/x.json, and there is no such file"),
         (Other { entries: [("https://s/c/link.json", "**")], side: .{ folder: "", sources: [.{ start: "https://s/c/", folder: written("${TOP}parts") }] } }, "https://s/c/link.json, follows , by $TOP.schemas/catalog.json: sources in $side leads to ${TOP}parts/link.json, and it is a symbolic link, and links are not followed"),
-    ] { assert about("path", known_of(other)) == expected }
+    ] { assert answer("path", known_of(other))? == expected }
     let known = known_of(.{ side: .{ folder: "", explicit_only: ["d/*"] } })
     assert said(choose(.{ path: "/p/d/path.json" }, .Everyone, .Text, known)?) == "nothing explicitOnly in $side has the pattern d/*, so no schema from a public list or an editor extension counts (Topic.LeftOut ${HOME}s.json: /home/me/.schemas/catalog.json)"
 }
@@ -194,20 +187,20 @@ priv const HOME: str = "file:///home/me/.schemas/"
 test "the search goes on if nobody could fetch the files beside a shared catalog" {
     let known = known_of(.{ entries: [("https://s/own", "*/path.json"), ("https://s/gone", "*/gone.json")], beside: .Err("the server did not answer") })
     let note = "(Topic.NotRead $TOP.schemas: the server did not answer)"
-    assert about("path", known) == "https://s/own in /cache/web of , follows , by $TOP.schemas/catalog.json $note"
-    assert about("gone", known) == "https://s/gone, follows , by $TOP.schemas/catalog.json: the web does not have it. No source and no readable JSON file has this address in /p/.schemas $note"
+    assert answer("path", known)? == "https://s/own in /cache/web of , follows , by $TOP.schemas/catalog.json $note"
+    assert answer("gone", known)? == "https://s/gone, follows , by $TOP.schemas/catalog.json: the web does not have it. No source and no readable JSON file has this address in /p/.schemas $note"
 }
 
 test "nothing takes the place of another repository that nobody can get to" {
     let known = known_of(full())
     known.give_tip(at("v1"), .Err("the server did not answer"))
-    assert about("path", known) == ", follows , by git+https://h/r.git#v1:.schemas/catalog.json: the server did not answer"
+    assert answer("path", known)? == ", follows , by git+https://h/r.git#v1:.schemas/catalog.json: the server did not answer"
     let known = known_of(.{ entries: [("git+https://h/far.git#v1:a.json", "**")] })
     known.give_tip(.{ repository: "https://h/far.git", name: "v1" }, .Err("the server did not answer"))
-    assert about("path", known) == "git+https://h/far.git#v1:a.json, follows , by $TOP.schemas/catalog.json: the server did not answer"
+    assert answer("path", known)? == "git+https://h/far.git#v1:a.json, follows , by $TOP.schemas/catalog.json: the server did not answer"
     let known = known_of(full())
     known.give_text("${TOP}parts/order.json", .Err("the server did not answer"))
-    assert about("path", known) == "${TOP}parts/order.json, follows v1, by $TOP.schemas/catalog.json: the server did not answer"
+    assert answer("path", known)? == "${TOP}parts/order.json, follows v1, by $TOP.schemas/catalog.json: the server did not answer"
 }
 
 test "without its text, a schema in a commit has the file in the commit and none on this disk" {
@@ -217,7 +210,7 @@ test "without its text, a schema in a commit has the file in the commit and none
     }
 }
 
-priv fn has(known: Facts, fact: Fact) -> bool {
+fn has(known: Facts, fact: Fact) -> bool {
     match fact {
         .At(path) => (try known.at(path)) is .Ok(_),
         .Folder(path) => (try known.folder(path)) is .Ok(_),
@@ -236,7 +229,7 @@ priv fn asked(file: jyt.search.Subject, other: Other) -> str {
     let asked: Vec<str> = []
     for _ in 0..20 {
         try { let _ = choose(file, .Computer, .Text, known)?; break } catch { Wants { facts, files } => {
-            let far = [match f { .Tip(version) => "${version.top()}${std.text.join([file.path.clone() for file in files if file.version == version], ",")}", .Text(address) => address.clone(), _ => "" } for f in facts]
+            let far = [match f { .Tip(version) => "${version.top()}${std.text.join([needed.path.clone() for needed in files if needed.version == version], ",")}", .Text(address) => address.clone(), _ => "" } for f in facts]
             if far.any({ f => !f.is_empty() }) { asked.push(std.text.join(far, " ")) }
             for i in 0..KINDS {
                 let one = Facts.new(.None)
@@ -268,6 +261,37 @@ test "two files at one tag need its commit once, and whoever gets it knows both 
         assert facts == [.Tip(at("v1"))]
         assert [file.path.clone() for file in files] == ["parts/order.json", "c/x.json"]
     } }
+}
+
+test "what two shared catalogs have is asked for together, one kind of file after the other" {
+    let rounds = "#v1: #v2:
+#v1:.schemas/catalog.json #v2:.schemas/catalog.json
+#v1:.schemas/config.json #v2:.schemas/config.json"
+    for (given, expected) in [("", rounds.clone()), ("https://s/gone", "$rounds\n#v1:.schemas #v2:.schemas")] {
+        let known = Facts.new(.None)
+        let asked: Vec<str> = []
+        for _ in 0..20 {
+            try { let _ = choose(.{ path: "/p/x.json", given: given.clone() }, .Computer, .Text, known)?; break } catch { Wants { facts, .. } => {
+                let far: Vec<str> = []
+                for fact in facts {
+                    let path = match fact { .At(p) | .Folder(p) | .Catalog(p) | .Side(p) | .Beside(p) | .Text(p) => p.clone(), .Tip(version) => version.top() }
+                    if path.starts_with("git+") { far.push(path.replace(ID, "").replace("git+https://h/r.git", "")) }
+                    let folder = jyt.place.above(path) ?? ""
+                    match fact {
+                        .At(p) => known.give_at(p, .{ real: p.clone() }),
+                        .Folder(p) => known.give_folder(p, .{ has_side: p == "/p", has_git: p == "/p" }),
+                        .Catalog(p) => known.give_catalog(p, if p.starts_with("/p/") { .Absent } else { .Holds(.{ folder, entries: [] }) }),
+                        .Side(p) => known.give_side(p, .Holds(.{ folder, extends: if p.starts_with("/p/") { [extended(at("v1"), "**"), extended(at("v2"), "**")] } else { [] } })),
+                        .Beside(p) => known.give_beside(p, .Ok(.{ shared: false, files: [] })),
+                        .Text(p) => known.give_text(p, .Err("the web does not have it")),
+                        .Tip(version) => known.give_tip(version, commit("git+https://h/r.git#$ID${version.name}:")),
+                    }
+                }
+                if !far.is_empty() { asked.push(std.text.join(far, " ")) }
+            } }
+        }
+        assert std.text.join(asked, "\n") == expected
+    }
 }
 
 test "apart from the schema that a file names, its values do not decide what is asked for" {

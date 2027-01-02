@@ -114,6 +114,10 @@ test "a project ends at the top of its repository, or else at the top of the dis
         put("/home/me/repository/.git", "gitdir: /home/me/other")?
         assert search(["/home/me/loose/x.json", "/home/me/repository/a/x.json"], reach: .Everyone)?.answers == "file:///home/.schemas/t.json by /home/.schemas/catalog.json
 nothing  (Topic.LeftOut file:///home/.schemas/t.json: /home/.schemas/catalog.json)"
+        // Git takes no folder as a repository if its link leads nowhere
+        put("/home/me/broken/x.json", "{}")?
+        std.sys.Fs.symlink("/gone", "/home/me/broken/.git")?
+        assert search(["/home/me/broken/x.json"], reach: .Everyone)?.answers == "file:///home/.schemas/t.json by /home/.schemas/catalog.json"
         put("/home/me/.git/HEAD", "")?
         assert search(["/home/me/loose/x.json"], reach: .Everyone)?.answers == "file:///home/me/.schemas/s.json by /home/me/.schemas/catalog.json"
     }
@@ -169,7 +173,8 @@ test "of several that fit, the one that names the folder counts, or else none" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         project("/p/a/x.json", [("s.json", "**/x.json"), ("t.json", "a/*.json")])?
         put("/p/.schemas/t.json", "{}")?
-        assert search(["/p/a/x.json"])?.answers == "file:///p/.schemas/t.json by /p/.schemas/catalog.json"
+        let seen = search(["/p/a/x.json"])?
+        assert seen.answers == "file:///p/.schemas/t.json by /p/.schemas/catalog.json" && seen.first.fitting == 2
         project("/p/a/x.json", [("s.json", "**/x.json"), ("./s.json", "**"), ("t.json", "**/*.json")])?
         assert search(["/p/a/x.json"])?.answers == "several: file:///p/.schemas/s.json, file:///p/.schemas/t.json"
         for (one, other) in [("a/*", "a/x.json"), ("./**", "*/x.json")] {

@@ -18,6 +18,14 @@ test "an address in another repository is shown in one spelling" {
     }
 }
 
+test "only the whole ID of a commit stays the same, and any other version can lead to another commit" {
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    for (version, follows) in [
+        ("", "HEAD"), ("v1", "v1"), ("fix/%2312", "fix/%2312"), ("2024", "2024"), ("0123456", "0123456"), (id[0..39].clone(), id[0..39].clone()), ("${id}0", "${id}0"), (id.replace("a", "A"), id.replace("a", "A")),
+        (id.clone(), ""), ("$id${id[0..24]}", ""),
+    ] { assert "$version: ${jyt.place.shared("git+https://h/r.git#$version:a.json")?.version.follows()}" == "$version: $follows" }
+}
+
 /// What is wrong with an address, in the words that somebody needs to correct it
 priv fn told(answer: str) -> str {
     for (words, what) in [("in the form", "form"), ("only https:// and ssh://", "scheme"), ("holds a login", "login"), ("as %3F", "query"), ("a part of a schema", "part"), ("inside the repository", "outside"), ("reads none yet", "none yet")] { if answer.contains(words) { return what.clone() } }
