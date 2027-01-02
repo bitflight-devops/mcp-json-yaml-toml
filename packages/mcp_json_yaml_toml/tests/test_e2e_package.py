@@ -10,10 +10,14 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
 import pytest
 from packaging.tags import platform_tags
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.e2e
 
@@ -85,6 +89,8 @@ def project(tmp_path: Path) -> Path:
         (repository / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(CHECKOUT / name, repository / name)
     git(repository, "init", "-q", "-b", "main")
+    # GitHub lets a clone leave out files
+    git(repository, "config", "uploadpack.allowFilter", "true")
     git(repository, "add", "-A")
     git(repository, "commit", "-qm", "x")
     git(repository, "tag", "-a", "v7.9.0", "-m", "v7.9.0")
@@ -112,6 +118,32 @@ def clone(repository: Path, revision: str) -> Path:
     git(folder, "fetch", "-q", "--depth=1", "origin", revision)
     git(folder, "checkout", "-q", "FETCH_HEAD")
     return folder
+
+
+def clone_as_pip(project: Path) -> Path:
+    """Get the release as pip does if it is the newest commit of the branch."""
+    folder = project.with_name("clone")
+    git(project, "clone", "-q", "--filter=blob:none", project.as_uri(), str(folder))
+    git(folder, "switch", "-q", "-C", "main", "v7.9.0")
+    return folder
+
+
+def add_worktree(project: Path) -> Path:
+    """Get the release in a linked worktree of a clone."""
+    main, folder = project.with_name("main"), project.with_name("worktree")
+    git(project, "clone", "-q", project.as_uri(), str(main))
+    git(main, "worktree", "add", "-q", "--detach", str(folder), "v7.9.0")
+    return folder
+
+
+def add_submodule(project: Path) -> Path:
+    """Get the release as a submodule of another repository."""
+    outside = project.with_name("outside")
+    git(project, "init", "-q", str(outside))
+    local = ("-c", "protocol.file.allow=always")
+    git(outside, *local, "submodule", "-q", "add", project.as_uri(), "tools")
+    git(outside / "tools", "checkout", "-q", "v7.9.0")
+    return outside / "tools"
 
 
 def run(
@@ -173,6 +205,35 @@ def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_progr
 
     # Git sets this for a hook if the commit is made in a linked worktree
     program = built_program(project, source, GIT_DIR=str(project / ".git"))
+
+    assert program == STARTS[system]
+
+
+@pytest.mark.parametrize("get_source", [clone_as_pip, add_worktree, add_submodule])
+def test_package_when_the_source_is_in_another_kind_of_repository_then_leaves_it_as_it_is(
+    project: Path, system: str, get_source: Callable[[Path], Path]
+) -> None:
+    publish(project, *STARTS)
+    source = get_source(project)
+
+    def files_of_git() -> set[Path]:
+        return {file for file in project.parent.rglob("*") if ".git" in file.parts}
+
+    before = files_of_git()
+    program = built_program(project, source)
+
+    assert program == STARTS[system]
+    # So the build needs no right to write there
+    assert files_of_git() == before
+
+
+def test_package_when_new_repositories_get_longer_ids_then_has_the_program(
+    project: Path, system: str
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+
+    program = built_program(project, source, GIT_DEFAULT_HASH="sha256")
 
     assert program == STARTS[system]
 

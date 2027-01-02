@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import TemporaryFile, mkdtemp
+from tempfile import TemporaryDirectory, TemporaryFile
 from typing import Any
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -24,6 +24,10 @@ from packaging.tags import platform_tags
 
 PROJECT = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 BINARIES = "mcp_json_yaml_toml/binaries"
+
+# Nobody expects a build to ask for a login. This project has SHA-1 ids, and Git can start a new
+# repository with SHA-256
+SETTINGS = {"GIT_TERMINAL_PROMPT": "0", "GIT_DEFAULT_HASH": "sha1"}
 
 # How a program starts, by the system that runs it. Blood builds for macOS 15 and newer
 STARTS = {
@@ -53,30 +57,17 @@ def find_platform(program: Path) -> str:
     raise ValueError(msg)
 
 
-def find_built(root: Path) -> list[Path]:
-    """Get the program that ``scripts/build_core.sh`` left in the source."""
-    return list((root / "packages" / BINARIES).glob("jyt-core*"))
-
-
-def ask_git(root: Path, *question: str, limit: int | None = None) -> bytes:
-    """Ask Git about the repository of the source.
-
-    Raises:
-        OSError: If there is no Git or no repository, or no answer in the seconds of the limit.
-    """
+def ask_git(repository: Path, *question: str, limit: int | None = None) -> bytes:
+    """Ask Git about a repository. An OSError says why there is no answer."""
+    # Without --git-dir, Git could answer for the repository that a commit hook runs in
+    command = [shutil.which("git") or "git", f"--git-dir={repository}", *question]
+    env = {"GIT_ASKPASS": ""} | os.environ | SETTINGS
     # After the limit, a process that Git started can go on. uv and pip wait until nothing holds
     # their pipe, and Python on Windows waits for its own, so that process gets files
     with TemporaryFile() as answer, TemporaryFile() as error:
         try:
             subprocess.run(
-                # Without --git-dir, Git could answer for the repository that a commit hook runs in
-                [shutil.which("git") or "git", f"--git-dir={root / '.git'}", *question],
-                # Nobody expects a build to ask for a login
-                env={"GIT_ASKPASS": ""} | os.environ | {"GIT_TERMINAL_PROMPT": "0"},
-                stdout=answer,
-                stderr=error,
-                timeout=limit,
-                check=True,
+                command, env=env, stdout=answer, stderr=error, timeout=limit, check=True
             )
         except subprocess.SubprocessError as failure:
             error.seek(0)
@@ -85,47 +76,54 @@ def ask_git(root: Path, *question: str, limit: int | None = None) -> bytes:
         return answer.read()
 
 
-def fetch_program(root: Path, remote: str, commit: str) -> list[Path]:
+def fetch_program(address: str, commit: str) -> list[Path]:
     """Get the program that a repository keeps for this commit and this system."""
-    # At 50 kbit/s, the list took 13 seconds, and the program 3 and a half minutes
-    kept = ask_git(root, "ls-remote", remote, f"refs/jyt-core/{commit}/*", limit=30)
-    for ref in kept.decode().split()[1::2]:
+    # Not in the repository of the source. It can be read-only, or a clone that leaves out files
+    folder = TemporaryDirectory(ignore_cleanup_errors=True)
+    atexit.register(folder.cleanup)
+    kept = Path(folder.name)
+    ask_git(kept, "init", "--quiet", "--bare")
+    ask_git(kept, "remote", "add", "kept", address)
+    # Git before 2.28 refuses the filter without this
+    ask_git(kept, "config", "extensions.partialClone", "kept")
+    # At 50 kbit/s, the names took 8 seconds, and the program 3 and a half minutes
+    wanted = ("--filter=blob:none", "kept", f"refs/jyt-core/{commit}/*:refs/kept/*")
+    ask_git(kept, "fetch", "--quiet", "--no-tags", *wanted, limit=30)
+    for ref in ask_git(kept, "for-each-ref", "--format=%(refname)").decode().split():
         if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
-            ask_git(root, "fetch", "--quiet", remote, ref, limit=600)
-            *_, blob, name = ask_git(root, "ls-tree", "FETCH_HEAD").decode().split()
-            folder = mkdtemp()
-            atexit.register(shutil.rmtree, folder)
-            program = Path(folder, name)
-            program.write_bytes(ask_git(root, "cat-file", "blob", blob))
+            name = ask_git(kept, "ls-tree", "--name-only", ref).decode().strip()
+            # Git gets the file now
+            content = ask_git(kept, "cat-file", "blob", f"{ref}:{name}", limit=600)
+            program = kept / name
+            program.write_bytes(content)
             program.chmod(0o755)
             return [program]
     return []
 
 
-def find_kept(root: Path) -> list[Path]:
+def find_kept(source: Path) -> list[Path]:
     """Get the program that the release of this commit keeps for this system.
 
-    Raises:
-        SystemExit: If nothing has it, and this project on GitHub did not answer. uv and the
-            runners keep what they build, and a package without the program reads no file.
+    The build stops if nothing has it, and this project on GitHub did not answer. uv, prek, and
+    pre-commit keep what they build, and a package without the program reads no file.
     """
     try:
-        commit = ask_git(root, "rev-parse", "HEAD").decode().strip()
+        commit = ask_git(source, "rev-parse", "HEAD").decode().strip()
     except OSError:
         return []
+    origin = ask_git(source, "ls-remote", "--get-url", "origin").decode().strip()
     # A company can have a copy of the repository, and block GitHub
-    for remote in ("origin", PROJECT):
+    for address in (origin, PROJECT):
         try:
-            if programs := fetch_program(root, remote, commit):
+            if programs := fetch_program(address, commit):
                 return programs
         except OSError as error:
             print(error, file=sys.stderr)
-            if remote == PROJECT:
-                msg = (
-                    f"The build could not ask {PROJECT} for the jyt-core of this commit. Without "
-                    "it, the package reads no file. HATCH_BUILD_NO_HOOKS=true builds that package."
-                )
-                raise SystemExit(msg) from error
+            if address == PROJECT:
+                raise SystemExit(
+                    f"The build could not get jyt-core for this commit from {PROJECT}. Without it, "
+                    "the package reads no file. HATCH_BUILD_NO_HOOKS=true builds that package."
+                ) from error
     return []
 
 
@@ -137,7 +135,8 @@ class CoreHook(BuildHookInterface):
         if version == "editable":
             return
         root = Path(self.root)
-        programs = find_built(root) or find_kept(root)
+        built = (root / "packages" / BINARIES).glob("jyt-core*")
+        programs = list(built) or find_kept(root / ".git")
         if not programs:
             return
         [program] = programs
