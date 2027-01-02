@@ -63,7 +63,7 @@ priv fn assigned(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<jyt.s
                 let .Some(pattern) = best(e.patterns, walk.near().name) else { continue }
                 let schema = jyt.search.Schema { address: e.url.clone(), name: e.name.clone(), description: e.description.clone(), pattern: pattern.clone(), ..from.clone() }
                 let identity = e.url.clone()
-                let place: Option<jyt.place.Place> = try jyt.place.read(e.url, catalog.folder)
+                let place: Option<jyt.place.Place> = try { .Some(jyt.place.read(e.url, catalog.folder) { path => known.meant(path)? }?) } catch { jyt.place.Unclear { .. } => .None, _ => ? }
                 if place is .Some(place) { schema.address = place.address(); identity = place.identity() }
                 if jyt.patterns.names_folder(pattern) && !closer.contains(identity) { closer.insert(identity.clone(), schema.clone()) }
                 if !fitting.contains(identity) { fitting.insert(identity, schema) }
@@ -79,7 +79,10 @@ priv fn assigned(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<jyt.s
 /// The answer if this schema counts, whose address can be as somebody wrote it in this folder. That a file
 /// is there is cheap to know, so it is always looked at.
 priv fn usable(move schema: jyt.search.Schema, folder: str, fitting: u64, upto: jyt.search.Upto, nears: Vec<Near>, known: Facts, mut told: Told) -> jyt.search.Answer fails { Wants } {
-    let place = jyt.place.read(schema.address, folder) catch { jyt.place.Unclear { why } => { return .{ outcome: .Unusable { schema, why }, fitting } } }
+    let place = jyt.place.read(schema.address, folder) { path => known.meant(path)? } catch {
+        jyt.place.Unclear { why } => { return .{ outcome: .Unusable { schema, why }, fitting } }
+        _ => ?
+    }
     schema.address = place.address()
     if place is .File(path) {
         if known.at(path)?.thing.no_file() is .Some(why) { return .{ outcome: .Unusable { schema, why }, fitting } }

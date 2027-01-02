@@ -90,6 +90,11 @@ pub fn Facts.at(f: Facts, path: str) -> view There from { f } fails { Wants } {
     found
 }
 
+/// The path that somebody meant: as it is written if something is there, or else without its escapes
+pub fn Facts.meant(f: Facts, path: jyt.place.Written) -> str fails { Wants } {
+    if path.plain != path.decoded && f.at(path.plain)?.thing is .Absent { path.decoded.clone() } else { path.plain.clone() }
+}
+
 pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants } {
     let .Some(found) = f.folders.get_view(path) else { fail Wants { facts: [.Folder(path.clone())] } }
     found

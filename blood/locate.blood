@@ -83,20 +83,21 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
         .Holds(side) => side.clone(),
     }
     let parts = jyt.place.secure(address).split("?")
-    let longest = jyt.side.Source { start: "", folder: "" }
-    for s in side.sources { if s.start.len() > longest.start.len() && parts[0].starts_with(s.start) { longest = s.clone() } }
-    if longest.start.is_empty() { return .None }
+    let longest: Option<jyt.side.SchemaFolder> = .None
+    for s in side.sources { if parts[0].starts_with(s.start) && !(longest is .Some(l) && l.start.len() > s.start.len()) { longest = .Some(s.clone()) } }
+    let .Some(source) = longest else { return .None }
     let about = "sources in $at"
     if parts.len() > 1 { return .Some(.Unclear("$about cannot be used for it, because what follows the ? can name a version, and a folder has only one")) }
+    let folder = known.meant(source.folder)?
     // The address has no `..` any more, and each of its names must stay one on each system
-    let rest = parts[0][longest.start.len()..parts[0].len()].clone()
+    let rest = parts[0][source.start.len()..parts[0].len()].clone()
     let names = [jyt.place.decoded(name) for name in rest.split("/")]
     for n in names {
         if !(n.contains("/") || n.contains("\\") || n.contains("\0") || n.len() > 1 && n.byte(1) == ':') { continue }
-        return .Some(.Unclear("$about cannot be used for it, because behind ${longest.start}, the address can lead out of the folder ${longest.folder}"))
+        return .Some(.Unclear("$about cannot be used for it, because behind ${source.start}, the address can lead out of the folder $folder"))
     }
     // The first name can be empty, and a path that starts with a slash would leave the folder
-    let file = jyt.place.under(longest.folder, "./${std.text.join(names, "/")}")
+    let file = jyt.place.under(folder, "./${std.text.join(names, "/")}")
     if outside(side, file, known)? is .Some(where) { return .Some(.Unclear("$about $where")) }
     .Some(match known.at(file)?.thing { .File => .File(file), .Closed(why) => .Unclear("$about leads to $file, and $why"), _ => .Missing("$about leads to $file, and there is no such file") })
 }
@@ -120,11 +121,12 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
         if !why.is_empty() { told.note(.NotRead, shelf.path, why) }
     }
     for source in side.sources {
-        if outside(side, source.folder, known)? is .Some(where) {
+        let folder = known.meant(source.folder)?
+        if outside(side, folder, known)? is .Some(where) {
             told.note(.NotRead, at, "sources $where")
         } else {
-            let why = match known.at(source.folder)?.thing { .Folder => "", .Closed(why) => why.clone(), _ => "there is no such folder" }
-            if !why.is_empty() { told.note(.NotRead, source.folder, why) }
+            let why = match known.at(folder)?.thing { .Folder => "", .Closed(why) => why.clone(), _ => "there is no such folder" }
+            if !why.is_empty() { told.note(.NotRead, folder, why) }
         }
     }
 }

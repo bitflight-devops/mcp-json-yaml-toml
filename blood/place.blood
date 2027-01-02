@@ -10,11 +10,14 @@ pub enum Place {
     Name(str)
 }
 
+/// A path as somebody wrote it. Only a URL has escapes such as `%20`, but people write them in a path too
+pub struct Written { pub plain: str, pub decoded: str }
+
 /// Why a text is no place of a schema
 pub struct Unclear { pub why: str }
 
-/// A path starts in `folder`. It can have escapes such as `%20`, as in a URL.
-pub fn read(text: str, folder: str) -> Place fails { Unclear } {
+/// A path starts in `folder`, and `meant` says which one it is.
+pub fn read(text: str, folder: str, meant: (Written) -> str fails E) -> Place fails { Unclear, E } {
     if has_scheme(text) {
         let url = std.url.parse(text) catch { std.Malformed { .. } => { fail Unclear { why: "the address is not valid" } } }
         if url.scheme.starts_with("git+") { fail Unclear { why: "it is in another Git repository, and this program reads none yet" } }
@@ -23,11 +26,11 @@ pub fn read(text: str, folder: str) -> Place fails { Unclear } {
         if url.scheme == "file" { return .File(path_of(url)) }
         return .Name(whole.clone())
     }
-    .File(meant(folder, without_part(text)?))
+    .File(meant(written(folder, without_part(text)?))?)
 }
 
-/// The whole path that a text means. It starts in `folder`, and can have escapes
-pub fn meant(folder: str, text: str) -> str { under(folder, decoded(text)) }
+/// The whole paths that a text can mean. They start in `folder`
+pub fn written(folder: str, text: str) -> Written { Written { plain: under(folder, text), decoded: under(folder, decoded(text)) } }
 
 /// The whole path of something below a folder, or beside it with `..`
 pub fn under(folder: str, path: str) -> str {

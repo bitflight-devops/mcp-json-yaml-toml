@@ -279,6 +279,30 @@ test "nothing takes the place of a catalog or a side file that is there and that
     }
 }
 
+test "a path counts as it is written, or else with its escapes resolved" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [("../a%20b/s.json", "x.json"), ("https://h/s.json", "z.json")])?
+        put("/p/.schemas/config.json", r#"{"extends": ["../a%20b"], "sources": {"https://h/": "../a%20b"}}"#)?
+        for name in ["w", "z"] { put("/p/$name.json", "{}")? }
+        put("/p/y.json", r#"{"$schema": "a%20b/s.json"}"#)?
+        let paths: Vec<str> = ["/p/x.json", "/p/y.json", "/p/z.json", "/p/w.json"]
+        // In the second turn, both folders are there
+        for folder in ["a b", "a%20b"] {
+            put("/p/$folder/s.json", "{}")?
+            holds("/p/$folder", [("s.json", "w.json")])?
+            let url = folder.replace("%", "%25").replace(" ", "%20")
+            let seen = search(paths)?
+            assert seen.answers == "file:///p/$url/s.json by /p/.schemas/catalog.json
+file:///p/$url/s.json by /p/y.json
+https://h/s.json by /p/.schemas/catalog.json
+file:///p/$url/.schemas/s.json by /p/$folder/.schemas/catalog.json through /p/.schemas/config.json"
+            assert file_of(search(["/p/z.json"])?.first) == "/p/$folder/s.json"
+        }
+        // Only a path can have a name with a percent sign as it is
+        assert search(["/p/w.json"], given: "file:///p/a%20b/s.json")?.answers == "file:///p/a%20b/s.json by "
+    }
+}
+
 test "a download is asked for once, and a failed one is the answer of the files that need it" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         project("/p/x.json", [("http://h/a.json", "x*.json"), ("http://h/b.json", "y*.json"), ("http://h/c.json", "z.json")])?

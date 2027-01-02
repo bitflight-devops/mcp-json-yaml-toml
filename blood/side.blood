@@ -8,15 +8,20 @@ pub const PATH: str = ".schemas/config.json"
 priv const GIT: str = "git+https://host/team/repository.git#version"
 priv const START: str = "https://schemas.example.com/product/contracts/"
 
-/// Another catalog, which counts for the files that one of the patterns fits
-pub struct Extended {
-    /// Its path, or nothing if it is in another Git repository
-    pub catalog: Option<str>
-    pub files: Vec<str>
+/// Where another catalog is
+pub enum Target {
+    /// In another Git repository
+    Git
+    File(jyt.place.Written)
+    /// Below this folder, where a project keeps it
+    Folder(jyt.place.Written)
 }
 
+/// Another catalog, which counts for the files that one of the patterns fits
+pub struct Extended { pub catalog: Target, pub files: Vec<str> }
+
 /// The folder of all schemas whose addresses start alike. `start` begins with `https` and ends with a slash
-pub struct Source { pub start: str, pub folder: str }
+pub struct SchemaFolder { pub start: str, pub folder: jyt.place.Written }
 
 pub struct Side {
     /// Where its paths start
@@ -24,7 +29,7 @@ pub struct Side {
     /// Whether no folder further away counts
     pub root: bool = false
     pub extends: Vec<Extended> = []
-    pub sources: Vec<Source> = []
+    pub sources: Vec<SchemaFolder> = []
     /// The patterns of the files for which no public schema counts
     pub explicit_only: Vec<str> = []
     /// Where it has keys that this program does not know
@@ -75,26 +80,27 @@ priv fn unknown(t: jyt.tape.Tape, at: u64, place: str, known: Vec<str>) -> Vec<s
 priv fn every() -> Vec<str> { ["**"] }
 
 /// A path that ends with `.json` leads to a catalog, and any other to the folder that holds `.schemas`.
-priv fn catalog(t: jyt.tape.Tape, at: u64, place: str, folder: str) -> Option<str> fails { jyt.source.Fault } {
+priv fn catalog(t: jyt.tape.Tape, at: u64, place: str, folder: str) -> Target fails { jyt.source.Fault } {
     let text = t.string(at) ?? ""
-    for start in ["git+https://", "git+ssh://"] { if text.starts_with(start) && text.len() > start.len() { return .None } }
+    for start in ["git+https://", "git+ssh://"] { if text.starts_with(start) && text.len() > start.len() { return .Git } }
     if !is_path(text) || text.starts_with("git+") { fail expected(place, "$GIT, git+ssh://git@host/team/repository.git#version, or a path from the folder of this file, such as ../contracts,") }
-    .Some(jyt.place.meant(folder, if text.ends_with(".json") { text } else { "$text/${jyt.catalog.PATH}" }))
+    let path = jyt.place.written(folder, text)
+    if text.ends_with(".json") { .File(path) } else { .Folder(path) }
 }
 
 /// Whether a text is a path that means the same on each system
 priv fn is_path(text: str) -> bool { !text.is_empty() && !text.starts_with("/") && !text.contains(":") && !text.contains("#") && !text.contains("\\") }
 
-priv fn sources(t: jyt.tape.Tape, at: u64, folder: str) -> Vec<Source> fails { jyt.source.Fault } {
+priv fn sources(t: jyt.tape.Tape, at: u64, folder: str) -> Vec<SchemaFolder> fails { jyt.source.Fault } {
     if !(t.rows[at].type is .Object) { fail expected("$$.sources", "an object such as {\"$START\": \"../contracts/\"}") }
-    let out: Vec<Source> = []
+    let out: Vec<SchemaFolder> = []
     for i in t.items(at) {
         let key = std.text.from_utf8_slice(t.key(i)) ?? ""
         let .Some(start) = start_of(key) else { fail expected("$$.sources", "the start of web addresses as each key, such as $START,") }
         let path = t.string(i) ?? ""
         if !is_path(path) { fail expected("$$.sources['$key']", "a path from the folder of this file, such as ../contracts/,") }
         if out.any({ s => s.start == start }) { fail jyt.source.Fault { text: "$$.sources: Two keys mean $start, the same start of an address." } }
-        out.push(Source { start, folder: jyt.place.meant(folder, path) })
+        out.push(SchemaFolder { start, folder: jyt.place.written(folder, path) })
     }
     out
 }

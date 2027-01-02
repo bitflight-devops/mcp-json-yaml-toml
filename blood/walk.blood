@@ -97,7 +97,11 @@ priv fn Walk.extended(w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> fails
 
 /// The catalog that an entry of `extends` names, or the side file if nobody can get there
 priv fn named(side: view jyt.side.Side, i: u64, at: str, known: Facts) -> Shelf fails { Wants } {
-    let .Some(path) = side.extends[i].catalog else { return Shelf { path: at.clone(), why: "extends[$i] is in another Git repository, and this program reads none yet" } }
+    let path = match side.extends[i].catalog {
+        .Git => { return Shelf { path: at.clone(), why: "extends[$i] is in another Git repository, and this program reads none yet" } },
+        .File(path) => known.meant(path)?,
+        .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
+    }
     if leaves(side.folder, path, known)? is .Some(top) { return Shelf { path: at.clone(), why: "extends[$i] leads out of the repository $top, to $path" } }
     Shelf { path: path.clone(), extended_by: at.clone() }
 }

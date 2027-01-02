@@ -17,7 +17,7 @@ priv fn give(mut f: Facts, which: u64) -> bool {
         8 => f.give_side("/p/a/.schemas/config.json", .Absent),
         9 => f.give_beside("/p/a/.schemas/catalog.json", .Ok(.{ folder: "/p/a/.schemas", shared: false, files: [] })),
         10 => f.give_catalog("/p/.schemas/catalog.json", .Absent),
-        11 => f.give_side("/p/.schemas/config.json", .Holds(.{ folder: "/p/.schemas", extends: [.{ catalog: .Some("/p/b/.schemas/catalog.json"), files: ["a/y.json"] }], sources: [.{ start: "https://h/", folder: "/p/c" }] })),
+        11 => f.give_side("/p/.schemas/config.json", .Holds(.{ folder: "/p/.schemas", extends: [.{ catalog: .Folder(.{ plain: "/p/b", decoded: "/p/b" }), files: ["a/y.json"] }], sources: [.{ start: "https://h/", folder: .{ plain: "/p/%63", decoded: "/p/c" } }] })),
         12 => f.give_beside("/p/.schemas/catalog.json", .Ok(.{ folder: "/p/.schemas", shared: false, files: [] })),
         13 => f.give_catalog("/p/b/.schemas/catalog.json", catalog("urn:far", "**")),
         14 => f.give_side("/p/b/.schemas/config.json", .Absent),
@@ -27,6 +27,7 @@ priv fn give(mut f: Facts, which: u64) -> bool {
         18 => f.give_catalog("/home/me/.schemas/catalog.json", catalog("http://h/?all", "a/z.json")),
         19 => f.give_side("/home/me/.schemas/config.json", .Absent),
         20 => f.give_folder("/p/b", .{}),
+        21 => f.give_at("/p/%63", .{ real: "/p/%63" }),
         _ => { return false },
     }
     true

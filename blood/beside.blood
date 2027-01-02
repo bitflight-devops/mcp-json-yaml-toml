@@ -57,6 +57,6 @@ priv fn address_in(t: jyt.tape.Tape) -> str {
         if dialect.contains("/draft-03/") || dialect.contains("/draft-04/") { at = t.member(0, "id") }
     }
     let .Some(i) = at else { return "" }
-    let place = jyt.place.read(t.string(i) ?? "", "") catch { jyt.place.Unclear { .. } => { return "" } }
+    let place = jyt.place.read(t.string(i) ?? "", "") { path => path.plain.clone() } catch { jyt.place.Unclear { .. } => { return "" } }
     place.identity()
 }
