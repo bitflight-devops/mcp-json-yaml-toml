@@ -1,0 +1,159 @@
+/// The saved commits of other repositories. Nothing else knows where they are, how long they count, and what Git is
+/// asked for.
+///
+/// Each repository has a folder. `<digits>.tip` there says to which commit a tag or branch leads, `<commit>.list` which
+/// files the commit has, and `<ID>.<ending>` is the content of one. Each file is written at once, and nobody uses one
+/// that is not whole. So two processes can write the same one, and a damaged one counts as not there.
+namespace jyt.commits
+
+priv const AN_HOUR: i64 = 3_600
+/// There is a commit that is good enough, and somebody waits
+priv const PATIENCE: i64 = 8
+
+pub struct Commits { priv folder: str, priv git: jyt.git.Git, priv began: std.time.Timestamp }
+
+/// `began` is when somebody started to wait. Nothing if there is no folder to save in
+pub fn open(began: std.time.Timestamp) -> Option<Commits> needs { std.sys.Env, std.sys.Fs } {
+    .Some(Commits { folder: "${jyt.saved.folder()?}/git", git: jyt.git.installed(), began })
+}
+
+/// The commit that counts for a version without Git, or why there is none. Nothing if Git has to be asked
+pub fn Commits.look(c: Commits, version: jyt.place.Version) -> Option<Result<jyt.commit.Commit, str>> needs { std.sys.Fs, std.sys.Clock } {
+    let tip = c.tip(version)
+    match move c.saved(version) {
+        .Some(commit) => if version.is_id() || jyt.saved.age(tip) is .Some(s) && s < AN_HOUR || jyt.saved.failure(tip) is .Some(_) { .Some(.Ok(move commit)) } else { .None },
+        .None => .Some(.Err(jyt.saved.failure(tip)?)),
+    }
+}
+
+/// The file on this disk with the content of a file in a commit, or why there is none. Nothing if Git has to be asked
+pub fn Commits.file(c: Commits, commit: jyt.commit.Commit, path: str) -> Option<Result<str, str>> needs { std.sys.Fs, std.sys.Clock } {
+    if commit.at(path).no_file() is .Some(why) { return .Some(.Err(why)) }
+    let id = commit.content(path)?
+    let file = c.content(commit.version, id, path)
+    if holds(file, id) { return .Some(.Ok(file)) }
+    .Some(.Err(jyt.saved.failure(c.list(commit.version))?))
+}
+
+/// What Git has to get: the commit where `version` leads, or only more files of the `known` one, which it led to
+/// before. `paths` are those of `jyt.place.Shared`
+pub struct Ask { pub version: jyt.place.Version, pub known: Option<jyt.commit.Commit> = .None, pub paths: Vec<str> = [] }
+
+/// Lets Git get it, and saves it. Where nobody can look for a new commit, the saved one counts. `asked` is when somebody
+/// asked for it, and can be before this starts
+pub fn Commits.get(c: Commits, ask: Ask, asked: std.time.Timestamp, until: std.time.Timestamp) -> Result<jyt.commit.Commit, str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let saved: Option<jyt.commit.Commit> = if ask.known is .None { c.saved(ask.version) } else { .None }
+    let now = std.sys.Clock.wall()
+    // What comes after this needs time too
+    let end = std.time.add(now, .{ ns: std.time.between(now, until).ns / 2 }) ?? until
+    let sooner = std.time.add(c.began, std.time.seconds(PATIENCE)) ?? until
+    if saved is .Some(_) && std.time.between(sooner, end).ns > 0 { end = sooner }
+    let why = "no time was left to ask its server"
+    if std.time.between(now, end).ns > 0 {
+        try { return .Ok(c.fetched(ask, saved, end)?) } catch { jyt.git.Failed { why: said, moved } => {
+            why = said
+            // In this run, the saved commit still counts. Two files of one run must not have schemas of two commits
+            if moved { let _ = jyt.saved.outdate(c.tip(ask.version)) }
+            // After a signal, the server has not failed
+            else if !std.tasks.scope_cancelled() { jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.version) } else { c.tip(ask.version) }, why, asked) }
+        } }
+    }
+    if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) }
+}
+
+priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, until: std.time.Timestamp) -> jyt.commit.Commit needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { jyt.git.Failed } {
+    let wanted = if saved is .Some(before) { c.used(before) } else { [] }
+    wanted.append_cloned(ask.paths)
+    let files: Map<str, Vec<str>> = Map.new()
+    let got = c.git.get(ask.version, ask.known, { commit =>
+        let paths = [jyt.place.Shared { version: commit.version.clone(), path: path.clone() }.address() for path in wanted]
+        // Whoever needs the address of one schema in a `.schemas` needs all of them, and a side file can extend another
+        // catalog of its repository
+        if ask.known is .None { paths.append_move(commit.paths() { _, name => jyt.beside.is_in_schemas(name) }) }
+        for path in paths {
+            let .Some(id) = commit.content(path) else { continue }
+            let file = c.content(commit.version, id, path)
+            if !holds(file, id) { files.push_entry(id, file) }
+        }
+        files.keys()
+    }, until)?
+    for (id, bytes) in got.contents.entries() { for file in files.get_cloned(id) ?? [] { save(file, bytes)? } }
+    let commit = got.commit
+    if ask.known is .Some(_) { return commit }
+    // A commit counts from here on, when all of it is there
+    save(c.list(commit.version), with_sum(commit.list.view_of()))?
+    save(c.tip(ask.version), std.bytes.of_str(commit.version.name))?
+    if saved is .Some(before) && before.version != commit.version { c.forget(before.version) }
+    commit
+}
+
+/// The files that were read in a commit, as in `Ask`. Somebody will read them in the next one, maybe without a network
+priv fn Commits.used(c: Commits, commit: jyt.commit.Commit) -> Vec<str> needs { std.sys.Fs } {
+    let there: Set<str> = Set.new()
+    for f in std.sys.Fs.list(c.repository(commit.version)) catch { std.sys.IoError { .. } => { return [] } } { there.insert(f.name.split(".")[0].clone()) }
+    [jyt.place.from_top(path) for path in commit.paths() { id, _ => there.contains(id) }]
+}
+
+/// Deletes the list of a commit, unless a tag or branch still leads to it
+priv fn Commits.forget(c: Commits, exact: jyt.place.Version) needs { std.sys.Fs } {
+    let folder = c.repository(exact)
+    for f in std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return } } { if f.name.ends_with(".tip") && (std.sys.Fs.read_text("$folder/${f.name}") ?? "") == exact.name { return } }
+    let _ = try std.sys.Fs.remove(c.list(exact))
+}
+
+/// The commit to which a version led when somebody looked last, or nothing if it is not here as a whole
+pub fn Commits.saved(c: Commits, version: jyt.place.Version) -> Option<jyt.commit.Commit> needs { std.sys.Fs } {
+    let id: Option<str> = try std.sys.Fs.read_text(c.tip(version))
+    let exact = jyt.place.Version { name: id?, ..version.clone() }
+    let list = std.bytes.Bytes.from_vec(std.sys.Fs.read(c.list(exact)) catch { std.sys.IoError { .. } => { return .None } })
+    if list.len() < SUM { return .None }
+    let end = list.len() - SUM
+    if !std.bytes.eq(list.view_range(end, list.len()), sum(list.view_range(0, end))) { return .None }
+    list.truncate(end)
+    // Its order was looked at when Git sent it
+    .Some(jyt.commit.Commit { version: exact, list: move list })
+}
+
+priv fn save(file: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Clock } fails { jyt.git.Failed } {
+    if !jyt.saved.write(file, bytes) { fail jyt.git.Failed { why: "it cannot be saved as $file" } }
+}
+
+priv fn Commits.repository(c: Commits, version: jyt.place.Version) -> str { "${c.folder}/${digits(version.repository)}" }
+
+priv fn Commits.tip(c: Commits, version: jyt.place.Version) -> str { "${c.repository(version)}/${digits(version.name)}.tip" }
+
+priv fn Commits.list(c: Commits, exact: jyt.place.Version) -> str { "${c.repository(exact)}/${exact.name}.list" }
+
+priv fn Commits.content(c: Commits, exact: jyt.place.Version, id: str, path: str) -> str {
+    let ending = std.path.extension_in(.Posix, path) ?? ""
+    if !std.bytes.of_str(ending).all({ b => std.text.is_ascii_alnum(b) }) { ending = "" }
+    // Windows drops a dot at the end of a name
+    "${c.repository(exact)}/${if ending.is_empty() { id } else { "$id.$ending" }}"
+}
+
+/// A file system can be unable to tell capital letters from small ones, and a name on it has to be short
+priv fn digits(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text)))[0..16].clone() }
+
+priv fn holds(file: str, id: str) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => { return false } }
+    let whole = std.bytes.Bytes.from_vec(std.bytes.of_str("blob ${bytes.len()}\0"))
+    whole.push_bytes(bytes)
+    if id.len() == 64 { std.enc.hex_32(std.crypto.sha256(whole.view_of())) == id } else { std.enc.hex_str(std.crypto.sha1(whole.view_of())) == id }
+}
+
+/// How many bytes a sum has
+priv const SUM: u64 = 16
+
+/// Shows that a file was damaged, as after a loss of power. Somebody who wants to change it can write a new one
+priv fn sum(list: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_hex(std.hash.xxh64(list, 0), SUM, .Lower)
+    out.into_vec()
+}
+
+/// The sum stands at the end, so that whoever reads the list takes it off without a copy
+priv fn with_sum(list: [u8]) -> Vec<u8> {
+    let out = list.to_vec()
+    out.push_bytes(sum(list))
+    out
+}

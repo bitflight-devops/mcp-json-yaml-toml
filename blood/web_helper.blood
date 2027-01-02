@@ -1,19 +1,23 @@
-/// Downloads by another program. `fetch.py` is one, and says at its head what the two write to each other.
+/// Downloads by another program, today `fetch.py`, which says what the two write to each other.
 namespace jyt.web
 
 priv enum Program {
     Waits,
     Runs { child: std.sys.IoChild },
+    /// No second one starts, because it would end in the same way
     Ended { why: str },
 }
 
 priv struct Helper {
     program: Program,
     asked: Set<str>,
-    unanswered: Set<str>,
-    made_here: Vec<Answer>,
-    output: std.bytes.Bytes,
-    taken: u64,
+    /// What the program still has to answer
+    open: Set<str>,
+    /// Answers that do not come from the program
+    own: Vec<Answer>,
+    /// What the program wrote. The answers before `at` are taken
+    room: std.bytes.Bytes,
+    at: u64,
 }
 
 /// Starts the command with the first address, so a run that asks for nothing starts nothing.
@@ -25,86 +29,74 @@ pub layer Web.Helper(command: Vec<str>): Web needs { std.sys.Process, std.sys.Cl
 }
 
 priv fn waiting() -> std.sync.Shared<std.sync.Mutex<Helper>> {
-    std.sync.Shared.new_mutex<Helper>(Helper { program: .Waits, asked: Set.new(), unanswered: Set.new(), made_here: [], output: std.bytes.Bytes.new(), taken: 0 })
+    std.sync.Shared.new_mutex<Helper>(Helper { program: .Waits, asked: Set.new(), open: Set.new(), own: [], room: std.bytes.Bytes.new(), at: 0 })
 }
 
 priv fn end(move helper: std.sync.Shared<std.sync.Mutex<Helper>>) needs { std.sys.Process } {
-    std.sync.Shared.release_mutex_with(move helper) { move h => abort(move h.program) }
-}
-
-priv fn abort(move program: Program) needs { std.sys.Process } {
-    match move program { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
+    std.sync.Shared.release_mutex_with(move helper) { move h =>
+        match move h.program { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
+    }
 }
 
 priv fn Helper.ask(mut h: Helper, command: Vec<str>, addresses: Vec<str>) needs { std.sys.Process } {
     let lines: str = ""
     for a in addresses {
         if !h.asked.insert(a.clone()) { continue }
-        if a.contains("\n") { h.made_here.push(Answer { address: a.clone(), body: .Err("the web address is not valid") }); continue }
-        h.unanswered.insert(a.clone())
+        if a.contains("\n") { h.own.push(Answer { address: a.clone(), body: .Err("the web address is not valid") }); continue }
+        h.open.insert(a.clone())
         lines.push("$a\n")
     }
     if lines.is_empty() { return }
     let program = move h.program
     h.program = send(move program, command, lines)
-    h.fail_unanswered_if_ended()
+    h.settle()
 }
 
-/// More than a full pipe holds: 64 KB on Linux, and on Windows 64 KB and what its last read already took.
-/// No more can have come in time and still be there to read.
-priv const MOST_IN_A_PIPE: u64 = 131_072
-
 priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> needs { std.sys.Process, std.sys.Clock } {
-    let read_late: u64 = 0
-    let all_in_time_is_read = false
     loop {
-        if std.tasks.scope_cancelled() { return .None }
-        let made_here: Option<Answer> = try h.made_here.pop()
-        if made_here.is_some() { return move made_here }
-        if h.unanswered.is_empty() { return .None }
+        let own: Option<Answer> = try h.own.pop()
+        if own.is_some() { return move own }
+        if h.open.is_empty() { return .None }
         let answer = h.take() catch { Unreadable => { h.stop("the program that downloads gave an answer that cannot be read"); continue } }
         if answer.is_some() { return move answer }
-        if all_in_time_is_read { return .None }
-        h.output.consume(h.taken)
-        h.taken = 0
-        let left = std.num.max(std.time.between(std.sys.Clock.wall(), until).ns, 0)
-        let before = h.output.len()
+        let left = std.time.between(std.sys.Clock.wall(), until).ns
+        if left <= 0 { return .None }
+        h.room.consume(h.at)
+        h.at = 0
         let program = move h.program
-        h.program = receive(move program, mut h.output, left.to_u64())
-        h.fail_unanswered_if_ended()
-        if left == 0 {
-            read_late += h.output.len() - before
-            all_in_time_is_read = h.output.len() == before || read_late >= MOST_IN_A_PIPE
-        }
+        h.program = receive(move program, mut h.room, left.to_u64())
+        h.settle()
     }
 }
 
-priv fn Helper.fail_unanswered_if_ended(mut h: Helper) {
+/// Answers what is open, if the program has ended.
+priv fn Helper.settle(mut h: Helper) {
     if h.program is .Ended { why } {
-        for a in h.unanswered.items_view() { h.made_here.push(Answer { address: a.clone(), body: .Err(why.clone()) }) }
-        h.unanswered.clear()
+        for a in h.open.items_view() { h.own.push(Answer { address: a.clone(), body: .Err(why.clone()) }) }
+        h.open.clear()
     }
 }
 
 priv fn Helper.stop(mut h: Helper, why: str) needs { std.sys.Process } {
-    abort(move std.mem.replace(mut h.program, .Ended { why: why.clone() }))
-    h.fail_unanswered_if_ended()
+    match move std.mem.replace(mut h.program, .Ended { why: why.clone() }) { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
+    h.settle()
 }
 
 @derive(Copy, Show) priv struct Unreadable {}
 
+/// Takes the next answer, or nothing if not all of it is there yet.
 priv fn Helper.take(mut h: Helper) -> Option<Answer> fails { Unreadable } {
-    let written = h.output.view_range(h.taken, h.output.len())
+    let written = h.room.view_range(h.at, h.room.len())
     let end = std.bytes.find_byte(written, 0, written.len, '\n')
     if end == written.len { return .None }
     let (length, status, address) = try { read_head(written[0..end])? } catch { std.Malformed { .. } | std.Overflow { .. } | NotFound { .. } => { fail Unreadable {} } }
-    if !h.unanswered.contains(address) { fail Unreadable {} }
+    if !h.open.contains(address) { fail Unreadable {} }
     let rest = written[end + 1..written.len]
     if rest.len < length { return .None }
     let bytes = rest[0..length]
     let body: Result<std.bytes.Bytes, str> = if status / 100 == 2 { .Ok(std.bytes.Bytes.from_vec(bytes.to_vec())) } else { .Err(std.text.from_utf8_lossy(bytes)) }
-    h.taken += end + 1 + length
-    h.unanswered.remove(address)
+    h.at += end + 1 + length
+    h.open.remove(address)
     .Some(Answer { address: move address, body: move body })
 }
 
@@ -125,30 +117,19 @@ priv fn send(move program: Program, command: Vec<str>, lines: str) -> Program ne
         },
         .Runs { child } => {
             let c = move child
-            write_or_end(mut c, lines)
+            // The end of its output will say that it has ended, after the answers that it gave before
+            c.write_all(lines) catch { std.sys.IoError { .. } => c.close_stdin() }
             .Runs { child: move c }
         },
         .Ended { why } => .Ended { why: move why },
     }
 }
 
-priv fn write_or_end(mut child: std.sys.IoChild, lines: str) needs { std.sys.Process } {
-    // In a `defer`, which no cancellation reaches, because without all of the lines the program has to end
-    defer child.write_all(lines) catch { std.sys.IoError { .. } => child.close_stdin() }
-}
-
-priv fn receive(move program: Program, mut output: std.bytes.Bytes, wait: u64) -> Program needs { std.sys.Process } {
+priv fn receive(move program: Program, mut room: std.bytes.Bytes, wait: u64) -> Program needs { std.sys.Process } {
     match move program {
         .Runs { child } => {
             let c = move child
-            let goes_on = try { c.read_stdout_within(mut output, wait)? > 0 } catch {
-                std.sys.IoError { kind, .. } => {
-                    // The time is up, or the caller was cancelled
-                    if kind is .TimedOut || kind == (.Other { code: std.os.EINTR }) { return .Runs { child: move c } }
-                    (move c).abort()
-                    return .Ended { why: "the answers of the program that downloads could not be read" }
-                }
-            }
+            let goes_on = try { c.read_stdout_within(mut room, wait)? > 0 } catch { std.sys.IoError { kind, .. } => kind is .TimedOut }
             if goes_on { return .Runs { child: move c } }
             (move c).abort()
             .Ended { why: "the program that downloads ended too early" }

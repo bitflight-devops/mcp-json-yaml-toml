@@ -43,5 +43,5 @@ runs:
         PYTHONPATH="$RUNNER_TEMP/wheel" uv run --no-project python -c '
         from pathlib import Path
         from mcp_json_yaml_toml.backends.core import CORE_PATH, outline
-        print(CORE_PATH, outline(Path("bundle/manifest.json"), seconds=60))
+        print(CORE_PATH, outline(Path("bundle/manifest.json")))
         '

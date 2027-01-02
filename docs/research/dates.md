@@ -21,9 +21,7 @@ TOML has date types. The YAML 1.2.2 core schema has none, so an unquoted date is
 | YAML | text                                              | accepted. `pattern`, `enum`, `const`, and length apply to the text as written                                                                                    |
 | both | a number, object, list, or boolean                | invalid                                                                                                                                                          |
 
-[The program in Blood](blood.md#the-second-part) follows this table, but gives no advice about quotes. It says that JSON has no type for the value.
-
-The check after an edit reports only real errors. Without such an error, it says nothing about a TOML date that was not checked.
+The check after an edit reports only real errors. It says nothing about a TOML date that was not checked.
 
 ## The evidence for TOML
 

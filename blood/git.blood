@@ -1,0 +1,196 @@
+/// Gets files from other repositories with the Git of this computer. Nothing of Git is kept: each call uses an empty
+/// repository, and throws it away.
+namespace jyt.git
+
+/// These name the repository that a hook runs for, and Git would write there
+priv const PLACE: Vec<str> = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE", "GIT_NO_REPLACE_OBJECTS", "GIT_IMPLICIT_WORK_TREE", "GIT_PREFIX"]
+/// Nobody is there to answer a question, and messages are read in English
+priv const QUIET: Vec<(str, str)> = [("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never"), ("SSH_ASKPASS_REQUIRE", "never"), ("LC_ALL", "C")]
+/// Unless the user says otherwise, no window opens, and nothing but these two leads to a repository
+priv const UNLESS_SET: Vec<(str, str)> = [("GIT_ASKPASS", ""), ("GIT_ALLOW_PROTOCOL", "https:ssh")]
+
+priv const TOO_LONG: str = "it took too long"
+
+/// How to start Git. It is read once, because a task cannot read the environment
+pub struct Git { priv program: Option<str>, priv env: Vec<str>, priv temp: str }
+
+/// `why` holds no login, whatever address the settings of Git lead to
+pub struct Failed {
+    pub why: str
+    /// Whether the tag or branch leads to another commit now, and the server sends nothing of the one before
+    pub moved: bool = false
+}
+
+pub struct Got {
+    pub commit: jyt.commit.Commit
+    /// By the ID of each
+    pub contents: Map<str, Vec<u8>>
+}
+
+pub fn installed() -> Git needs { std.sys.Env, std.sys.Fs } {
+    let set: Map<str, str> = Map.new()
+    for (name, value) in UNLESS_SET { set.insert(name.clone(), value.clone()) }
+    for (name, value) in std.sys.Env.vars() { if !PLACE.contains(name) { set.insert(name.clone(), value.clone()) } }
+    for (name, value) in QUIET { set.insert(name.clone(), value.clone()) }
+    Git { program: std.sys.which("git", .BinaryOnly), env: ["$name=$value" for (name, value) in set.entries()], temp: jyt.disk.real(std.sys.temp_dir()) }
+}
+
+/// Gets the commit that a version leads to, or takes the `known` one, which it led to before. With it come the
+/// contents that `wants` names by their IDs.
+pub fn Git.get(g: Git, version: jyt.place.Version, known: Option<jyt.commit.Commit>, wants: (jyt.commit.Commit) -> Vec<str>, until: std.time.Timestamp) -> Got needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failed } {
+    // The IDs of a repository have one of two forms. Only its server knows which, unless there is one already
+    let id = if known is .Some(commit) { commit.version.name.clone() } else if version.is_id() { version.name.clone() } else { "" }
+    let long = id.len() == 64
+    match try g.get_with(long, version, known, wants, until) {
+        .Ok(got) => got,
+        .Err(stopped) => {
+            if long || !(stopped.said.contains("mismatched algorithms") || stopped.said.contains("not support this repository's object format")) { fail Failed { why: stopped.why, moved: stopped.moved } }
+            g.get_with(true, version, known, wants, until) catch { Stopped { why, moved, .. } => { fail Failed { why, moved } } }
+        },
+    }
+}
+
+priv fn Git.get_with(g: Git, long: bool, version: jyt.place.Version, known: Option<jyt.commit.Commit>, wants: (jyt.commit.Commit) -> Vec<str>, until: std.time.Timestamp) -> Got needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Stopped } {
+    let .Some(program) = g.program else { fail Stopped { why: "it takes Git to read it, and there is no Git here" } }
+    let none = "Git needs a folder in ${g.temp}, and none can be made there"
+    let name = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => { fail Stopped { why: none } } }
+    let run = Run { program: program.clone(), env: g.env.clone(), folder: std.path.join(g.temp, "jyt-${std.enc.hex_str(name)}"), url: version.repository.clone(), until }
+    defer { let _ = try std.sys.Fs.remove_tree(run.folder) }
+    make_repository(run.folder, long) catch { std.sys.IoError { .. } => { fail Stopped { why: none } } }
+    let commit = if known is .Some(commit) { commit.clone() } else {
+        run.fetch(["--filter=blob:none"], [version.name.clone()])?
+        let list = run.git(["diff-tree", "--root", "-r", "-z", "--end-of-options", "FETCH_HEAD"], "")?
+        let .Some(commit) = jyt.commit.read(version.repository, std.bytes.Bytes.from_vec(move list)) else { fail Stopped { why: "the files of the commit are not listed whole and in order, and `git fsck` in that repository can say why" } }
+        commit
+    }
+    let ids = wants(commit)
+    // Without an ID, Git would fetch the default branch
+    if ids.is_empty() { return Got { commit, contents: Map.new() } }
+    let by_name = false
+    run.fetch(["--filter=blob:none", "--stdin"], ids) catch { Stopped { why, said } => {
+        // An old server only sends what a tag or branch leads to. Git would still leave out the contents, as in the
+        // first fetch
+        if !(said.contains("unadvertised object") || said.contains("not our ref")) { fail Stopped { why, said } }
+        run.fetch(["--no-filter"], [version.name.clone()])?
+        by_name = true
+    } }
+    let contents = split(run.git(["cat-file", "--batch"], lines(ids))?)
+    if ids.all({ id => contents.contains(id) }) { return Got { commit, contents } }
+    // By its name, all files of a commit come. So this is another one
+    if by_name { fail Stopped { why: "${version.name} leads to another commit now, and the server sends nothing of the one before. The next check asks for the new one", moved: true } }
+    fail Stopped { why: "the server did not send all files that are needed" }
+}
+
+/// Why Git did not do something, and all that it said, which can hold a login
+priv struct Stopped { why: str, said: str = "", moved: bool = false }
+
+priv struct Run { program: str, env: Vec<str>, folder: str, url: str, until: std.time.Timestamp }
+
+/// What `git init --bare --template=` makes, without one more start of Git. Only this user can write there.
+priv fn make_repository(folder: str, long: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let config = if long { "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = sha256\n" } else { "[core]\n\trepositoryformatversion = 0\n\tbare = true\n" }
+    std.sys.Fs.create_dir_mode(folder, 0o700)?
+    for name in ["objects", "refs"] { std.sys.Fs.create_dir("$folder/$name")? }
+    std.sys.Fs.write("$folder/HEAD", std.bytes.of_str("ref: refs/heads/none\n"))?
+    std.sys.Fs.write("$folder/config", std.bytes.of_str(config))?
+}
+
+priv fn Run.fetch(r: Run, options: Vec<str>, names: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stopped } {
+    let args: Vec<str> = ["fetch", "-q", "--depth=1"]
+    for o in options { args.push(o.clone()) }
+    args.push("--end-of-options")
+    args.push(r.url.clone())
+    let listed = options.contains("--stdin")
+    if !listed { for n in names { args.push(n.clone()) } }
+    let _ = r.git(args, if listed { lines(names) } else { "" }) catch { Stopped { why, said } => {
+        fail Stopped { why: if said.is_empty() { why } else { r.shown(why, said) }, said }
+    } }
+}
+
+/// The reason of Git, or why it is not shown. Git names the address to which its settings lead, and can name a proxy. To
+/// ask for the settings takes no network
+priv fn Run.shown(r: Run, why: str, said: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let hidden = "Git failed, and its message is not shown here, because"
+    try {
+        let used = std.text.from_utf8_lossy(r.git(["ls-remote", "--get-url", "--end-of-options", r.url.clone()], "")?).trim()
+        if used.contains("?") || jyt.place.has_login(used) { return "$hidden a setting of Git puts a login or a query into the address. git ls-remote shows it" }
+        let settings = [jyt.place.halves(s, "\n") for s in std.text.from_utf8_lossy(r.git(["config", "--list", "-z"], "")?).split("\0")]
+        for v in r.env { settings.push(jyt.place.halves(v, "=")) }
+        for (name, address) in settings { if std.text.ascii_lower_str(name).ends_with("proxy") && shows_login(said, address) { return "$hidden a login for a proxy can be in it. In the address of the proxy, a login needs %2F for /, %3F for ?, and %23 for #" } }
+        why.clone()
+    } catch { Stopped { why: about, said: all, .. } => {
+        // This is about the settings. An address can be the name of one
+        if all.is_empty() || ["://", "@", "?"].any({ mark => about.contains(mark) }) { "$hidden Git does not say to which address its settings lead. git ls-remote shows why" } else { about }
+    } }
+}
+
+/// Whether a text can hold the login in the address of a proxy, or a part of it. Git reads the address with curl, which
+/// ends the host at the first of three marks. So if one of them is in the login, what is before it counts as the host
+priv fn shows_login(said: str, proxy: str) -> bool {
+    let (scheme, rest) = jyt.place.halves(proxy, "://")
+    let all = if rest.is_empty() { scheme } else { rest }
+    let login = all[0..std.text.rfind(all, "@") catch { std.NotFound { .. } => { return false } }].clone()
+    ["/", "?", "#"].any({ mark => login.contains(mark) }) || said.contains("$login@")
+}
+
+priv fn Run.git(r: Run, args: Vec<str>, input: str) -> Vec<u8> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stopped } {
+    let left = std.time.between(std.sys.Clock.wall(), r.until).ns
+    if left <= 0 { fail Stopped { why: TOO_LONG.clone() } }
+    let c = std.sys.command(r.program)
+    // Git would clean up in the background. Over HTTP, it ends by itself when nothing comes, so it does not stay for long if
+    // this program is killed. Over SSH, it stays until SSH ends
+    c.args = ["-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=${left / 1_000_000_000 + 1}", "--git-dir=${r.folder}"]
+    for a in args { c.args.push(a.clone()) }
+    c.cwd = r.folder.clone()
+    c.env = .Some(r.env.clone())
+    c.timeout_ns = left.to_u64()
+    let (out, err) = ("${r.folder}/out", "${r.folder}/err")
+    // Files and no pipes, because a program that Git leaves behind can hold a pipe open
+    let child = std.sys.spawn_io(c, .{ stdout: .File { path: out.clone() }, stderr: .File { path: err.clone() }, ..jyt.system.alone() }) catch { std.sys.IoError { .. } => { fail Stopped { why: "Git cannot be started" } } }
+    // Who reads no input has a reason, and says it in the end
+    let _ = try child.write_all(std.bytes.of_str(input))
+    child.close_stdin()
+    let exit = r.wait(move child) catch { std.sys.IoError { kind, .. } => { fail Stopped { why: if kind is .TimedOut { TOO_LONG.clone() } else { "Git was lost while it ran" } } } }
+    if !(exit is .Code { code: 0 }) {
+        let said = std.text.from_utf8_lossy(std.sys.Fs.read(err) ?? std.bytes.of_str("what it wrote cannot be read"))
+        fail Stopped { why: reason(said), said }
+    }
+    std.sys.Fs.read(out) catch { std.sys.IoError { .. } => { fail Stopped { why: "what Git wrote cannot be read" } } }
+}
+
+/// If Git fails, its SSH can still run. What Git leaves behind over HTTP stays, because it can be the server for logins that
+/// `credential-cache` starts.
+priv fn Run.wait(r: Run, move child: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    if !r.url.starts_with("ssh:") { return (move child).wait()? }
+    let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try child.wait_within(std.u64.MAX)
+    (move child).abort()
+    if waited? is .Some(exit) { exit } else { fail std.sys.io(.Other { code: std.os.EINTR }, "wait") }
+}
+
+/// The first line that Git marks as the end, after the one before it, in which SSH or the server can say more
+priv fn reason(said: str) -> str {
+    let all = [line.trim() for line in said.lines() if !line.trim().is_empty()]
+    if all.is_empty() { return "Git failed and gave no reason" }
+    let last = all.len() - 1
+    for i in 0..all.len() { if all[i].starts_with("fatal:") { last = i; break } }
+    if last == 0 { all[0].clone() } else { "${all[last - 1]}; ${all[last]}" }
+}
+
+/// What `cat-file --batch` prints: for each ID, `<ID> blob <size>`, the content, and a line break. One that is not
+/// there has no size, and is left out
+priv fn split(printed: Vec<u8>) -> Map<str, Vec<u8>> {
+    let out: Map<str, Vec<u8>> = Map.new()
+    let at: u64 = 0
+    while at < printed.len() {
+        let end = std.bytes.find_byte(printed, at, printed.len(), '\n')
+        let words = std.text.from_utf8_lossy(printed[at..end]).split(" ")
+        at = end + 1
+        let size = if words.len() == 3 { std.num.parse_u64(words[2]) catch { std.Malformed { .. } | std.Overflow { .. } => { break } } } else { continue }
+        if size > printed.len() - std.num.min(at, printed.len()) { break }
+        out.insert(words[0].clone(), printed[at..at + size].to_vec())
+        at += size + 1
+    }
+    out
+}
+
+priv fn lines(all: Vec<str>) -> str { "${std.text.join(all, "\n")}\n" }

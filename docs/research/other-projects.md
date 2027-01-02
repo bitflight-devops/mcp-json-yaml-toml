@@ -33,7 +33,7 @@ We take the Python reader for plain lookups, as [long numbers](long-numbers.md) 
 
 **Misspelled rules in a schema.** `requird` is not a rule, so it checks nothing. Ajv refuses such a schema. yaml-schema finds it if the schema is checked against its own schema. The linter of sourcemeta names it. The other tools say nothing, as this server does. Of 1,077 public schemas that the linter could read, 184 have a word that is not in the standard. 177 of those hold only known additions of editors and code generators. 5 of the other 7 have real faults. We take a note that names the word. We do not refuse the schema, because most unknown words are harmless ([#191](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/191)).
 
-**The line of an error.** yaml-schema gives the line and the column of each error under the schema. This server gave only the path, such as `$.target`. It now gives the line too, and no column ([#194](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/194)).
+**The line of an error.** yaml-schema gives the line and the column of each error under the schema. This server gives only the path, such as `$.target` ([#194](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/194)).
 
 ## What we leave
 

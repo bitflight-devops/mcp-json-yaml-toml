@@ -13,6 +13,7 @@ priv const SPARE: u64 = 16_777_216
 /// Names of one object that are described if the plan does not name them
 pub const MOST_NAMES: u64 = 1000
 priv const MOST_DEPTH: u64 = 64
+priv const MOST_NOTES: u64 = 20
 priv const MOST_KEYS: u64 = 4_194_304
 priv const RARE: u64 = 8
 priv const ENOUGH_NAMES: u64 = 2000
@@ -78,8 +79,8 @@ pub struct Describe {
     priv spine: Vec<Level>
     priv serial: u64
     priv spare: u64
-    /// Which keys are there twice
-    pub odd: jyt.remark.Odd
+    pub repeated: Vec<jyt.source.Repeated>
+    pub repeated_count: u64
     pub sample: jyt.sample.Sample
     priv rare: bool
     /// The parts of the file that the sample holds
@@ -117,7 +118,7 @@ pub fn Describe.new(move plan: jyt.plan.Plan, move steps: Vec<jyt.path.Step>, pa
     let root = jyt.path.write(steps)
     let types_at: Vec<[u64; 6]> = Vec.filled(steps.len(), [0, 0, 0, 0, 0, 0])
     let d = Describe {
-        nodes: [], plan, places, claims: [], steps, holder: .List, spine: [], serial: 0, spare: SPARE, odd: jyt.remark.Odd.new()
+        nodes: [], plan, places, claims: [], steps, holder: .List, spine: [], serial: 0, spare: SPARE, repeated: [], repeated_count: 0
         sample: jyt.sample.Sample.new(), rare: false, parts, page: jyt.names.Names.new(page), full: false, deep: false, unsure: 0
         field: if by.is_empty() { "" } else { by[by.len() - 1].clone() }, asked: [], both: .None, unclear: 0, lengths: Map.new(), counts: false
         types_at, others_at: Vec.filled(steps.len(), false)
@@ -184,7 +185,8 @@ priv fn Describe.kind_of(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u6
     loop {
         let p = d.nodes[place.to_u64()].place
         if p == NONE || d.plan.places[p.to_u64()].by.is_empty() { return place }
-        if tape.rows[at].next == jyt.tape.OPEN && tape.find(at, d.plan.places[p.to_u64()].by) is .None { d.unsure += 1 }
+        let found = tape.find(at, d.plan.places[p.to_u64()].by)
+        if found is .None && tape.rows[at].next == jyt.tape.OPEN { d.unsure += 1 }
         let text = jyt.plan.value_of(tape, at, d.plan.places[p.to_u64()].by)
         if jyt.plan.names_none(text) { d.nodes[place.to_u64()].long_kinds += 1; return NONE }
         let kind = d.nodes[place.to_u64()].kinds.lookup_str(text) ?? NONE
@@ -218,7 +220,8 @@ priv fn Describe.child(mut d: Describe, holder: u32, name: [u8]) -> u32 {
 }
 
 priv fn Describe.twice(mut d: Describe, tape: jyt.tape.Tape, at: u64, move path: str) {
-    d.odd.add(.Twice, path, if d.odd.is_full() { 0 } else { tape.line_of(at) })
+    d.repeated_count += 1
+    if d.repeated.len() < MOST_NOTES { d.repeated.push(jyt.source.Repeated { path, line: tape.line_of(at) }) }
 }
 
 priv fn Describe.is_data(d: Describe, node: u32) -> bool {

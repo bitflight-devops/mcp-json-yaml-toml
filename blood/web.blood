@@ -1,17 +1,14 @@
-/// Downloads. Who makes them is the choice of the layer, and nothing here or in a caller says who it is.
+/// Downloads. Who makes them is the choice of `main`, and nothing here or in a caller says who it is.
 namespace jyt.web
 
 /// What came of an address: the bytes of the file, or why there are none. The reason never quotes the
 /// address, which can hold a login.
 pub struct Answer { pub address: str, pub body: Result<std.bytes.Bytes, str> }
 
-/// Each address that was asked for gives one answer, in any order and however often it was asked for. What
-/// goes wrong is the reason in an answer, also if nothing can be downloaded at all. Make all calls from one
-/// task, because `ask` can wait for a `next` in another one.
+/// Each address that was asked for gives one answer, however often it was asked for.
 pub service Web {
     /// Asks for addresses, at any time.
     fn ask(addresses: Vec<str>)
-    /// Waits for the next answer. Nothing if no address is open, if none came by `until`, or if the task was
-    /// cancelled. A task that is cancelled just when it gets an answer loses it, so limit the wait with `until`.
+    /// Waits for the next answer, in any order. Nothing if no address is open, or if none came by `until`.
     fn next(until: std.time.Timestamp) -> Option<Answer>
 }

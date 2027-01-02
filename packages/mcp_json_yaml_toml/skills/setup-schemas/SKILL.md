@@ -8,17 +8,15 @@ disable-model-invocation: true
 
 Data files are all `.json`, `.jsonc`, `.jsonl`, `.ndjson`, `.yaml`, `.yml` and `.toml` files: content, records, test data and settings alike. Schema files and the files in `.schemas/` are none. A data file is **covered** when `data_schema` with the action `validate`, given only its path, checks it against the right schema, also if it breaks that schema.
 
-From `setup-jyt`, start only after the user said yes to exploring the schemas. If the user asked you to write the schema of one file, that file is the only listed one: start at step 4.
+From `setup-jyt`, start only after the user said yes to exploring the schemas.
 
 1. **Explore.** `validate` every data file that git tracks. List each one that is not covered: no schema matches, several fit, its schema cannot be used, or the implied one is for another tool. On a rerun, keep the schema associations that work.
 
-2. **Find** a schema for each listed file: one in the project, one in another repository of the team, one from the action `find`, or one from the tool's documentation. `find` with only the file's path lists the schemas that fit it. With the name of a tool or format as `schema_name`, it searches all that the server knows. To read one, call `data` with `data_type` `schema` and its URL as `schema_url`. For files that the team's projects share, ask the user which repository has the schemas, and which tag or branch to follow. Try a schema with `validate` and `schema_url`, as a web address, an absolute path, or `git+https://<host>/<repository>.git#<tag or branch>:<path of the schema>`. If there is none, such as for a format of the project itself, plan to write one.
+2. **Find** a schema for each listed file: one in the project, one in another repository of the team, one from the action `find`, or one from the tool's documentation. `find` with only the file's path lists the schemas that fit it. With the name of a tool or format as `schema_name`, it searches all that the server knows. To read one, call `data` with `data_type` `schema` and its URL as `schema_url`. For files that the team's projects share, ask the user which repository has the schemas, and which tag or branch to follow. Try a schema with `validate` and `schema_url`, as a web address, an absolute path, or `git+https://<host>/<repository>.git#<tag or branch>:<path of the schema>`. A format of the project itself can have none.
 
-3. **Confirm.** Show the user a table of the listed files: the schema you recommend or would write, where it would go, and how many errors `validate` gives with one that exists. Ask whether to write it as shown or to change something, and wait for the answer.
+3. **Confirm.** Show the user a table of the listed files: the schema you recommend, where it would go, and how many errors `validate` gives with it. Ask whether to write it as shown or to change something, and wait for the answer.
 
 4. **Give** each file its schema.
-
-   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects share it, save it in the `.schemas` folder of the repository that holds their schemas instead, with an entry in the `catalog.json` there. Keep it in one file, because the server does not follow a link from a schema to a file next to it.
 
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
@@ -55,8 +53,6 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
    }
    ```
 
-   Before you push a schema to that repository, `validate` the file with the absolute path of the schema as `schema_url`, and ask the user, because other projects can follow the same tag or branch. After the push, name in `catalog` a tag, branch or commit (by its full ID) that has the schema, and call the action `refresh`, because the server can otherwise take an hour to see it.
-
    If files have no schema and get the implied one of another tool, turn implied schemas off for them in the same `.schemas/config.json`. `explicitOnly` has globs like `fileMatch`:
 
    ```json
@@ -73,6 +69,6 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
    }
    ```
 
-5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, has no schema because the user wants none, or has one that cannot be loaded from here.
+5. **Check.** `validate` every listed file again by its path alone. You are done when each one is covered, has no schema, or has one that cannot be loaded from here.
 
 Leave the data as it is. Tell the user what you wrote and where, which files break their schema and how, which have no schema, which schemas could not be loaded and why, and to commit the changes.

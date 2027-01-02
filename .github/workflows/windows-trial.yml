@@ -8,17 +8,18 @@ permissions:
   contents: read
 
 jobs:
-  downloads:
+  blood:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-        python: ["3.15", "3.11"]
     runs-on: ${{ matrix.os }}
     env:
-      UV_PYTHON: ${{ matrix.python }}
+      UV_PYTHON: "3.15"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - timeout-minutes: 15
-        run: uv run pytest --no-cov -rs packages/mcp_json_yaml_toml/tests/test_fetch.py packages/mcp_json_yaml_toml/tests/test_certificates.py
+        uses: ./.github/actions/build-wheel
+      - timeout-minutes: 5
+        run: uv run pytest --no-cov -rs packages/mcp_json_yaml_toml/tests/test_search.py packages/mcp_json_yaml_toml/tests/test_outline.py

@@ -32,7 +32,7 @@
       "expected": {
         "check": "invalid",
         "schema": ".schemas/any-name.json",
-        "says": "takes a whole number"
+        "says": "'x' is not of type 'integer'"
       }
     },
     {

@@ -1,0 +1,123 @@
+/// The files of a commit in another Git repository.
+namespace jyt.commit
+
+/// All paths here are whole ones, which start with the address of the commit.
+pub struct Commit {
+    /// Its name is the ID of the commit
+    pub version: jyt.place.Version
+    /// What `git diff-tree --root -r -z` says: the ID of the commit, and for each file
+    /// `:000000 <mode> <zeros> <ID of the content> A` and its path, each with a NUL at its end. It is searched and
+    /// not split, because a commit can have 100,000 files. The bytes of the whole paths give the order
+    pub list: std.bytes.Bytes
+}
+
+/// Nothing if the list is not whole or not in the order of its paths, as Git lists a repository that `git fsck`
+/// finds at fault. `repository` is the address where Git got the commit
+pub fn read(repository: str, move list: std.bytes.Bytes) -> Option<Commit> {
+    let bytes = list.view_of()
+    let digits = std.bytes.find_byte(bytes, 0, bytes.len, 0)
+    if !(digits == 40 || digits == 64) || bytes[bytes.len - 1] != 0 { return .None }
+    let id = std.text.from_utf8_slice(bytes[0..digits]) catch { std.Malformed { .. } => { return .None } }
+    if !std.enc.is_lower_hex(id) { return .None }
+    let at = digits + 1
+    let last = Entry { at, start: at, end: at }
+    while at < bytes.len {
+        if bytes[at] != ':' || std.bytes.find_byte(bytes, at, bytes.len, 0) + 1 != at + before_path(digits) { return .None }
+        let next = entry_at(bytes, digits, at)
+        if !(std.bytes.cmp(bytes[last.start..last.end], bytes[next.start..next.end]) is .Less) { return .None }
+        last = next
+        at = next.end + 1
+    }
+    .Some(Commit { version: .{ repository: repository.clone(), name: id }, list: move list })
+}
+
+pub fn Commit.at(c: Commit, path: str) -> jyt.disk.Thing {
+    let name = c.name(path)
+    if name.is_empty() { return .Folder }
+    let .Some(entry) = c.file(name) else { return if c.first("$name/") is .Some(_) { .Folder } else { .Absent } }
+    let mode = c.list.view_range(entry.at + 8, entry.at + 11)
+    if std.bytes.eq(mode, "120") { .Closed("it is a symbolic link, and links are not followed") } else if std.bytes.eq(mode, "160") { .Closed("it is a submodule") } else { .File }
+}
+
+/// The ID of what is in a file, or nothing if there is no file
+pub fn Commit.content(c: Commit, path: str) -> Option<str> {
+    if !(c.at(path) is .File) { return .None }
+    .Some(c.id(c.file(c.name(path))?))
+}
+
+/// The names of what is right in a folder, apart from other folders
+pub fn Commit.names(c: Commit, folder: str) -> Vec<str> {
+    let name = c.name(folder)
+    let start = if name.is_empty() { "" } else { "$name/" }
+    let out: Vec<str> = []
+    c.each(start) { _, path =>
+        let rest = path[start.len()..path.len()]
+        if !rest.contains("/") { out.push(rest.clone()) }
+    }
+    out
+}
+
+/// The paths that `keep` wants, by the ID of what is there and the name from the top of the repository
+pub fn Commit.paths(c: Commit, keep: (str, str) -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let top = c.version.top()
+    c.each("") { entry, name => if keep(c.id(entry), name) { out.push(jyt.place.under(top, name)) } }
+    out
+}
+
+/// A file in the list: where its `:` is, and where its path starts and ends
+@derive(Copy) priv struct Entry { at: u64, start: u64, end: u64 }
+
+priv fn entry_at(list: [u8], digits: u64, at: u64) -> Entry {
+    let start = at + before_path(digits)
+    Entry { at, start, end: std.bytes.find_byte(list, start, list.len, 0) }
+}
+
+/// The length of what stands before each path, with its NUL
+priv fn before_path(digits: u64) -> u64 { 19 + 2 * digits }
+
+priv fn Commit.digits(c: Commit) -> u64 { std.bytes.find_byte(c.list.view_of(), 0, c.list.len(), 0) }
+
+priv fn Commit.id(c: Commit, entry: Entry) -> str { std.text.from_utf8_lossy(c.list.view_range(entry.start - 3 - c.digits(), entry.start - 3)) }
+
+/// A path is before all others that start with it
+priv fn Commit.file(c: Commit, name: str) -> Option<Entry> {
+    let entry = c.first(name)?
+    if entry.end - entry.start == name.len() { .Some(entry) } else { .None }
+}
+
+/// Gives each file whose path from the top of the repository starts like this, with that path. One that is no UTF-8
+/// has no address, and is left out
+priv fn Commit.each(c: Commit, start: str, use: (Entry, str) -> ()) {
+    let list = c.list.view_of()
+    let digits = c.digits()
+    let next = c.first(start)
+    while next is .Some(entry) && std.bytes.starts_with(list[entry.start..entry.end], start) {
+        if (try std.text.from_utf8_slice(list[entry.start..entry.end])) is .Ok(path) { use(entry, path) }
+        next = if entry.end + 1 < list.len { .Some(entry_at(list, digits, entry.end + 1)) } else { .None }
+    }
+}
+
+/// The first file whose path starts like this. Halves the list until nothing is before it
+priv fn Commit.first(c: Commit, start: str) -> Option<Entry> {
+    let list = c.list.view_of()
+    let digits = c.digits()
+    let (low, high) = (digits + 1, list.len)
+    while low < high {
+        let at = low + (high - low) / 2
+        // What starts with another letter than `:` is a path. What starts with one can be either
+        loop {
+            at = if std.bytes.rfind_byte(list[low..at], 0) is .Some(i) { low + i + 1 } else { low }
+            if at == low { break }
+            if list[at] != ':' { at -= before_path(digits); break }
+            at -= 1
+        }
+        let entry = entry_at(list, digits, at)
+        if std.bytes.cmp(list[entry.start..entry.end], start) is .Less { low = entry.end + 1 } else { high = entry.at }
+    }
+    if low == list.len { return .None }
+    let entry = entry_at(list, digits, low)
+    if std.bytes.starts_with(list[entry.start..entry.end], start) { .Some(entry) } else { .None }
+}
+
+priv fn Commit.name(c: Commit, path: str) -> str { jyt.place.decoded(jyt.place.from_top(path)) }

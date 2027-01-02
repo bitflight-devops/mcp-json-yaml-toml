@@ -8,15 +8,13 @@
 
 **Design Principles**:
 
-- Files are read on the user's computer, and no API key is needed. The server downloads only schemas and schema catalogs.
+- Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs.
 - Agents edit files with their own tools, and this server checks the result. It has no tool for edits.
-- A schema, public or the project's own, checks a data file in place of tests that an agent would write for it. An agent knows how to write one, and the server shows it how to connect one.
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
-- The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` and the prompt `convert_to_schema` link to a guide.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
-- Only `jyt-core` reads data files. The Python that is left reads JSON alone, such as catalogs and settings; do not add a library for YAML or TOML to it.
+- In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
 
 ## Ownership
 
@@ -27,7 +25,6 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first, so that two corrections do not collide.
 - Before you settle the design of a hard part, compare how other projects solve it. `docs/agents/compare-projects.md` says how to find them, and a pull request with the type `feat` names them.
-- Before you choose a library or a tool for new or redesigned code, also one that is installed already, look up who maintains it now, whether it has a successor, and what else does the job. Run the candidates on the real task, and say under `## Tradeoffs` in the pull request why you rejected the others.
 - Before you ask the maintainer a design question, gather the evidence that could answer it. Ask only what the evidence does not settle. In the question, say who meets the problem, what happens to them, and why the goals do not settle it.
 
 ## Code
@@ -36,8 +33,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks: break the code on purpose and watch. It must also survive a rewrite of the inside, so test what a caller can see, in the way a caller asks for it. Give the code no parameter or field that only a test uses. A comment must say something the code does not.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
-- Put the code for each operating system in a file of its own, behind an interface. The rest of the code asks the interface for what it needs, and never which system it runs on.
-- Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows. Before you merge a change to such behavior, start them for its branch with `gh workflow run platform.yml --ref <branch>`, and wait until both jobs pass.
+- Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows.
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
 - Read input of unknown form, such as prose, a shell command, or a broken file, with something that knows the form: a parser, a library, or a command. If nothing does, leave it to the agent. A regex suits only text whose form you know.
 - A message to an agent states only what the server saw, and no conclusion from it: after a failed download, nobody knows that the saved copy is out of date. It names each option with its steps. The agent chooses. Give advice only on what the server controls.
@@ -49,7 +45,6 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Text for an agent says only what the agent does not know. Test the text before you claim that it helps.
 - Do not wrap prose by hand in pull requests, commits, issues, and docs. Write each paragraph and each list item as one line.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
-- Write the description of a pull request by the skill `technical-writing` of the plugin pstack. You cannot invoke that skill, but the maintainer allows you to read its `SKILL.md` in the folder of the plugin. If the plugin is not installed, read [the public copy](https://github.com/cursor/plugins/blob/main/pstack/skills/technical-writing/SKILL.md).
 - Start the body of a pull request from `.github/pull_request_template.md`. The release prints its `## Why` section to people who have not seen the code. It comes from the squash commit, so finish it before the merge.
 
 ## Workflow
@@ -61,8 +56,8 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Commit and pull request titles have the form `<type>(<scope>): <description>`, and the scope is required.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
 - Before you ask for a merge, let an agent that did not write the description try to disprove it. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
-- A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description by `technical-writing` found.
-- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, and `.claude/rules/blood.md` before you change `blood/`, the outline, the check of a file, or what a wheel holds.
+- A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description found.
+- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, `.claude/rules/yq-wrapper.md` before you change how the server runs yq, and `.claude/rules/blood.md` before you change `blood/`, the outline, or what a wheel holds.
 
 ## When the maintainer corrects you
 

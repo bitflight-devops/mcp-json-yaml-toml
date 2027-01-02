@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -11,7 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mcp_json_yaml_toml.backends.core import CORE_PATH
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
+from mcp_json_yaml_toml.backends.shared_download import fetch_and_install
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
 
 if TYPE_CHECKING:
@@ -127,6 +130,75 @@ def test_save_when_the_home_is_unusable_then_says_what_to_set_and_checks_go_on(
     assert checked["schema_check"] == "invalid"
 
 
+def test_first_check_when_two_servers_have_no_yq_then_home_holds_one(
+    home: Path, start_server: Callable[..., MCPClient]
+) -> None:
+    (home / "app.yaml").write_text("port: 80\n", encoding="utf-8")
+    path_without_yq = os.pathsep.join(
+        directory
+        for directory in os.environ["PATH"].split(os.pathsep)
+        if not shutil.which("yq", path=directory)
+    )
+    servers = [
+        start_server(
+            PATH=path_without_yq,
+            YQ_BINARY_PATH="",
+            YQ_VERSION="",
+            # A checkout asks git for its version, but git may share a directory with yq
+            SETUPTOOLS_SCM_PRETEND_VERSION="0",
+        )
+        for _ in range(2)
+    ]
+
+    def parses(server: MCPClient) -> bool:
+        file = {"file_path": str(home / "app.yaml")}
+        return server.call_tool("data_schema", {"action": "validate", **file})["parses"]
+
+    with ThreadPoolExecutor() as pool:
+        assert list(pool.map(parses, servers)) == [True, True]
+
+    # Windows cannot delete the lock file while the other server has it open
+    ignored = ".lock" if os.name == "nt" else None
+    installed = [
+        file.name
+        for file in (home / ".local" / "bin").iterdir()
+        if file.suffix != ignored
+    ]
+    extension = r"\.exe" if os.name == "nt" else ""
+    assert len(installed) == 1
+    assert re.fullmatch(
+        rf"yq-{platform.system().lower()}-\w+-v[\d.]+{extension}", installed[0]
+    )
+
+
+def test_install_when_yq_is_running_then_leaves_one_working_copy(
+    tmp_path: Path,
+) -> None:
+    """Windows refuses to replace a program while it runs."""
+    content = get_yq_binary_path().read_bytes()
+    yq = tmp_path / get_yq_binary_path().name
+    yq.write_bytes(content)
+    yq.chmod(0o755)
+    part = tmp_path / "yq.part"
+    part.write_bytes(content)
+
+    with subprocess.Popen(
+        [str(yq), ".port"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as running:
+        fetch_and_install(
+            "https://unused.example/yq",
+            part,
+            yq,
+            hashlib.sha256(content).hexdigest(),
+            {},
+        )
+        output, _ = running.communicate(b"port: 80")
+
+    assert output.strip() == b"80"
+    assert yq.read_bytes() == content
+    assert list(tmp_path.iterdir()) == [yq]
+
+
 def test_validate_when_editor_extension_has_schema_then_applies_it(
     home: Path, start_server: Callable[..., MCPClient]
 ) -> None:
@@ -151,7 +223,7 @@ def test_validate_when_editor_extension_has_schema_then_applies_it(
     )
 
     assert result["schema_check"] == "invalid"
-    assert ".port is 80" in result["schema_message"]
+    assert "$.port" in result["schema_message"]
 
 
 def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
@@ -171,7 +243,7 @@ def test_validate_when_schema_is_in_second_cache_dir_then_applies_it(
     ).call_tool("data_schema", {"action": "validate", "file_path": str(widget)})
 
     assert result["schema_check"] == "invalid"
-    assert ".port is 80" in result["schema_message"]
+    assert "$.port" in result["schema_message"]
 
 
 def test_data_when_path_starts_with_tilde_then_reads_from_home(
@@ -223,7 +295,7 @@ def test_validate_when_a_file_names_its_schema_then_only_a_whole_one_is_used(
         return result["schema_message"]
 
     for whole in ("./schemas/my%20c%23.json", schema.as_uri(), f"file://{schema}"):
-        assert ".port is 80" in errors(whole)
+        assert "80 is not of type 'string'" in errors(whole)
     for whole in ("./schemas/my%20c%23.json", schema.as_uri()):
         assert "names a part of a schema" in errors(f"{whole}#/$defs/port")
 
@@ -313,11 +385,11 @@ def test_hook_when_the_schema_of_a_folder_was_moved_then_says_so_until_it_is_bac
         return answer["hookSpecificOutput"]["additionalContext"]
 
     missing = check()
-    assert missing.startswith(f"{recipe}: A schema for this file could not be used")
+    assert f"{recipe} was not checked" in missing
     assert "/home/schemas/recipe.json, named by " in missing
 
     schema.write_text(PORT_MUST_BE_TEXT, encoding="utf-8")
-    assert "Line 1: .port is 80, and the schema takes a string." in check()
+    assert "80 is not of type 'string'" in check()
 
 
 def test_hook_when_an_edit_breaks_a_committed_file_then_says_so(
@@ -347,7 +419,8 @@ def test_hook_when_an_edit_breaks_a_committed_file_then_says_so(
         return answer["hookSpecificOutput"]["additionalContext"]
 
     broken = check(b"web:\r\n  port: 80\r\n   host: a\r\n")
-    assert broken.startswith(f"{config}: Line 3 cannot be read: ")
+    assert broken.startswith(f"{config} cannot be parsed as YAML: ")
+    assert "L3.C" in broken
     assert "is empty," in check(b"")
 
 
@@ -408,11 +481,11 @@ def test_hook_when_a_fix_fails_then_reminds_but_not_when_the_file_is_unchanged(
         return answer.get("hookSpecificOutput", {}).get("additionalContext", "")
 
     config.write_text(head, encoding="utf-8")
-    assert check().startswith(f"{config}: breaks its schema (")
+    assert check().startswith(f"{config} breaks its schema (")
     assert not check()
     config.write_text(f"{head}ports: '80'\n", encoding="utf-8")
-    left = "Line 2: .port is 80, and the schema takes a string."
-    assert check() == f"{config}: still breaks its schema. The first fault: {left}"
+    left = "$.port: 80 is not of type 'string'."
+    assert check().endswith(f" still breaks its schema: {left}")
 
 
 def test_saves_when_two_servers_run_then_each_keeps_what_the_other_saved(
@@ -499,22 +572,3 @@ def test_save_when_the_settings_are_a_link_then_the_file_behind_it_gets_them(
     assert saved.is_symlink()
     assert json.loads(shared.read_text("utf-8")) != {}
     assert shared.stat().st_mode == permissions
-
-
-@pytest.mark.parametrize("rule", ["allOf", "anyOf", "oneOf"])
-def test_check_when_a_schema_is_nested_deeply_then_its_calls_fit_into_1_mb(
-    tmp_path: Path, rule: str
-) -> None:
-    """Windows gives a program 1 MB for its calls. Here, the other systems give less."""
-    file, schema = tmp_path / "a.json", tmp_path / "s.json"
-    file.write_text('"x"', "utf-8")
-    command = [str(CORE_PATH), "check", str(file), "--schema", str(schema)]
-    if os.name != "nt":
-        command = ["sh", "-c", 'ulimit -s 768 && exec "$@"', "sh", *command]
-
-    # A schema that is too deep to be looked at needs less, so each depth counts
-    for depth in (*range(100, 1000, 30), 4_900):
-        ends = f'{{"{rule}":[' * depth, ',{"type":"null"}]}' * depth
-        schema.write_text('{"type":"integer"}'.join(ends), "utf-8")
-        answer = subprocess.run(command, capture_output=True, check=False)
-        assert answer.returncode == 0, depth

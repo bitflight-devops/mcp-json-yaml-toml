@@ -209,12 +209,6 @@ test "a name that is twice in one object does not hide that another object lacks
     assert line(a.text, ".[].a[]?") == "number, 2x: 1 1x, 2 1x"
 }
 
-test "of two kinds that an object names, the last one counts, as for the tools that read it" {
-    let a = told("/a.json", r#"[{"k": "a", "x": 1, "k": "b"}, {"k": "a", "x": 1}, {"k": "b", "y": 1}, {"k": "b", "y": 1}]"#, Ask { file: "", by: ".k" })?
-    assert line(a.text, ".[] | select(.k == \"a\")").starts_with("1x")
-    assert line(a.text, ".[] | select(.k == \"b\")").starts_with("3x")
-}
-
 test "a select(...) with several names carries a ? at the first, which is the one that goes into a list" {
     let text = "["
     for i in 0..20u64 { text.push(if i % 2 == 0 { "{\"m\": {\"t\": \"a\"}, \"v\": 1}, " } else { "{\"m\": {\"t\": \"b\"}, \"w\": 1}, " }) }

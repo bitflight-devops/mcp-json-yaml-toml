@@ -14,344 +14,94 @@ priv const MOST_AROUND: u64 = 500
 
 /// With any other tag, `<<` is a key
 priv const MERGE: [u8] = "tag:yaml.org,2002:merge"
-/// What the long form of the tags `!!...` starts with
-priv const CORE: str = "tag:yaml.org,2002:"
 
 pub struct Read {
     /// One for each document
     pub tapes: Vec<jyt.tape.Tape>
-    /// Whether each document holds something. Tools that fill in templates can leave one that holds only a
-    /// comment.
-    pub holds: Vec<bool>
-    pub remarks: jyt.remark.Remarks
+    /// The first document that holds something. Tools that fill in templates can leave one before it
+    /// that holds only a comment.
+    pub first: Option<u64>
+    /// The line of a key that is twice in one object, or 0. Of several, it is the one that the reader meets
+    /// first, and that reads an inner object before the outer one
+    pub twice: u64
+    /// The lines that YAML 1.2 wants to start further right
+    pub outside: Vec<u64>
+    /// Whether a mapping or a list is a key
+    pub odd_keys: bool
 }
 
 priv struct Walk {
     doc: yaml.Doc
-    /// The line of each node, or 0
-    lines: Vec<u32>
     tape: jyt.tape.Tape
     left: u64
     merges_left: u64
     /// The mappings and lists around the next value, with those that merge into them
     around: Vec<yaml.NodeId>
-    /// The keys around the next value, and the numbers of items in lists
-    way: Vec<Step>
-    /// What each mapping and list in a key holds, as a number
-    content: Map<u32, u64>
-    remarks: jyt.remark.Remarks
-    /// The number of the document
-    document: u64
-    /// The lines that start too far left and are not noted yet, the last one first, and the last key before them
-    outside: Vec<u64>
-    before: (u64, u64)
+    odd_keys: bool
 }
 
-@derive(Copy)
-priv enum Step { Key(yaml.NodeId), Item(u64) }
-
-/// Bytes that are read again to mend a file that YAML 1.2 does not allow, and as many to find all such lines at once.
-/// They take about 5 seconds each
+/// Each line outside needs a reading of its own. This many bytes take about 10 seconds.
 priv const MOST_READ: u64 = 300_000_000
-/// Bytes that are read at a time to find the next line that starts too far left
-priv const PART: u64 = 4096
 /// Wider than an object is ever indented
 priv const SPACES: u64 = 200
 
-priv fn parse(text: [u8]) -> yaml.Doc fails { yaml.Error } {
-    yaml.Doc.parse(text, yaml.Options { documents: .Stream, max_input_bytes: text.len, max_nodes: MOST_NODES, max_decoded_bytes: std.num.max(text.len * 2, 1024) })?
-}
-
-priv fn fault_of(text: [u8]) -> Option<yaml.Error> { try { let _ = parse(text)?; .None } catch { e => .Some(e) } }
-
-/// Whether the line of a fault starts further left than the bracket or the text in quotes around it allows
-priv fn is_outside(e: yaml.Error) -> bool { e.msg.ends_with("not indented enough") }
-
-/// Whether the fault of a file is that it ends too early
-priv fn is_unfinished(text: [u8], e: yaml.Error) -> bool { e.kind is .UnexpectedEof || text[std.num.min(e.offset + 1, text.len)..].all({ (c: u8) -> bool => c <= ' ' }) }
-
-/// Where the line starts in the file that holds a place of the text with more spaces. `starts` are the lines that got them
-priv fn in_file(starts: Vec<u64>, text: [u8], at: u64) -> u64 { let line = start_of(text, at); let n: u64 = 0; for o in starts { if o + n < line { n += SPACES } }; line - n }
-
-/// The column of a place in the file. Its line can have more spaces than there.
-priv fn column(text: [u8], at: u64, more: bool) -> u64 { let n = jyt.json.column(text, at); if more && n > SPACES { n - SPACES } else { n } }
-
-/// The first and the last quote or bracket that is open at the end
-priv fn unclosed(text: [u8], mut left: u64) -> Option<(u64, u64)> { jyt.unclosed.in_yaml(text, mut left, { (part: [u8]) -> bool => if fault_of(part) is .Some(e) { is_unfinished(part, e) } else { false } }) }
-
-/// Where the line starts that holds a place
-priv fn start_of(text: [u8], at: u64) -> u64 { if std.bytes.rfind_byte(text[0..at], '\n') is .Some(i) { i + 1 } else { 0 } }
-
-priv fn next_line(text: [u8], at: u64) -> u64 { std.num.min(std.bytes.find_byte(text, at, text.len, '\n') + 1, text.len) }
-
-/// The spaces at the start of a line, and what follows them and tabs
-priv fn indent(text: [u8], from: u64) -> (u64, u8) {
-    let at = from
-    while at < text.len && text[at] == ' ' { at += 1 }
-    let n = at - from
-    while at < text.len && text[at] == '\t' { at += 1 }
-    (n, if at < text.len { text[at] } else { '\n' })
-}
-
-/// The next line that has more than a comment
-priv fn content(text: [u8], from: u64) -> u64 {
-    let at = from
-    while at < text.len && indent(text, at).1 is '#' | '\r' | '\n' { at = next_line(text, at) }
+/// Where a line starts, counted from 1.
+priv fn start_of(text: [u8], line: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 1..line { at = std.num.min(std.bytes.find_byte(text, at, text.len, '\n') + 1, text.len) }
     at
-}
-
-/// Where the lines start that are too far left. The package stops at the first one, and a file can have many. So each
-/// reading starts at a line with a key or an item, from which the package finds the same as from the start of the file.
-/// This is the line after the end of a bracket or of a text in quotes. It is also a line at which the reading stopped
-/// and which is no further right than the last start: a text in there would be further right.
-priv fn outside_of(text: [u8]) -> Vec<u64> {
-    let out: Vec<u64> = []
-    let left = MOST_READ
-    let from = content(text, 0)
-    let size = PART
-    while from < text.len {
-        let part = text[from..next_line(text, std.num.min(from + size, text.len))]
-        if fault_of(part) is .Some(e) {
-            let at = from + start_of(part, e.offset)
-            if is_outside(e) {
-                let .Some((open, _)) = unclosed(text[from..at], mut left) else { return out }
-                let .Some(end) = jyt.unclosed.closed(text, from + open) else { return out }
-                let needed = for n in indent(text, at).0 + 1..SPACES {
-                    let line = std.bytes.Bytes.new()
-                    line.push_bytes(text[from..from + open + 1])
-                    line.push_byte('\n')
-                    for _ in 0..n { line.push_byte(' ') }
-                    line.push_byte('x')
-                    if !(fault_of(line) is .Some(e) && is_outside(e)) { break n }
-                } else { SPACES }
-                while at < end {
-                    let (n, first) = indent(text, at)
-                    if n < needed && !(first is '\r' | '\n' || (first == '#' && text[from + open] is '[' | '{')) { out.push(at) }
-                    at = next_line(text, at)
-                }
-                from = content(text, at)
-                size = PART
-                continue
-            }
-            if at > from && indent(text, at).0 <= indent(text, from).0 { from = at; size = PART; continue }
-        }
-        if from + part.len == text.len { break }
-        size *= 2
-    }
-    out
 }
 
 /// The tree of a file. `yq` and others also read a bracket or a text in quotes that goes on further
 /// left than YAML 1.2 allows. Spaces at the start of such a line mean nothing, so more of them make
-/// it valid and change no value. `fixed` is the text with them, and `outside` are these lines, if it needs any.
-priv fn tree(text: [u8], mut fixed: std.bytes.Bytes, mut outside: Vec<u64>) -> yaml.Doc fails { jyt.json.Broken } {
-    let starts: Vec<u64> = []
-    let left = MOST_READ
+/// it valid and change no value.
+priv fn tree(text: [u8], mut twice: u64, mut outside: Vec<u64>) -> yaml.Doc fails { jyt.json.Broken } {
+    let fixed = std.bytes.Bytes.new()
+    let strict = true
     loop {
-        let now: [u8] = if starts.is_empty() { text } else { fixed }
-        let e = try {
-            let doc = parse(now)?
-            let l = jyt.tape.Lines.new()
-            outside = [l.at(text, at).to_u64() for at in starts]
-            return doc
-        } catch { e => e }
-        if e.kind is .NodeLimit { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_NODES keys and values" } }
-        let at = in_file(starts, now, e.offset)
-        if !is_outside(e) || starts.contains(at) || left < now.len {
-            if e.line == 0 { fail jyt.json.Broken { line: 0, what: e.msg } }
-            if is_unfinished(now, e) && unclosed(now, mut left) is .Some((_, last)) {
-                fail jyt.json.Broken { line: jyt.json.line_at(now, last, 1), what: "the ${std.text.from_utf8_lossy(now[last..last + 1])} at column ${column(now, last, starts.contains(in_file(starts, now, last)))} is never closed" }
-            }
-            fail jyt.json.Broken { line: e.line, what: "${e.msg}, at column ${column(now, e.offset, starts.contains(at))}" }
-        }
-        left -= now.len
-        if starts.is_empty() { starts = outside_of(text) }
-        if !starts.contains(at) { starts.push(at); starts.sort() }
+        let now: [u8] = if outside.is_empty() { text } else { fixed }
+        let options = yaml.Options { documents: .Stream, allow_duplicate_keys: !strict, max_input_bytes: now.len, max_nodes: MOST_NODES, max_decoded_bytes: std.num.max(now.len * 2, 1024) }
+        let fault = try { return yaml.Doc.parse(now, options)? } catch { yaml.Error { kind, line, msg, .. } => (kind, line, msg) }
+        if fault.0 is .NodeLimit { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_NODES keys and values" } }
+        let line = fault.1
+        if fault.0 is .DuplicateKey && strict { twice = line; strict = false; continue }
+        let left = fault.2.ends_with("continuation not indented enough") || fault.2 == "flow continuation line not indented enough"
+        if !left || outside.contains(line) || outside.len() * now.len > MOST_READ { fail jyt.json.Broken { line, what: fault.2.clone() } }
+        let at = start_of(now, line)
         let next = std.bytes.Bytes.new()
-        let done: u64 = 0
-        for o in starts {
-            next.push_bytes(text[done..o])
-            for _ in 0..SPACES { next.push_byte(' ') }
-            done = o
-        }
-        next.push_bytes(text[done..])
+        next.push_bytes(now[0..at])
+        for _ in 0..SPACES { next.push_byte(' ') }
+        next.push_bytes(now[at..])
         fixed = move next
+        outside.push(line)
     }
-}
-
-/// Where the text of a node ends in the file. The package does not tell it, but it gives no text if the
-/// file it is given ends before that. It ends at `from` at the earliest.
-priv fn end_of(doc: yaml.Doc, file: [u8], id: yaml.NodeId, from: u64) -> u64 {
-    let low = from
-    let step: u64 = 4
-    while low + step < file.len && doc.as_bytes_with(file[0..low + step], id) is .None { low += step; step *= 2 }
-    let high = std.num.min(low + step, file.len)
-    while low < high {
-        let middle = (low + high) / 2
-        if doc.as_bytes_with(file[0..middle], id) is .None { low = middle + 1 } else { high = middle }
-    }
-    low
-}
-
-/// The line of each node. It is 0 where the package gives no place: for a text that does not stand in the
-/// file as it is, because of a `\` or a line break, and for a bracket or a dash.
-priv fn lines_of(doc: yaml.Doc, file: [u8]) -> Vec<u32> {
-    let lines: Vec<u32> = Vec.with_capacity(doc.node_count())
-    let l = jyt.tape.Lines.new()
-    let end: u64 = 0
-    for i in 0..doc.node_count() {
-        let id = yaml.NodeId { idx: i.to_u32() }
-        let text = doc.as_bytes_with(file, id) ?? ""
-        if text.len == 0 || doc.as_bytes_with("", id) is .Some(_) { lines.push(0); continue }
-        end = end_of(doc, file, id, end + text.len)
-        lines.push(l.at(file, end - text.len))
-    }
-    lines
 }
 
 pub fn read(text: [u8]) -> Read fails { jyt.json.Broken } {
+    let twice: u64 = 0
     let outside: Vec<u64> = []
-    let fixed = std.bytes.Bytes.new()
-    let doc = tree(text, mut fixed, mut outside)?
-    let file: [u8] = if outside.is_empty() { text } else { fixed }
-    let lines = lines_of(doc, file)
+    let doc = tree(text, mut twice, mut outside)?
     let own = doc.node_count()
+    let w = Walk { doc: move doc, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], odd_keys: false }
     // A merge key can hide a value with an alias, and that alias needs an anchor too
-    for i in 0..own {
-        let id = yaml.NodeId { idx: i.to_u32() }
-        if !(doc.kind(id) is .Alias) || doc.resolve(id) is .Some(_) { continue }
-        let name = doc.alias_name(id) ?? ""
-        let at = end_of(doc, file, id, name.len) - name.len - 1
-        let line = jyt.json.line_at(file, at, 1)
-        fail jyt.json.Broken { line, what: "the alias *${std.text.from_utf8_lossy(name)} has no anchor above it in its document, at column ${column(file, at, outside.contains(line))}" }
-    }
-    outside.sort()
-    outside.reverse()
-    let w = Walk { doc: move doc, lines: move lines, tape: jyt.tape.Tape.new(), left: own + MOST_COPIED, merges_left: MOST_MERGED, around: [], way: [], content: Map.new(), remarks: jyt.remark.Remarks.new(), document: 0, outside: move outside, before: (0, 0) }
+    for i in 0..own { let _ = w.target(yaml.NodeId { idx: i.to_u32() })? }
     let tapes: Vec<jyt.tape.Tape> = []
-    let holds: Vec<bool> = []
     let base: u64 = 0
+    let first: Option<u64> = .None
     for i in 0..w.doc.doc_count() {
-        w.document = i
-        if w.doc.doc_root(i) is .Some(root) { w.look(root, 0, i)? }
         w.tape.base = base
         w.tape.yaml = true
+        // The tree does not say in which line a value stands
+        w.tape.line = 0
         if w.doc.doc_root(i) is .Some(root) {
-            holds.push(!w.nothing(root))
-            w.value(root, "", w.line(root), 0)?
-        } else {
-            holds.push(false)
-            w.tape.simple(.Null, "", "null", 0)
-        }
+            if first is .None && !w.nothing(root) { first = .Some(i) }
+            w.value(root, "", 0)?
+        } else { w.tape.simple(.Null, "", "null") }
         base += w.tape.text.len()
         tapes.push(std.mem.replace(mut w.tape, jyt.tape.Tape.new()))
     }
-    w.outside_before(text.len + 1)
-    let Walk { remarks, .. } = move w
-    Read { tapes: move tapes, holds: move holds, remarks: move remarks }
-}
-
-/// Note what is odd about a line, or about the key at the end of `way`.
-priv fn Walk.remark(mut w: Walk, about: jyt.remark.About, line: u64, id: u64, place: u64) {
-    if !w.remarks.takes() { return }
-    let path = ""
-    if about is .Twice { for step in w.way { path = jyt.path.below(path, match step { .Key(at) => .Name(w.name(at) ?? ""), .Item(n) => .Item(n.to_i64()) }) } }
-    w.remarks.all.push(jyt.remark.Remark { about, path: jyt.path.short(path), line, id: jyt.tape.mix(id, jyt.remark.number(about)), place, document: if about is .Indent { .None } else { .Some(w.document) } })
-}
-
-/// Note the lines above `line` that start too far left. Each belongs to the last key before it that is in no
-/// bracket, whatever stands in it.
-priv fn Walk.outside_before(mut w: Walk, line: u64) {
-    while w.outside.len() > 0 && w.outside[w.outside.len() - 1] < line {
-        w.remark(.Indent, w.outside.try_pop() ?? 0, w.before.0, w.before.1)
-    }
-}
-
-/// The line of a key, or that of the first name in an object or a list
-priv fn Walk.line_of_key(w: Walk, key: yaml.NodeId) -> u64 {
-    let at = key
-    while w.lines[at.idx.to_u64()] == 0 { at = w.doc.first_child(at) ?? return 0 }
-    w.lines[at.idx.to_u64()].to_u64()
-}
-
-/// Look for what is odd in a value that the file holds, also if a merge key hides it. What is behind an alias
-/// is looked at where it stands. `id` is a number for the way without the positions in lists, and `place` for
-/// the way itself.
-priv fn Walk.look(mut w: Walk, at: yaml.NodeId, id: u64, place: u64) fails { jyt.json.Broken } {
-    let kind = w.doc.kind(at)
-    let next: Option<yaml.NodeId> = if kind is .Map | .Seq { w.doc.first_child(at) } else { .None }
-    let number: u64 = 0
-    let known: Set<u64> = Set.new()
-    while next is .Some(part) {
-        if kind is .Seq {
-            w.way.push(.Item(number))
-            w.look(part, jyt.tape.mix(id, 1), jyt.tape.mix(place, number))?
-            w.way.truncate(w.way.len() - 1)
-            number += 1
-            next = w.doc.next_child(at, part)
-            continue
-        }
-        let .Some(value) = w.doc.next_child(at, part) else { break }
-        next = w.doc.next_child(at, value)
-        let merges = w.is_merge(part)
-        let key = if merges { 2 } else { w.content_of(part, 0) }
-        let (id_here, place_here) = (jyt.tape.mix(id, key), jyt.tape.mix(place, key))
-        let line = w.line_of_key(part)
-        if line > 0 && !w.doc.is_flow(at) { w.outside_before(line); w.before = (id_here, place_here) }
-        w.way.push(.Key(part))
-        if !known.insert(key) { w.remark(.Twice, line, id_here, place_here) }
-        if !(w.doc.kind(w.target(part)?) is .Scalar) { w.remark(.Key, line, id_here, place_here) }
-        w.look(part, id_here, place_here)?
-        let merged: Vec<yaml.NodeId> = []
-        if merges && w.sources(value, mut merged)? {
-            // The path of what is merged is that of the object around it
-            w.way.truncate(w.way.len() - 1)
-            if w.doc.kind(value) is .Map { w.look(value, id, place)? }
-            let item: Option<yaml.NodeId> = if w.doc.kind(value) is .Seq { w.doc.first_child(value) } else { .None }
-            while item is .Some(from) { w.look(from, id, place)?; item = w.doc.next_child(value, from) }
-            continue
-        }
-        if merges { w.remark(.Merge, line, id_here, place_here) }
-        w.look(value, id_here, place_here)?
-        w.way.truncate(w.way.len() - 1)
-    }
-}
-
-/// A number for what a key is, or a part of it. 1 and 0x1 are the same key, and "1" is another one. In an
-/// object, the order means nothing.
-@overflow(wrap)
-priv fn Walk.content_of(mut w: Walk, at: yaml.NodeId, depth: u64) -> u64 {
-    let id = w.doc.resolve(at) ?? at
-    let other = if w.doc.tag(id) is .Some(tag) { match short_tag(tag) { "!" | "!!str" | "!!map" | "!!seq" => 0, _ => std.hash.xxh64(tag, 1) } } else { 0 }
-    if w.doc.kind(id) is .Scalar {
-        let text = w.doc.as_bytes(id) ?? ""
-        if w.doc.is_null(id) { return 3 }
-        if w.doc.as_bool(id) is .Some(yes) { return if yes { 4 } else { 5 } }
-        if w.doc.as_i64(id) is .Some(n) { return std.hash.xxh64(std.bytes.of_str("$n"), 6) }
-        if w.doc.as_u64(id) is .Some(n) { return std.hash.xxh64(std.bytes.of_str("$n"), 6) }
-        if w.doc.as_f64(id) is .Some(n) { return jyt.tape.mix(if n == 0.0 { 0 } else { n.to_bits() }, 7) }
-        // A number with too many digits is no text
-        let long = w.doc.scalar_style(id) is .Plain && w.doc.tag(id) is .None && decimal(text)
-        return jyt.tape.mix(std.hash.xxh64(text, if long { 8 } else { 9 }), other)
-    }
-    if w.content.lookup(id.idx) is .Some(known) { return known }
-    // For a key that holds itself
-    w.content.insert(id.idx, jyt.tape.mix(id.idx.to_u64(), 10))
-    if depth == MOST_AROUND { return jyt.tape.mix(id.idx.to_u64(), 10) }
-    let list = w.doc.kind(id) is .Seq
-    let sum: u64 = if list { 11 } else { 12 }
-    let next = w.doc.first_child(id)
-    while next is .Some(part) {
-        let one = w.content_of(part, depth + 1)
-        if list { sum = jyt.tape.mix(sum, one); next = w.doc.next_child(id, part); continue }
-        let .Some(value) = w.doc.next_child(id, part) else { break }
-        // For a key that is its value, a single `mix` gives 0
-        sum += jyt.tape.mix(jyt.tape.mix(one, 13), w.content_of(value, depth + 1))
-        next = w.doc.next_child(id, value)
-    }
-    sum = jyt.tape.mix(sum, other)
-    w.content.insert(id.idx, sum)
-    sum
+    outside.sort()
+    Read { tapes: move tapes, first, twice, outside, odd_keys: w.odd_keys }
 }
 
 /// Whether this is the root of a document without a value, and not a written `null` or `""`
@@ -361,8 +111,9 @@ priv fn Walk.nothing(w: Walk, root: yaml.NodeId) -> bool {
 
 priv fn Walk.target(w: Walk, id: yaml.NodeId) -> yaml.NodeId fails { jyt.json.Broken } {
     if !(w.doc.kind(id) is .Alias) { return id }
-    let to = w.doc.resolve(id) ?? id
-    if w.around.contains(to) { fail jyt.json.Broken { line: 0, what: "the alias *${std.text.from_utf8_lossy(w.doc.alias_name(id) ?? "")} stands inside the value that it stands for" } }
+    let name = std.text.from_utf8_lossy(w.doc.alias_name(id) ?? "")
+    let .Some(to) = w.doc.resolve(id) else { fail jyt.json.Broken { line: 0, what: "the alias *$name has no anchor above it in its document" } }
+    if w.around.contains(to) { fail jyt.json.Broken { line: 0, what: "the alias *$name stands inside the value that it stands for" } }
     to
 }
 
@@ -376,62 +127,34 @@ priv fn Walk.enter(mut w: Walk, id: yaml.NodeId) fails { jyt.json.Broken } {
     w.around.push(id)
 }
 
-/// The line in which a value without a key starts, after its tag and its anchor. A list starts with a dash
-/// or a bracket, so its line is not known, and neither is that of an object in braces.
-priv fn Walk.line(w: Walk, at: yaml.NodeId) -> u32 {
-    if !(w.doc.kind(at) is .Map) { return w.lines[at.idx.to_u64()] }
-    if w.doc.is_flow(at) { return 0 }
-    if w.doc.first_child(at) is .Some(key) { w.lines[key.idx.to_u64()] } else { 0 }
-}
-
-/// Add a value to the tape. `line` is that of its key, if it has one.
-priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], line: u32, depth: u64) fails { jyt.json.Broken } {
+priv fn Walk.value(mut w: Walk, at: yaml.NodeId, key: [u8], depth: u64) fails { jyt.json.Broken } {
     if w.left == 0 || w.tape.text.len() > 1_000_000_000 { fail jyt.json.Broken { line: 0, what: "its aliases stand for more than $MOST_COPIED values" } }
     w.left -= 1
     let id = w.target(at)?
-    if w.doc.tag(id) is .Some(tag) && own_tag(tag) is .Some(name) { w.tape.odd.insert(w.tape.rows.len(), .Tag(name)) }
     match w.doc.kind(id) {
         .Map => {
-            let row = w.tape.begin(.Object, key, line)
+            let row = w.tape.begin(.Object, key)
             w.enter(id)?
             let known: Set<str> = Set.new()
-            let unnamed: Set<u64> = Set.new()
-            w.entries(id, depth, mut known, mut unnamed)?
+            w.entries(id, depth, mut known)?
             w.around.truncate(w.around.len() - 1)
             w.tape.end(row)
-            // A tag leaves more open
-            if !unnamed.is_empty() && !w.tape.odd.contains(row) { w.tape.odd.insert(row, .Keys(move unnamed)) }
         },
         .Seq => {
-            let row = w.tape.begin(.List, key, line)
+            let row = w.tape.begin(.List, key)
             let item = w.doc.first_child(id)
             w.enter(id)?
-            while item is .Some(child) { w.value(child, "", w.line(child), depth + 1)?; item = w.doc.next_child(id, child) }
+            while item is .Some(child) { w.value(child, "", depth + 1)?; item = w.doc.next_child(id, child) }
             w.around.truncate(w.around.len() - 1)
             w.tape.end(row)
         },
-        _ => { w.scalar(id, key, line) },
-    }
-}
-
-priv fn short_tag(tag: [u8]) -> str {
-    let name = std.text.from_utf8_lossy(tag)
-    if name.starts_with(CORE) { "!!${name[CORE.len()..name.len()]}" } else { name }
-}
-
-/// A tag in its short form, or nothing if YAML defines it: a schema can check what stands behind such a
-/// tag. `!` alone names no type, and only makes a plain value a text.
-priv fn own_tag(tag: [u8]) -> Option<str> {
-    let name = short_tag(tag)
-    match name {
-        "!" | "!!str" | "!!int" | "!!float" | "!!bool" | "!!null" | "!!timestamp" | "!!map" | "!!seq" | "!!merge" | "!!set" | "!!omap" | "!!binary" => .None,
-        _ => .Some(name),
+        _ => { w.scalar(id, key) },
     }
 }
 
 /// The entries of a mapping, and then those behind its `<<` that it has not itself. `known` are the
-/// names of the mappings that go before it, and gets those of this one. `unnamed` gets the rows as in `Odd.Keys`.
-priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<str>, mut unnamed: Set<u64>) fails { jyt.json.Broken } {
+/// names of the mappings that go before it, and gets those of this one.
+priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<str>) fails { jyt.json.Broken } {
     let own: Vec<str> = []
     let merged: Vec<yaml.NodeId> = []
     let next = w.doc.first_child(map)
@@ -439,25 +162,19 @@ priv fn Walk.entries(mut w: Walk, map: yaml.NodeId, depth: u64, mut known: Set<s
         let .Some(value) = w.doc.next_child(map, at) else { break }
         next = w.doc.next_child(map, value)
         let name = w.name(at)?
-        if w.is_merge(at) && w.sources(value, mut merged)? { continue }
+        if name == "{...}" || name == "[...]" { w.odd_keys = w.odd_keys || !(w.doc.kind(w.target(at)?) is .Scalar) }
+        if name == "<<" && w.doc.scalar_style(at) is .Plain && (w.doc.tag(at) ?? MERGE) == MERGE && w.sources(value, mut merged)? { continue }
         if known.contains(name) { w.merge()?; continue }
-        if !(w.doc.kind(w.target(at)?) is .Scalar) { let _ = unnamed.insert(w.tape.rows.len()) }
-        w.value(value, name, w.lines[at.idx.to_u64()], depth + 1)?
+        w.value(value, name, depth + 1)?
         own.push(name)
     }
     for name in own { let _ = known.insert(name.clone()) }
     for from in merged {
         w.merge()?
         w.enter(from)?
-        w.entries(from, depth, mut known, mut unnamed)?
+        w.entries(from, depth, mut known)?
         w.around.truncate(w.around.len() - 1)
     }
-}
-
-/// Whether a key is the `<<` that merges, and not a text that is spelled the same
-priv fn Walk.is_merge(w: Walk, key: yaml.NodeId) -> bool {
-    let at = w.doc.resolve(key) ?? key
-    w.doc.scalar_style(at) is .Plain && std.bytes.eq(w.doc.as_bytes(at) ?? "", "<<") && std.bytes.eq(w.doc.tag(at) ?? MERGE, MERGE)
 }
 
 /// The mappings behind a `<<`: one, or a list of them. The answer is false if it holds anything else,
@@ -484,15 +201,15 @@ priv fn Walk.name(w: Walk, at: yaml.NodeId) -> str fails { jyt.json.Broken } {
     match w.doc.kind(id) { .Map => "{...}", .Seq => "[...]", _ => w.doc.as_str(id) ?? "" }
 }
 
-priv fn Walk.scalar(mut w: Walk, id: yaml.NodeId, key: [u8], line: u32) {
-    if w.doc.is_null(id) { w.tape.simple(.Null, key, "null", line); return }
-    if w.doc.as_bool(id) is .Some(yes) { w.tape.simple(.Boolean, key, if yes { "true" } else { "false" }, line); return }
+priv fn Walk.scalar(mut w: Walk, id: yaml.NodeId, key: [u8]) {
+    if w.doc.is_null(id) { w.tape.simple(.Null, key, "null"); return }
+    if w.doc.as_bool(id) is .Some(yes) { w.tape.simple(.Boolean, key, if yes { "true" } else { "false" }); return }
     let text = w.doc.as_bytes(id) ?? ""
     let plain = w.doc.scalar_style(id) is .Plain && w.doc.tag(id) is .None
     // The library has the numbers of YAML 1.2. yq also takes those of Go, such as 1_000 and 0b11
     let number = if plain && text.len > 0 && (std.text.is_ascii_digit(text[0]) || text[0] == '+' || text[0] == '-') && !infinite(text) { number_of_go(text) }
         else { w.doc.as_i64(id) is .Some(_) || w.doc.as_u64(id) is .Some(_) || w.doc.as_f64(id) is .Some(_) }
-    w.tape.simple(if number { .Number } else { .String }, key, text, line)
+    w.tape.simple(if number { .Number } else { .String }, key, text)
 }
 
 /// A sign and `.inf`

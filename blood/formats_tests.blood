@@ -51,47 +51,15 @@ test "a line that is not indented enough is read, and named" {
     let a = told("/a.yaml", "x:\n  a: \"one\ntwo\"\n  b: [1,\n2\n]\n", Ask { file: "" })?
     assert line(a.text, ".x.a") == "string, 1x: \"one two\""
     assert line(a.text, ".x.b[]") == "number, 2x: 1 1x, 2 1x"
-    assert a.notes.len() == 1 && a.notes[0].ends_with(": line 3, 5, 6.")
-    assert told("/a.yaml", "x: [\n0,\n# a\n]\ny: ['a\n# b', 1,\n2]\n", Ask { file: "" })?.notes[0].ends_with(": line 2, 4, 6, 7.")
+    assert a.notes.len() == 1 && a.notes[0].contains(": line 3, 5, 6. It is read here as yq reads it")
     assert refused("/a.yaml", "a: 1\n b: 2\n", Ask { file: "" })?.starts_with("refused: Line 2 cannot be read")
 }
 
-test "thousands of lines that are not indented enough are read, and counted" {
-    let items = ["  - a: [\n      $i, # [\n# one\n  ]\n    b: \"one\n# two\n  three\"\n    c: 1\n" for i in 0..2000]
-    let keys = ["k$i: [\n]\n" for i in 0..2000]
-    let numbers = ["$i,\n" for i in 0..1000]
-    let a = told("/a.yaml", "w: ${"long ".repeat(1000)}\nx:\n${std.text.join(items, "")}${std.text.join(keys, "")}y: [\n${std.text.join(numbers, "")}]\n", Ask { file: "" })?
-    assert line(a.text, ".[][]?.b?") == "string, 2000x: \"one # two three\""
-    assert line(a.text, ".[][]?").starts_with("object 2000x or number 1000x, 3000x")
-    assert a.notes.len() == 1 && a.notes[0].contains(": line 6, 8, 9, 14, 16, 17, 22, 24, 25, 30 and 8991 more.")
-}
-
-test "a bracket is found behind thousands of others that only stand in a text" {
-    for text in ["a: |\n${"  see [x\n".repeat(8000)}", "a:\n${"- say [x\n".repeat(8000)}", "a:\n${"- b: |\n   {x\n  c: [1,\n   2]\n".repeat(1000)}"] {
-        let n = std.bytes.count_byte(std.bytes.of_str(text), '\n')
-        let a = told("/a.yaml", "${text}y: [\n1\n]\n", Ask { file: "" })?
-        assert line(a.text, ".y[]") == "number, 1x: 1" && a.notes[0].ends_with(": line ${n + 2}, ${n + 3}.")
-        assert refused("/a.yaml", "${text}y: [\n  1\n", Ask { file: "" })? == "refused: Line ${n + 1} cannot be read: the [ at column 4 is never closed."
-    }
-}
-
-test "each key that is twice in YAML is named with its line, in the order of the file" {
-    assert told("/a.yaml", "a: 1\nb: [{c: 1, c: 2}]\na: 3\n", Ask { file: "" })?.notes == [".b[0].c is there twice in one object: see line 2.", ".a is there twice in one object: see line 3."]
-    assert told("/a.yaml", "{{ a }}: 1\n{{ a }}: 2\n", Ask { file: "" })?.notes[0] == ".[\"{...}\"] is there twice in one object: see line 2."
-    // A merge key hides the first one, and each alias stands for a copy of the second one
-    assert told("/a.yaml", "x:\n  <<:\n    a: 1\n    a: 2\n  a: 3\ny: &y\n  b: 1\n  b: 2\nz: [*y, *y]\n", Ask { file: "" })?.notes == [".x.a is there twice in one object: see line 4.", ".y.b is there twice in one object: see line 8."]
-    assert told("/a.yaml", std.text.join(["k$i: 1\nk$i: 2\n" for i in 0..8], ""), Ask { file: "" })?.notes[4..] == [".k4 is there twice in one object: see line 10.", "3 further keys are twice in one object."]
-    // It is not hidden that other programs refuse the file, whichever part is asked for
-    assert told("/a.yaml", "a:\n  c: 1\n  c: 2\nb: 1\n---\na: 1\na: 2\n", Ask { file: "", key_path: "b", document: .Some(0) })?.notes == [".a.c is there twice in one object: see line 3."]
-}
-
-test "two keys of YAML are only the same if what they hold is the same" {
-    for (one, other) in [("1", "0x1"), ("1.0", "1e0"), ("~", "null"), ("a", "'a'"), ("!!str 1", "'1'"), ("[1, {a: 1, b: 2}]", "[1, {b: 2, a: 1}]"), ("&k [1]", "*k"), ("99999999999999999999", "99999999999999999999")] {
-        assert told("/a.yaml", "? $one\n: 1\n? $other\n: 2\n", Ask { file: "" })?.notes[0].contains(" is there twice in one object")
-    }
-    for (one, other) in [("1", "'1'"), ("1", "1.0"), ("true", "'true'"), ("[1]", "[2]"), ("[1]", "['1']"), ("{a: 1}", "{a: 2}"), ("[1, 2]", "[2, 1]"), ("{{ a }}", "{{ b }}"), ("99999999999999999999", "'99999999999999999999'"), ("!a 1", "!b 1"), ("<<", "'<<'")] {
-        assert !told("/a.yaml", "? $one\n: {}\n? $other\n: 2\n", Ask { file: "" })?.notes.any({ (note: str) -> bool => note.contains("twice") })
-    }
+test "a key that is twice in YAML is named with its line, if it is the only one" {
+    assert told("/a.yaml", "a: 1\nb: 2\na: 3\n", Ask { file: "" })?.notes == [".a is there twice in one object: see line 3."]
+    assert told("/a.yaml", "a: 1\na: 2\nb: 1\nb: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b is there twice in one object.", "One of these keys is there again in line 2."]
+    // The reader of YAML meets the inner object first
+    assert told("/a.yaml", "a: 1\na: 2\nb:\n  c: 1\n  c: 2\n", Ask { file: "" })?.notes == [".a is there twice in one object.", ".b.c is there twice in one object.", "One of these keys is there again in line 5."]
 }
 
 test "a step into values of several types carries a ? in every format" {
@@ -166,12 +134,10 @@ test "the names of an object that was asked for are listed once more only if its
 }
 
 test "an alias that stands for nothing, or for what it stands in, is refused by its name" {
-    for (text, want) in [
-        ("one: &a 1\n---\ntwo: *a\n", "Line 3 cannot be read: the alias *a has no anchor above it in its document, at column 6"), ("? *b\n: 1\n", "Line 1 cannot be read: the alias *b has no anchor above it in its document, at column 3"),
-        ("a: [1,\n*b]\n", "Line 2 cannot be read: the alias *b has no anchor above it in its document, at column 1"),
-        ("a: &x\n  b: [*x]\n", "The file cannot be read: the alias *x stands inside the value that it stands for"), ("a:\n  <<: &x\n    b: 1\n    <<: *x\n", "The file cannot be read: the alias *x stands inside the value that it stands for"),
-    ] { assert refused("/a.yaml", text, Ask { file: "" })? == "refused: $want." }
-    assert told("/a.yaml", "a: &x {c: 1}\nb: &y {c: 2}\nm:\n  <<: *x\n  <<: *y\n", Ask { file: "" })?.notes == [".m[\"<<\"] is there twice in one object: see line 5."]
+    for (text, want) in [("one: &a 1\n---\ntwo: *a\n", "the alias *a has no anchor above it in its document"), ("? *b\n: 1\n", "the alias *b has no anchor above it in its document"), ("a: &x\n  b: [*x]\n", "the alias *x stands inside the value that it stands for"), ("a:\n  <<: &x\n    b: 1\n    <<: *x\n", "the alias *x stands inside the value that it stands for")] {
+        assert refused("/a.yaml", text, Ask { file: "" })? == "refused: The file cannot be read: $want."
+    }
+    assert told("/a.yaml", "a: &x {c: 1}\nb: &y {c: 2}\nm:\n  <<: *x\n  <<: *y\n", Ask { file: "" })?.notes == ["Line 5 has a key, or a second <<, that its object has already."]
 }
 
 test "a text in JSON has faults of its own" {
@@ -180,22 +146,11 @@ test "a text in JSON has faults of its own" {
     long.push_str("\"}\n")
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/latin.json", long)?
-        assert (try { outline(Ask { file: "/latin.json" })?.text } catch { Refused { text, .. } => text }) == "Line 1 cannot be read: expected UTF-8 text, at column 11."
-        // As a program on Windows can write it
-        std.sys.Fs.write("/wide.json", [0xff, 0xfe, 0x7b, 0, 0x7d, 0])?
-        assert (try { outline(Ask { file: "/wide.json" })?.text } catch { Refused { text, .. } => text }) == "Line 1 cannot be read: expected UTF-8 text, at column 1."
+        assert (try { outline(Ask { file: "/latin.json" })?.text } catch { Refused { text, .. } => text }) == "Line 1 cannot be read: expected UTF-8 text."
     }
-    for (text, column, want) in [
-        ("{\"a\": \"x\\qy\"}", 10u64, "one of \" \\ / b f n r t u after \\"), ("{\"a\": \"x\n\"}", 9, "a second \" in the same line"), ("{\"a\": \"x\r\n\"}", 9, "a second \" in the same line"), ("{\"a\": \"x", 9, "a second \""), ("{\"a\": \"x\ty\"}", 9, "an escape such as \\t instead of a control character"),
-        ("{\"a\": \"C:\\users\"}", 12, "four hex digits after \\u"), ("{\"a\\u12\": 1}", 6, "four hex digits after \\u"), ("{a: 1}", 2, "a key in quotes"), ("{\"a\": NaN}", 7, "a value"),
-    ] {
-        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line 1 cannot be read: expected $want, at column $column."
+    for (text, want) in [("{\"a\": \"x\\qy\"}", "one of \" \\ / b f n r t u after \\"), ("{\"a\": \"x\n\"}", "a second \" in the same line"), ("{\"a\": \"x\r\n\"}", "a second \" in the same line"), ("{\"a\": \"x", "a second \""), ("{\"a\": \"x\ty\"}", "an escape such as \\t instead of a control character"), ("{a: 1}", "a key in quotes"), ("{\"a\": NaN}", "a value")] {
+        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line 1 cannot be read: expected $want."
     }
-}
-
-test "the column of a fault in JSON counts characters from the start of its line, however long that is" {
-    let long = std.text.join(["\"\u{e9}\"" for _ in 0..600_000], ",")
-    assert refused("/a.json", "[\n$long x]", Ask { file: "" })? == "refused: Line 2 cannot be read: expected a comma, at column 2400001."
 }
 
 test "a line of a log that ends inside a text says so, also with the line ends of Windows" {
@@ -339,6 +294,12 @@ test "a text that is written in two ways is one value" {
     assert line(text_of("/a.json", "{\"a\": \"x\\ud800\"}")?, ".a") == "string, 1x: \"x\\ud800\""
 }
 
+test "the line of a repeated key is given only for the whole file, because it may stand in another part" {
+    let text = "a:\n  c: 1\n  c: 2\nb:\n  d: 1\n  d: 2\n"
+    assert told("/a.yaml", text, Ask { file: "", key_path: "b" })?.notes == [".b.d is there twice in one object."]
+    assert told("/a.yaml", "ok: 9\n---\na: 1\na: 2\n", Ask { file: "", document: .Some(0) })?.notes == []
+}
+
 test "a text of many lines at the left edge is read as a whole" {
     let text = "k: \"a"
     for i in 0..150 { text.push("\nline$i") }
@@ -382,30 +343,12 @@ test "names that are data have examples, and all of them stand in the answer abo
     assert line(whole, ".[]").starts_with("object, 30x; holds: .port")
 }
 
-test "what TOML 1.1 allows and TOML 1.0 does not is named with its lines" {
-    let text = "point = {\n  x = {y = 1,},\n  z = 2\n}\n\"k\\x41\" = \"\\e[0m\"\nlate = [07:32,\n  2020-01-01 07:32Z]\n\"\\e\".a = \"\"\"\n\\x41\"\"\"\n"
-    assert told("/a.toml", text, Ask { file: "" })?.notes == [
-        "TOML 1.1 allows a line break inside {...}, and TOML 1.0 does not: line 1.",
-        "TOML 1.1 allows a comma before the } of {...}, and TOML 1.0 does not: line 2.",
-        "TOML 1.1 allows the escapes \\e and \\x, and TOML 1.0 does not: line 5, 8, 9.",
-        "TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line 6, 7.",
-    ]
-    for other in ["a = [\n  1,\n]\n", "a = {b = [\n  1,\n], c = \"\"\"\nx\"\"\"}\n", "a = \"\\\\e\"\nb = '\\e'\n'\\x41' = '''\\e'''\n", "a = 07:32:00\nb = 2020-01-01T07:32:00+01:00\nc = 2020-01-01\n"] {
-        assert told("/a.toml", other, Ask { file: "" })?.notes == []
-    }
-    // A line counts once, however much is in it
-    for (n, lines) in [(9_999u64, "line 1, 2."), (20_000, "line 1 and maybe more.")] {
-        assert told("/a.toml", "a = [${"\"\\e\", ".repeat(n)}]\nb = \"\\e\"\n", Ask { file: "" })?.notes[0].ends_with(": $lines")
-    }
-    assert told("/a.toml", "a = [\n${"07:32, 07:32,\n".repeat(12)}]\n", Ask { file: "" })?.notes[0].ends_with(" 10, 11 and 2 more.")
-}
-
 test "a file named .json with a value on each line is read as lines, and no other is" {
     let a = told("/a.json", "{\"a\": 1}\n\n{\"a\": 2}\n{\"a\"\n", Ask { file: "" })?
     assert line(a.text, ".a") == "number, 2x: 1 1x, 2 1x"
     assert a.notes.len() == 2 && a.notes[0].starts_with("Line 4 is left out") && a.notes[1].contains("read as JSON Lines")
-    for (text, at, column) in [("{\"a\": 1} {\"a\": 2}\n", 1u64, 10u64), ("{\n\"a\": 1\n}\n{\n\"a\": 2\n}\n", 4, 1), ("{\"a\": 1}}", 1, 9), ("[1]\n]\n", 2, 1)] {
-        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line $at cannot be read: expected the end of the file after its first value, at column $column."
+    for (text, at) in [("{\"a\": 1} {\"a\": 2}\n", 1u64), ("{\n\"a\": 1\n}\n{\n\"a\": 2\n}\n", 4), ("{\"a\": 1}}", 1), ("[1]\n]\n", 2)] {
+        assert refused("/a.json", text, Ask { file: "" })? == "refused: Line $at cannot be read: expected the end of the file after its first value."
     }
 }
 
@@ -422,12 +365,12 @@ test "a file named .json is read as lines also if its first line is longer than 
 test "what no format allows is refused with its line" {
     for (name, text, why) in [
         ("/a.toml", "[a]\nb = 18446744073709551616\n", "Line 2 cannot be read: integer out of range"), ("/a.toml", "a=1\rb=2\n", "Line 1 cannot be read: ")
-        ("/a.yaml", "name: AT&T\nbad: [\n", "Line 2 cannot be read: the [ at column 6 is never closed."), ("/a.json", "{\"a\": // why\n}", "Line 2 cannot be read: expected a value, at column 1.")
+        ("/a.yaml", "name: AT&T\nbad: [\n", "Line 3 cannot be read: "), ("/a.json", "{\"a\": // why\n}", "Line 2 cannot be read: expected a value.")
         ("/a.jsonl", "x\ny\n", "Line 1 cannot be read: expected a value")
     ] { assert refused(name, text, Ask { file: "" })?.starts_with("refused: $why") }
 }
 /// The schema that a file names itself
-priv fn named(name: str, text: str, move ask: Ask) -> str fails { Refused, std.sys.IoError } { told(name, text, move ask)?.schema_named ?? "nothing" }
+priv fn named(name: str, text: str, move ask: Ask) -> str fails { Refused, std.sys.IoError } { told(name, text, move ask)?.names ?? "nothing" }
 
 test "a file names its schema with a key at its top level, or with a comment at its top" {
     for (name, text) in [

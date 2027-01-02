@@ -212,7 +212,7 @@ __marimo__/
 *.mcpb
 .mcp_cache/
 
-# The program that scripts/build_core.sh builds
+# Auto-downloaded yq binaries in package directory
 packages/mcp_json_yaml_toml/binaries/
 
 # Test artifacts

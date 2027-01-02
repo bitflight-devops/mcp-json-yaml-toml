@@ -24,19 +24,15 @@ The ending of the file name decides the format:
 | `.yaml`, `.yml`     | YAML       |
 | `.toml`             | TOML       |
 
-For a symbolic link, the ending of the file that it leads to decides, if it is one of these. Otherwise the ending of the link decides, as for `settings.json` that leads to `settings.json.local`.
-
 [`MCP_CONFIG_FORMATS`](environment-variables.md#formats-and-schemas) can turn formats off.
 
 ### Several YAML documents
 
 `document_index` picks one document of a YAML file, counted from 0. Without it, `data` describes all documents together.
 
-A document without a value, or with only comments, is empty. If another document of the file has a value, an empty one is not checked against the schema, and the file can still be `valid`. `schema_message` then has a sentence such as `Of 3 documents, 1 is empty and was not checked.`
-
 ### Errors
 
-A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call of `data` can take up to 5 minutes, and one of `data_schema` up to 60 seconds.
+A call that fails returns a tool error with a message, such as `File not found: /work/app.yaml`. A call of `data` can take up to 5 minutes, and one of `data_schema` up to 60 seconds. In `data_schema`, one run of yq can take up to 30 seconds.
 
 If a file is not UTF-8 text, the result depends on the tool and the format:
 
@@ -44,8 +40,7 @@ If a file is not UTF-8 text, the result depends on the tool and the format:
 | ------------- | ------------------- | ----------------------------------------------------------------------- |
 | `data`        | JSON Lines          | The lines with such a byte are left out, and the `advisory` names them. |
 | `data`        | JSON, YAML and TOML | An error with the line                                                  |
-| `data_schema` | JSON Lines          | The file does not parse, and the other lines are checked.               |
-| `data_schema` | JSON, YAML and TOML | The file does not parse.                                                |
+| `data_schema` | Any                 | The file does not parse.                                                |
 
 ## `data`
 
@@ -181,11 +176,9 @@ The same rules apply to all formats:
 | One JSON value on each line, in a file that ends in `.json`   | Reads it as JSON Lines, and says so in the `advisory`                   |
 | A key that is twice in one object                             | Describes both values, and names the key and the line in the `advisory` |
 | A list or an object as a key in YAML, such as `{{ name }}: 1` | Describes the rest, and says so in the `advisory`                       |
-| YAML that is not indented enough for YAML 1.2                 | Reads it, and names the lines in the `advisory`                         |
-| A `<<` in YAML whose value is no object and no list of them   | Describes it as a key, and names the lines in the `advisory`            |
-| A form that TOML 1.1 allows and TOML 1.0 does not             | Reads it, and names the form and the lines in the `advisory`            |
+| YAML that is not indented enough for YAML 1.2                 | Reads it as yq does, and names the lines in the `advisory`              |
 | An alias in YAML without its anchor, or inside its own value  | Gives an error that names the alias                                     |
-| Anything else that its format does not allow                  | Gives an error with the line and the column                             |
+| Anything else that its format does not allow                  | Gives an error with the line                                            |
 
 ### Reply
 
@@ -216,9 +209,9 @@ The replies of `data` and `validate` name the schema of the file, and where the 
 
 A field that has no value is left out.
 
-### Systems with the program
+### Systems with an outline
 
-`jyt-core` reads the files and checks them. The packages contain it for a 64-bit Python on Linux and macOS 15 or newer, both for x86_64 and ARM, and on Windows for x86_64. A package that was built from the repository has it only at the commit of a release. Without the program, a call that has to read a file ends with an error that says that it is missing.
+The outline and the view of a schema come from `jyt-core`, a program that the packages for Linux, Windows, and macOS 15 or newer contain. On another system, `data` says that the program is missing and where the file with the schema is, and `data_schema` works.
 
 ## `data_schema`
 
@@ -226,17 +219,16 @@ Checks a file against its schema, and manages which schema a file has.
 
 ### Actions
 
-| `action`                        | What it does                                                           | Needs                                          |
-| ------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------- |
-| [`validate`](#validate)         | Checks that a file parses and fits its schema                          | `file_path`                                    |
-| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones          | `file_path`, `schema_name`, or both            |
-| [`associate`](#associate)       | Saves the schema of a file, a user schema association                  | `file_path`, and `schema_url` or `schema_name` |
-| [`disassociate`](#disassociate) | Removes the user schema association of a file                          | `file_path`                                    |
-| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                              | `name`, `uri`                                  |
-| [`add_dir`](#add_dir)           | Adds a directory with schemas                                          | `path`                                         |
-| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some            | `search_paths`                                 |
-| [`refresh`](#refresh)           | Fetches new versions of all schemas and schema catalogs that are saved | Nothing                                        |
-| [`list`](#list)                 | Shows the saved settings                                               | Nothing                                        |
+| `action`                        | What it does                                                  | Needs                                          |
+| ------------------------------- | ------------------------------------------------------------- | ---------------------------------------------- |
+| [`validate`](#validate)         | Checks that a file parses and fits its schema                 | `file_path`                                    |
+| [`find`](#find)                 | Lists the schemas that fit a file, or searches the known ones | `file_path`, `schema_name`, or both            |
+| [`associate`](#associate)       | Saves the schema of a file, a user schema association         | `file_path`, and `schema_url` or `schema_name` |
+| [`disassociate`](#disassociate) | Removes the user schema association of a file                 | `file_path`                                    |
+| [`add_catalog`](#add_catalog)   | Adds a catalog of schemas                                     | `name`, `uri`                                  |
+| [`add_dir`](#add_dir)           | Adds a directory with schemas                                 | `path`                                         |
+| [`scan`](#scan)                 | Searches directories for schemas, and saves those with some   | `search_paths`                                 |
+| [`list`](#list)                 | Shows the saved settings                                      | Nothing                                        |
 
 Running servers share what `associate`, `add_dir`, `add_catalog`, and `scan` save. A server uses a new setting from its next check on, with one exception. A schema from `scan` can take up to 24 hours to [replace one that the server downloaded](schema-choice.md#local-copies-of-schemas).
 
@@ -253,25 +245,24 @@ The settings are in `~/.cache/mcp-json-yaml-toml/schemas/schema_config.json`. If
 
 These parameters change what is checked:
 
-| Parameter        | Type    | Meaning                                                                                                                                                                           |
-| ---------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schema_url`     | string  | Checks against this schema, for this call only. Not together with a path.                                                                                                         |
-| `schema_path`    | string  | Checks against this schema file, for this call only                                                                                                                               |
-| `document_index` | integer | Checks one YAML document, from 0. If the file has several, the result for the file is then `not checked` at best. With `schema_path`, each document can have a schema of its own. |
+| Parameter        | Type    | Meaning                                                                                                   |
+| ---------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `schema_url`     | string  | Checks against this schema, for this call only. Not together with a path.                                 |
+| `schema_path`    | string  | Checks against this schema file, for this call only                                                       |
+| `schema_paths`   | array   | For a YAML file with several documents, one schema file for each document                                 |
+| `document_index` | integer | Checks one YAML document. If the file has several, the result for the file is then `not checked` at best. |
 
 Without a schema in the call, the server [finds the schema of the file](schema-choice.md).
-
-A JSON Lines file is checked line by line and can have any size. Other files are checked as a whole, up to 256 MB. Above that, a file is `not checked`, and a YAML or TOML file is not read either. Then `note` says so, and the reply has no `parses`.
 
 The reply keeps two results apart:
 
 | Field                          | Meaning                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `parses`                       | `true` or `false`. It is not there if nobody read the whole file, because of its size or the time                                                                                                                                                                                          |
-| `parse_error`                  | Why the file does not parse. It names the line and the column of a mistake in the form, and the line of most keys that are there twice in one object                                                                                                                                       |
+| `parses`                       | `true` or `false`                                                                                                                                                                                                                                                                          |
+| `parse_error`                  | Why the file does not parse                                                                                                                                                                                                                                                                |
 | `schema_check`                 | `valid`, `invalid`, or `not checked`                                                                                                                                                                                                                                                       |
-| `note`                         | What is odd about the file, although it parses: [comments or trailing commas](#json-with-comments) in a `.json` file, a key that is twice in one JSON object, or YAML or TOML that other programs can refuse. It does not change the two results.                                          |
-| `schema_message`               | What is wrong, and what was not checked, with the reason. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                                                            |
+| `note`                         | That a `.json` file has [comments or trailing commas](#json-with-comments). It does not change the two results.                                                                                                                                                                            |
+| `schema_message`               | The errors, or why the file was not checked. For an implied schema, also [what links it to the file](schema-choice.md#what-a-message-says-about-an-implied-schema)                                                                                                                         |
 | `schema_info`                  | The [schema that was used](#schema_info)                                                                                                                                                                                                                                                   |
 | `not_searched`                 | Only for an implied schema: the lists of schemas that could not be loaded, each with the reason. They can have another schema for the file.                                                                                                                                                |
 | `unknown_keys`                 | The keys that this server does not know, for each [side file](schema-choice.md#schemas-in-other-repositories) that has some. Only if there is one                                                                                                                                          |
@@ -281,21 +272,20 @@ The reply keeps two results apart:
 | `copies_only_on_this_computer` | The [local copy](schema-choice.md#what-a-reply-says-about-a-copy) that gave the schema its content, with the address of the schema, if only this computer has the copy. The command [`check`](commit-hook.md) leaves the copy out                                                          |
 | `copies_from_cache_dirs`       | The same for a copy in a directory from [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas), which `check` uses too                                                                                                                                                    |
 | `schema_file`                  | The file with the schema                                                                                                                                                                                                                                                                   |
+| `schema_files`                 | In place of `schema_file` if the call has `schema_paths`: the schema file of each document                                                                                                                                                                                                 |
+| `document_results`             | For a YAML file with several documents, the `schema_check` of each one                                                                                                                                                                                                                     |
 | `schemas_found`                | Only if no single schema fits: how many do, `0` or more than one                                                                                                                                                                                                                           |
 
 - `valid` means that the file fits its schema. If a part of the file was not checked, and the rest is right, the result is `not checked`.
 - If a shared catalog cannot be used, `schema_info` has its address, and `named_by` is the side file that names it.
 - If a side file lets [no implied schema](schema-choice.md#explicit-only-files-that-get-no-implied-schema) count for the file, and the file has no explicit one, `schema_message` names the side file and the pattern.
 - For the [side file](schema-choice.md#schemas-in-other-repositories) itself, `schema_info` has the schema of the server, and `schema_message` lists the catalogs and folders that it names and that could not be read.
-- A file with several documents is `invalid` if one document is. An [empty document](#several-yaml-documents) is counted, and not checked.
-- `schema_message` has one sentence for each fault: the line, the key path, what stands there, and what the schema takes there, such as `Line 4: .server.port is "80", and the schema takes a whole number.` It shows up to 3 faults of the same kind and up to 20 sentences, with 3,000 characters in all, and then says how many more there are. If more than 20 would be needed, each rule that the file breaks has one sentence there before another rule has its second one.
-- Names that an object has and the schema does not allow come in one sentence, such as `Line 2: .server has "prot" and "hots", which the schema does not allow: it takes only "port" and "host".` Names that the schema requires and that are missing do, too.
-- If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message says what is wrong with the form that is closest. `the closest of 3 forms in the schema` marks this as a guess: with a name added, removed, or changed inside the value, another form could fit it. Without these words, each other form asks for the same, or takes no value of this kind, such as a form for another type. If the value itself is wrong, and not a part of it, the message names what the forms for other types take too, such as `.build.jobs is "4", and the schema takes "default" or a whole number.` If all forms ask for the same kind of thing, the message says so once, such as `.steps[0] has none of "uses" and "run", and the schema requires one of them.`
-- The check follows the version of JSON Schema that the schema names in `$schema`: draft 4, draft 6, draft 7, 2019-09, or 2020-12. Without a name, it is 2020-12. If `$schema` names another schema for schemas, the server downloads that one too, and takes the version from its `$vocabulary`. If it cannot be downloaded, has no `$vocabulary`, or asks for a vocabulary that the server does not know, the file is `not checked`, and the message has the reason.
-- The check ignores `format`, except for [dates in TOML](#dates-without-quotes).
-- If the schema links to others on the web, the server first downloads them all, with those that they link to. Only then does it open the file to check it. If a schema cannot be downloaded or breaks the rules of JSON Schema, and the file needs it, that part of the file is `not checked`, and the message has the reason. A link to a file on the computer is not followed.
-- A check uses at most 5,000 linked schemas. If the schema leads to more, what needs the others is `not checked`.
-- A call ends after about 50 seconds. If the linked schemas are not all there by then, the message says so, and the next call goes on with the rest. If the program needs longer for the file, the file is `not checked`. If the check of a file takes too many steps, such as with forms inside forms of the schema, the message has the faults that were found until then, and says what was not checked.
+- A file with several documents is `invalid` if one document is.
+- `schema_message` lists up to 20 errors. Each one starts with the path of the value, such as `$.server.port: 'x' is not of type 'integer'`.
+- If the schema allows several forms for a value (`anyOf` or `oneOf`) and the value fits none, the message has the errors of the form that is closest. `closest match of 3 allowed forms:` marks this as a guess and says how many forms there are. Another form can be the right one. If several forms are equally close, the message lists what each one wants, such as `'run' is a required property, or 'uses' is a required property`. A long list ends with `or 5 more`.
+- The check follows the draft of JSON Schema that the schema names in `$schema`, or 2020-12 if it names none.
+
+Python's own reader judges TOML. It refuses a lone carriage return, a control character, and a key or a table that the file fills twice. Before Python 3.15, that reader does not know TOML 1.1. A file in TOML 1.1 still parses there, but the server can miss a key or a table that the file fills twice after the first TOML 1.1 syntax.
 
 #### Dates without quotes
 
@@ -308,29 +298,17 @@ TOML has a date type, and JSON Schema has none. The result depends on what the s
 | YAML | Text                                                  | The check of the text as it is in the file                        |
 | Both | A number, object, list, or boolean                    | `invalid`                                                         |
 
+If a TOML file would fit with quotes around its dates, the message says to add quotes.
+
 #### YAML tags
 
-A value with a tag that YAML does not define, such as `!Ref Name` or `!include x.yaml`, can stand for anything, so `validate` does not judge it:
+A value with a tag that YAML does not define, such as `!Ref Name` or `!include x.yaml`, can stand for anything. `validate` skips the value with everything in it, and checks the rest of the file:
 
-- The file is `valid` if it fits whatever these values stand for. Otherwise, it is `not checked`, and the message names a value with each tag.
+- The file is `valid` if it fits whatever the skipped values stand for. Otherwise, it is `not checked`, and the message gives the number of these values and their tags.
 - If the rest of the file has an error, the file is `invalid`. The message also names the values that were not checked.
 - A mistake in a tagged value is not found, such as `!Ref` where the schema wants an object.
 - A value with a tag that YAML defines, such as `!!binary` or `!!set`, is checked.
 - A tag on a key is dropped.
-
-#### Keys that are an object or a list
-
-A key in YAML can itself be an object or a list. The `{{ name }}: 1` of a template is one if it has no quotes. JSON has no such keys, and programs that read such a file give them different names or refuse it, so `validate` does not judge what depends on that name:
-
-- The file is `not checked` if a rule needs the name, such as `properties` for the value behind this key, or `required` for a name that no other key has. The message names the object with the key.
-- Rules that do not need the name are checked, such as those for the values behind the other keys, for the type of the object, and for the number of its keys.
-- In quotes, as in `"{{ name }}": 1`, the key is the text that stands in the file, and every rule is checked.
-
-#### Keys that are there twice
-
-- In JSON, both values are checked, and `note` names the key and the line. So the file is also `invalid` if only the first value does not fit, although many programs read only the last one.
-- In YAML, the file does not parse, and both values are still checked. A second `<<` in one object counts too. `1` and `"1"` are two keys, and so are `{{ a }}` and `{{ b }}`.
-- In TOML, the file does not parse, and nothing of it is checked.
 
 ### `find`
 
@@ -350,7 +328,7 @@ Shows which schemas a file could have, and how to give it one of them:
 | A folder as `file_path`       | The schemas of its project and of row 4 in [the order](schema-choice.md#the-order). With `schema_name`, also the public ones |
 | `schema_name`                 | The matches in your home folder, in the catalogs that you added, in extensions, and on SchemaStore.org, but not in a project |
 
-With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files bring in, in the project and [outside it](schema-choice.md#folders-outside-the-project). So does `associate` with a name. With words alone, it reads what the side file in your home folder brings in. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions.
+With a file alone, `find` reads the [other Git repositories](schema-choice.md#schemas-in-other-repositories) that count for that file. With a folder, or with a `file_path` and words, it reads all that the side files bring in, in the project and [outside it](schema-choice.md#folders-outside-the-project). So does `associate` with a name. With words alone, it reads what the side file in your home folder brings in. If an entry names a schema in a repository by a tag or a branch, `find` does not ask for it unless the file has that schema. Its `url` then keeps the tag or branch in place of a commit, and an association with that `url` follows new versions. A repository that does not answer in time is not asked again for a minute, also not by `validate`.
 
 | Field                                                    | Meaning                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -410,7 +388,7 @@ The schema counts [on this computer only](schema-choice.md#the-order), and only 
 
 `uri` is a URL or a local file in the [format of SchemaStore.org](https://json.schemastore.org/schema-catalog.json). [How catalogs are used](schema-choice.md#catalogs-that-you-add) has the rules.
 
-The server downloads a catalog again if its copy is more than 24 hours old. To load all catalogs and schemas again at once, use [`refresh`](#refresh). To load only this one, add it again under the same name. The address that `list` shows is enough for that, and the saved copy counts until the new one is there. If that fails, `message` says so.
+The server downloads a catalog again if its copy is more than 24 hours old. It asks for a URL that failed again after one minute. To load the catalog again at once, add it again under the same name. The address that `list` shows is enough for that.
 
 ### `add_dir`
 
@@ -434,37 +412,6 @@ The server downloads a catalog again if its copy is more than 24 hours old. To l
 ```
 
 `max_depth` is 5 by default. `scan` finds each directory that is named `schemas` or `jsonSchemas`, or that has a `catalog.json` or a file ending in `.schema.json`. The reply lists them in `discovered_dirs`. In a folder such as `/tmp`, where everyone can add files, it leaves out what belongs to another user, and the folder itself. `dirs_not_trusted` names each of these, with the reason. If you name such a directory in `search_paths`, it counts, unless everyone can add files to it. The server then looks in them, except in its own cache, for [local copies of schemas](schema-choice.md#local-copies-of-schemas). The command [`check`](commit-hook.md#copies-of-schemas) leaves these copies out, unless [`MCP_SCHEMA_CACHE_DIRS`](environment-variables.md#formats-and-schemas) names their directory too. Name all directories in one call, because each scan replaces the result of the last one.
-
-### `refresh`
-
-```json
-{
-  "action": "refresh"
-}
-```
-
-`refresh` fetches new versions of all schemas, schema catalogs, and shared catalogs that the server saved on this computer with their addresses. [Get new versions now](schema-choice.md#get-new-versions-now) says what it leaves out, and has a command that fetches the same versions.
-
-```json
-{
-  "success": false,
-  "action": "refresh",
-  "new": {
-    "git+https://git.example.com/orders.git#v2": "commit f4341d8ca5f471bcc68849ce5745354de879c472, before commit ff3ee540ceb0195ef9377d9b60243f9b37b862ac"
-  },
-  "unchanged": 1,
-  "not_fetched": {
-    "https://schemas.example.com/order.json": "the server answered HTTP 404. This one stays: /home/me/.cache/mcp-json-yaml-toml/schemas/order-de4bf5b92036d76e.json"
-  },
-  "message": "To end the requests for an address until a check needs it again, delete the file that stays, and the .url file beside it if there is one. Files that need it can then stay unchecked until it can be fetched."
-}
-```
-
-`success` is `false` if an address could not be fetched. What is in `new` is saved all the same. An address is shown without a password or a query. A token in its path is shown.
-
-The call ends after 50 seconds at most. `not_fetched` then also names each address whose server did not answer in that time, or was not asked yet. The next `refresh` starts with the oldest copies.
-
-If a check could not fetch an address, a running server waits up to a minute before it asks for that address again. `refresh` ends this wait in the server that gets the call, also for an address of which nothing is saved.
 
 ### `list`
 
@@ -492,7 +439,7 @@ If a file whose name ends in `.json` has them, `validate` adds a `note`. The not
 - The schema of the file allows them, at its top or in its `allOf`. `allowComments: true` allows comments. `allowTrailingCommas: true` and `allowsTrailingCommas: true` allow trailing commas.
 - The file does not parse. `parse_error` gives the reason.
 
-The [check after each edit](after-edit-check.md) sends the same note once, when an edit brings the first comment or the first trailing comma into a file. It leaves out what the file already had at its last check, or in the last Git commit if the file could be parsed there.
+The [check after each edit](after-edit-check.md) sends the same note once, when an edit brings the first comment or the first trailing comma into a file. It leaves out what the file already had at its last check or in the last Git commit. It skips a file whose extension has capital letters, such as `.JSON`.
 
 ## JSON Lines
 
@@ -504,31 +451,31 @@ A `.jsonl` or `.ndjson` file, such as a log, has one JSON value on each line. Bl
 
 `validate` checks each line against the one schema of the file:
 
-- It says how many lines do not fit, and shows up to 3 lines with the same kind of fault.
+- It says how many lines do not fit. For up to 8 kinds of errors, it shows the first line that has it.
 - It counts lines from 1, and it counts blank lines.
-- If some lines are not JSON, `parses` is `false` and `parse_error` names them. The other lines are still checked.
+- If some lines are not JSON, `parses` is `false` and `parse_error` names them. The server still checks the other lines.
+- After 40 seconds, or earlier if the schema took long to arrive, it stops and says how many lines it checked. The command `check` always takes the 40 seconds.
 - A `$schema` key in a line belongs to the data of that line, and does not choose the schema of the file. A [project schema association](schema-choice.md#project-schema-associations) with the pattern `logs/*.jsonl` does.
 
 If the lines have several shapes, give each shape a constant in its option of `oneOf`, such as `"type": {"const": "user"}`. An error then names the wrong value in the option that the line is meant for.
 
-## Long numbers
+## Long integers
 
-The server never rounds a number. An outline shows it as it is in the file, and `validate` compares an ID with 19 digits, or `0.1` with `multipleOf: 0.01`, as it is written.
+yq rounds an integer above 2^53 in a JSON file, such as an ID with 19 digits. An outline shows it as it is in the file. `validate` reads JSON and JSON Lines without yq, so it stays exact there too. There is one exception: if a schema file has the same key twice in one object, or half of a surrogate pair, yq reads it. Its integers are then rounded, and nothing says so.
 
-A TOML file with an integer that needs more than 64 bits does not parse.
+If a TOML file has an integer that needs more than 64 bits, `data` refuses the file, and `validate` reads it.
 
 ## Prompts and skills
 
-Two prompts set up a project. In both, the agent recommends, asks you, and writes only what you choose. A third one is for a single file without a schema:
+Two prompts set up a project. In both, the agent recommends, asks you, and writes only what you choose:
 
-| Prompt              | What it sets up                                                                                                                                                | When to run it                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `setup_jyt`         | Schemas, files to leave out, the [check before a commit](commit-hook.md), the [check in CI](ci-check.md), and the [check after each edit](after-edit-check.md) | Once for each project                                     |
-| `setup_schemas`     | Only the schemas: the agent looks for one for each data file that has none, or offers to write it if none exists, and writes the schema associations           | After you add data files, or when a schema no longer fits |
-| `convert_to_schema` | A schema that the agent writes for the file in `file_path`, connected so that `validate` checks the file with it                                               | When no schema exists, such as for a format of your own   |
+| Prompt          | What it sets up                                                                                                                                                | When to run it                                            |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `setup_jyt`     | Schemas, files to leave out, the [check before a commit](commit-hook.md), the [check in CI](ci-check.md), and the [check after each edit](after-edit-check.md) | Once for each project                                     |
+| `setup_schemas` | Only the schemas: the agent looks for one for each data file that has none, and writes the schema associations                                                 | After you add data files, or when a schema no longer fits |
 
-Each prompt gives the agent the text of a skill. `setup_jyt` gives both skills, and `convert_to_schema` gives `setup-schemas`. Clients can read the skills as resources, such as `skill://setup-jyt/SKILL.md` and `skill://setup-schemas/SKILL.md`. The resource `_manifest` in the same place lists the files of a skill, with the size and hash of each.
+Each prompt gives the agent the text of a skill. `setup_jyt` gives both. Clients can read the skills as resources, such as `skill://setup-jyt/SKILL.md` and `skill://setup-schemas/SKILL.md`. The resource `_manifest` in the same place lists the files of a skill, with the size and hash of each.
 
 Clients that support the Skills extension of MCP can also find them with `skills/list`.
 
-Two more prompts take a `file_path`: `explain_config` and `suggest_improvements`.
+Three more prompts take a `file_path`: `explain_config`, `suggest_improvements`, and `convert_to_schema`, which asks for a JSON schema that fits the file.

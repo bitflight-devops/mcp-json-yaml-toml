@@ -1,0 +1,147 @@
+name: Weekly yq Version Update
+
+on:
+  schedule:
+    # Run every Monday at 9:00 UTC
+    - cron: "0 9 * * 1"
+  workflow_dispatch: # Allow manual trigger
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs the new yq release, so this job must not be able to write to the repository
+  test-update:
+    name: Test the latest yq release
+    runs-on: ubuntu-latest
+    outputs:
+      current: ${{ steps.current.outputs.version }}
+      latest: ${{ steps.latest.outputs.version }}
+      needs_update: ${{ steps.check.outputs.needs_update }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get current pinned version
+        id: current
+        run: |
+          CURRENT_VERSION=$(grep -oP 'DEFAULT_YQ_VERSION = "\K[^"]+' packages/mcp_json_yaml_toml/backends/binary_manager.py)
+          echo "version=$CURRENT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Current pinned version: $CURRENT_VERSION"
+
+      - name: Get latest yq release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE=$(gh api repos/mikefarah/yq/releases/latest)
+          LATEST_VERSION=$(jq -r '.tag_name' <<< "$RELEASE")
+          if ! [[ "$LATEST_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected yq release tag"
+            exit 1
+          fi
+          echo "version=$LATEST_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Latest yq version: $LATEST_VERSION"
+
+      - name: Check if update needed
+        id: check
+        env:
+          CURRENT_VERSION: ${{ steps.current.outputs.version }}
+          LATEST_VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          if [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
+            echo "needs_update=false" >> "$GITHUB_OUTPUT"
+            echo "Already on latest version"
+          else
+            echo "needs_update=true" >> "$GITHUB_OUTPUT"
+            echo "Update available: $CURRENT_VERSION -> $LATEST_VERSION"
+          fi
+
+      - name: Install uv
+        if: steps.check.outputs.needs_update == 'true'
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        if: steps.check.outputs.needs_update == 'true'
+        run: uv python install 3.15
+
+      - name: Install dependencies
+        if: steps.check.outputs.needs_update == 'true'
+        run: uv sync
+
+      - name: Update version and checksums
+        if: steps.check.outputs.needs_update == 'true'
+        env:
+          LATEST_VERSION: ${{ steps.latest.outputs.version }}
+        run: uv run .github/scripts/update_yq_pin.py "$LATEST_VERSION"
+
+      - name: Upload the updated pin
+        if: steps.check.outputs.needs_update == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: yq-pin
+          path: packages/mcp_json_yaml_toml/backends/binary_manager.py
+
+      - name: Build jyt-core for the tests
+        if: steps.check.outputs.needs_update == 'true'
+        uses: ./.github/actions/build-wheel
+
+      - name: Run tests with new version
+        if: steps.check.outputs.needs_update == 'true'
+        run: uv run pytest -x -q
+
+  open-pull-request:
+    name: Open a pull request
+    needs: test-update
+    if: needs.test-update.outputs.needs_update == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download the tested pin
+        uses: actions/download-artifact@v8
+        with:
+          name: yq-pin
+          path: packages/mcp_json_yaml_toml/backends
+
+      - name: Create Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_VERSION: ${{ needs.test-update.outputs.current }}
+          LATEST_VERSION: ${{ needs.test-update.outputs.latest }}
+        run: |
+          BRANCH_NAME="chore/update-yq-$LATEST_VERSION"
+          TITLE="chore(yq): update to $LATEST_VERSION"
+
+          if [ -n "$(gh pr list --head "$BRANCH_NAME" --state all --json number --jq '.[].number')" ]; then
+            echo "A pull request for $BRANCH_NAME already exists"
+            exit 0
+          fi
+
+          # An earlier run may have pushed the branch without opening a pull request.
+          # Replace it, so that the pull request holds exactly what was tested.
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH_NAME"
+          git add packages/mcp_json_yaml_toml/backends/binary_manager.py
+          git commit -m "$TITLE"
+          git push --force origin "$BRANCH_NAME"
+
+          {
+            echo "Updates the pinned yq version from \`$CURRENT_VERSION\` to \`$LATEST_VERSION\`, with its SHA-256 checksums."
+            echo
+            echo "Release: https://github.com/mikefarah/yq/releases/tag/$LATEST_VERSION"
+            echo
+            echo "## Release notes"
+            echo
+            gh api "repos/mikefarah/yq/releases/tags/$LATEST_VERSION" --jq .body
+          } > /tmp/pr_body.md
+          gh pr create --head "$BRANCH_NAME" --title "$TITLE" --body-file /tmp/pr_body.md

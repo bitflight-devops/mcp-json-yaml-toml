@@ -58,7 +58,7 @@ Plain paths are also faster. The table has the medians of 3 runs on a file of 45
 
 - **Filters round.** `.items[] | select(.id == 1100000000000000001)` still compares rounded numbers, so it can find the wrong item or none. The reply has a note, and the agent has to read it.
 - **The note can be a false alarm.** It depends on the file and not on the result. 8 of the 61 expressions have a note and an exact result.
-- **Other expressions can still take too long.** The server stopped `yq` after 30 seconds.
+- **Other expressions can still take too long.** The server stops `yq` after 30 seconds.
 - **Other output formats round.** Python answers only when the output is JSON too. For any other output, such as YAML or CSV, `yq` writes the result, and the reply has the note.
 - **Fractions with more than 17 digits** come back as the nearest float. 54 of the 29,150 files have one, and 52 of those are in the test data of simdjson.
 - We chose the 13 repositories for variety. The counts describe them and not JSON files in general.

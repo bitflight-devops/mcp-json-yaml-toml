@@ -1,65 +1,140 @@
-"""What the path of a file says: its format, and whether the file is there.
+"""Format detection, and content parsing for validation.
 
-A reply names a file as the caller did, and a public pattern can fit the name of a link. So
-only who reads the file follows a link.
+Pure utility functions that operate on format types and raw data.
 """
 
 from __future__ import annotations
 
+import io
+from collections import UserList
 from pathlib import Path
+from typing import Any
 
-from mcp_json_yaml_toml.backends.base import FormatType
+import tomlkit
+
+from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
+from mcp_json_yaml_toml.config import require_format_enabled
 from mcp_json_yaml_toml.errors import InputError
-
-# The endings that the program reads too, in small or capital letters
-ENDINGS = {
-    ".json": FormatType.JSON,
-    ".jsonc": FormatType.JSON,
-    ".jsonl": FormatType.JSONL,
-    ".ndjson": FormatType.JSONL,
-    ".yaml": FormatType.YAML,
-    ".yml": FormatType.YAML,
-    ".toml": FormatType.TOML,
-}
+from mcp_json_yaml_toml.json_text import OutsideJson, read_json_with_comments
+from mcp_json_yaml_toml.toml_utils import check_toml, with_unquoted_dates
+from mcp_json_yaml_toml.yaml_utils import count_yaml_documents, load_yaml_documents
 
 
-def file_to_read(path: Path) -> Path:
-    """Follow a link, unless the name of the file that it leads to says no format."""
-    real_path = path.resolve()
-    return real_path if real_path.suffix.lower() in ENDINGS else path
+class MultiDocumentYaml(UserList[Any]):
+    """Marker type for true YAML multi-document parses, not single-doc sequences."""
 
 
-def known_format(path: Path) -> FormatType | None:
-    """Get the format of a file, or None if neither its name nor that of a link says it."""
-    return ENDINGS.get(file_to_read(path).suffix.lower())
-
-
-def detect_file_format(path: Path) -> FormatType:
-    """Get the format of a file.
+def detect_file_format(file_path: str | Path) -> FormatType:
+    """Detect format from file extension.
 
     Raises:
-        InputError: If its name does not say it.
+        InputError: If format cannot be detected
     """
-    if found := known_format(path):
-        return found
-    raise InputError(
-        f"Cannot detect format from extension '{path.suffix}'. "
-        f"Supported formats: {', '.join(dict.fromkeys(ENDINGS.values()))}"
-    )
+    path = Path(file_path)
+    suffix = path.suffix.lower().lstrip(".")
+    suffix = {"yml": "yaml", "jsonc": "json", "ndjson": "jsonl"}.get(suffix, suffix)
+
+    try:
+        return FormatType(suffix)
+    except ValueError:
+        valid_formats = [f.value for f in FormatType]
+        raise InputError(
+            f"Cannot detect format from extension '.{suffix}'. "
+            f"Supported formats: {', '.join(valid_formats)}"
+        ) from None
 
 
-def full_path(file_path: str, *, must_exist: bool = True) -> Path:
-    """Get the full path of a file that a caller names, without following a link.
+def not_utf8(error: UnicodeDecodeError) -> str:
+    """Say that a file is not UTF-8 text, and where it stops being so."""
+    return f"it is not UTF-8 text (byte {error.start})"
+
+
+def text_to_check(content: bytes, fmt: FormatType) -> str:
+    """Decode what a file holds into the text to check.
+
+    A line break is syntax in TOML, so TOML text keeps the breaks of the file. The
+    readers of the other formats take a lone carriage return for a line break.
+
+    Raises:
+        InputError: If the content is not UTF-8 text.
+    """
+    try:
+        text = content.decode()
+    except UnicodeDecodeError as e:
+        raise InputError(not_utf8(e)) from e
+    if fmt == FormatType.TOML:
+        return text
+    return io.StringIO(text, newline=None).read()
+
+
+def parse_content(content: str, fmt: FormatType) -> tuple[Any | None, OutsideJson]:
+    """Parse content for the check against a schema.
+
+    YAML has no date type, so a date in YAML is its text in the file. A date in TOML is
+    an ``UnquotedDate``.
+
+    A single YAML document is returned directly; several become a
+    ``MultiDocumentYaml``. The value is None for empty YAML and unsupported formats.
+    """
+    match fmt:
+        case FormatType.JSON:
+            return read_json_with_comments(content)
+        case FormatType.YAML:
+            documents = load_yaml_documents(content)
+            if len(documents) > 1:
+                return MultiDocumentYaml(documents), OutsideJson()
+            return (documents[0] if documents else None), OutsideJson()
+        case FormatType.TOML:
+            return with_unquoted_dates(tomlkit.parse(content)), OutsideJson()
+        case _:
+            return None, OutsideJson()
+
+
+def parse_content_for_validation(
+    content: str, input_format: FormatType | str
+) -> tuple[Any | None, OutsideJson]:
+    """Parse content string into data structure for schema validation.
+
+    tomlkit reads TOML that other programs refuse, so tomllib judges TOML text first.
+
+    Returns:
+        The parsed value, None if the format is not recognized, and its OutsideJson
+
+    Raises:
+        InputError: If parsing fails
+    """
+    try:
+        fmt = (
+            FormatType(input_format)
+            if not isinstance(input_format, FormatType)
+            else input_format
+        )
+    except ValueError:
+        return None, OutsideJson()
+
+    try:
+        if fmt == FormatType.TOML:
+            check_toml(content)
+        return parse_content(content, fmt)
+    except Exception as e:
+        raise InputError(f"Failed to parse content for validation: {e}") from e
+
+
+def resolve_file_path(file_path: str, *, must_exist: bool = True) -> Path:
+    """Resolve and validate a file path.
 
     Args:
         file_path: Raw file path string from tool input.
         must_exist: If True (default), raise InputError unless the path is
             an existing file.
 
+    Returns:
+        Resolved absolute Path.
+
     Raises:
         InputError: If must_exist is True and the path does not exist or is a folder.
     """
-    path = Path(file_path).expanduser().absolute()
+    path = Path(file_path).expanduser().resolve()
     if must_exist and not path.exists():
         raise InputError(f"File not found: {file_path}")
     if must_exist and path.is_dir():
@@ -67,4 +142,59 @@ def full_path(file_path: str, *, must_exist: bool = True) -> Path:
     return path
 
 
-__all__ = ["detect_file_format", "file_to_read", "full_path", "known_format"]
+def validate_document_index(document_index: int | None) -> int | None:
+    """Validate optional YAML document index."""
+    if document_index is None:
+        return None
+    if document_index < 0:
+        raise InputError("document_index must be >= 0")
+    return document_index
+
+
+def validate_document_index_for_file(
+    file_path: str | Path, input_format: FormatType, document_index: int | None
+) -> int | None:
+    """Validate document_index against the document count for the target file."""
+    validated_index = validate_document_index(document_index)
+    if validated_index is None:
+        return None
+
+    if input_format != FormatType.YAML:
+        raise InputError("document_index is only supported for YAML input files")
+    path = Path(file_path)
+    try:
+        document_count = count_yaml_documents(path.read_text(encoding="utf-8"))
+    except YQExecutionError as e:
+        raise InputError(f"Cannot count the documents in {path}: {e}") from e
+    if validated_index >= document_count:
+        raise InputError(
+            f"Document index {validated_index} out of range (found {document_count} documents)"
+        )
+    return validated_index
+
+
+def check_input_file(
+    path: Path, document_index: int | None = None
+) -> tuple[FormatType, int | None]:
+    """Get the format of a file that a tool may read, and a document index it has.
+
+    Raises:
+        InputError: If the format is unknown or disabled, or the document is missing.
+    """
+    input_format = detect_file_format(path)
+    require_format_enabled(input_format)
+    return input_format, validate_document_index_for_file(
+        path, input_format, document_index
+    )
+
+
+__all__ = [
+    "MultiDocumentYaml",
+    "check_input_file",
+    "detect_file_format",
+    "not_utf8",
+    "parse_content_for_validation",
+    "resolve_file_path",
+    "text_to_check",
+    "validate_document_index_for_file",
+]

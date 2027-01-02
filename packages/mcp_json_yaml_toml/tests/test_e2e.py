@@ -66,7 +66,7 @@ def test_schema_when_value_is_invalid_then_names_its_path(
     )
 
     assert result["schema_check"] == "invalid"
-    assert ".server.port is 80" in result["schema_message"]
+    assert "$.server.port" in result["schema_message"]
 
 
 def test_validate_when_a_json_file_has_comments_then_notes_the_choice(
@@ -114,7 +114,10 @@ def test_session_when_agent_edits_a_file_then_its_schema_finds_the_mistake(
     validate = {**file, "action": "validate"}
     services.write_text(original.replace("8003", '"9003"'), encoding="utf-8")
     wrong = server.call_tool("data_schema", validate)
-    assert '.services[3].port is "9003"' in wrong["schema_message"]
+    assert (
+        "$.services[3].port: '9003' is not of type 'integer'"
+        in (wrong["schema_message"])
+    )
 
     services.write_text(original.replace("8003", "9003"), encoding="utf-8")
     assert server.call_tool("data_schema", validate)["schema_check"] == "valid"
@@ -129,25 +132,19 @@ def read_skill_file(client: MCPClient, uri: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("name", "arguments", "skills"),
+    ("name", "skills"),
     [
-        ("setup_jyt", {}, ["setup-jyt", "setup-schemas"]),
-        ("setup_schemas", {}, ["setup-schemas"]),
-        ("convert_to_schema", {"file_path": "data/a.yaml"}, ["setup-schemas"]),
+        ("setup_jyt", ["setup-jyt", "setup-schemas"]),
+        ("setup_schemas", ["setup-schemas"]),
     ],
 )
-def test_prompt_when_requested_then_gives_its_arguments_and_the_steps_of_its_skills(
-    mcp_client_module: MCPClient,
-    name: str,
-    arguments: dict[str, str],
-    skills: list[str],
+def test_setup_prompt_when_requested_then_gives_the_steps_of_its_skills(
+    mcp_client_module: MCPClient, name: str, skills: list[str]
 ) -> None:
     """The skills must reach users in the installed package."""
-    request = {"name": name, "arguments": arguments}
-    response = mcp_client_module.send_request("prompts/get", request)
+    response = mcp_client_module.send_request("prompts/get", {"name": name})
 
     text = response["result"]["messages"][0]["content"]["text"]
-    assert all(value in text for value in arguments.values())
     for skill in skills:
         content = read_skill_file(mcp_client_module, f"skill://{skill}/SKILL.md")
         # Git can check the file out with Windows line endings

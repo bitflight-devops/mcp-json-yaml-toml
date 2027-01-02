@@ -1,1 +1,1 @@
-"""The program that reads and checks data files."""
+"""yq binary management and query execution."""

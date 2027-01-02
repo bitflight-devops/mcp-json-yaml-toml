@@ -13,7 +13,6 @@ from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager, config_file
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
-from mcp_json_yaml_toml.tests.search import find_schemas
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 pytestmark = pytest.mark.integration
@@ -162,7 +161,7 @@ def test_save_when_another_server_never_ends_its_save_then_says_nothing_was_save
     ):
         data_schema("associate", file_path=str(app), schema_url="app.schema.json")
 
-    assert find_schemas(SchemaManager(config.parent), app).schemas == []
+    assert SchemaManager(config.parent).find_schemas(app).schemas == []
 
 
 def test_save_when_the_disk_is_full_then_the_saved_settings_stay(

@@ -1,0 +1,162 @@
+/// The catalogs that count for a file, one distance after the other.
+namespace jyt.choice
+
+/// The catalog or side file that something comes from
+priv struct Provenance {
+    at: str
+    /// The side file that names the catalog, or empty if that is the one of a folder above the file
+    extended_by: str = ""
+    /// The tag or branch that leads to its commit, or the first of them
+    follows: str = ""
+}
+
+priv enum Shelf {
+    /// A catalog. The one of a folder above the file also if it cannot be read: what is beside it still counts,
+    /// because the user can correct it
+    Catalog(Provenance)
+    Lost { from: Provenance, why: str }
+}
+
+/// The notes of an answer
+priv struct Told {
+    notes: Vec<jyt.search.Note>
+    read: Set<str>
+}
+
+fn Told.note(mut t: Told, topic: jyt.search.Topic, about: str, text: str) {
+    if !t.notes.any({ n => n.topic == topic && n.about == about && n.text == text }) { t.notes.push(.{ topic, about: about.clone(), text: text.clone() }) }
+}
+
+/// Names the keys of a side file that mean nothing. Whoever wants something else from the side file says so.
+fn Told.unknown_keys(mut t: Told, side: str, known: Facts) fails { Wants } {
+    if known.side(side)? is .Holds(found) && !found.unknown.is_empty() { t.note(.UnknownKeys, side, std.text.join(found.unknown, ", ")) }
+}
+
+/// Goes from each folder to the catalogs that its side file extends, then to those that their side files
+/// extend, and then to the next folder. It wants only what the next distance needs.
+priv struct Walk {
+    nears: Vec<Near>
+    /// How many of the folders it has reached
+    reached: u64 = 0
+    /// What counts alike at this distance
+    level: Vec<Shelf> = []
+    /// The catalogs of this folder that had their turn. Repositories can name each other
+    seen: Set<str>
+    /// The side file whose `root` ended it, or empty
+    root: str = ""
+}
+
+fn Walk.new(nears: Vec<Near>) -> Walk { Walk { nears: nears.clone(), seen: Set.new() } }
+
+/// The folder that the walk is in
+fn Walk.near(w: Walk) -> view Near from { w } { w.nears[w.reached - 1] }
+
+/// Goes to the next distance. The answer is false if there is none, and then the walk is over.
+fn Walk.next(mut w: Walk, known: Facts, mut told: Told) -> bool fails { Wants } {
+    let level: Vec<Shelf> = []
+    if w.reached > 0 {
+        level = w.extended(known, mut told)?
+        if level.is_empty() && w.ends(known)? { return false }
+    }
+    while level.is_empty() {
+        if w.reached == w.nears.len() { return false }
+        let near = w.nears[w.reached].clone()
+        w.reached += 1
+        if near.distrusted.is_empty() {
+            w.seen = Set.new()
+            w.seen.insert(near.catalog.clone())
+            level = [.Catalog(Provenance { at: near.catalog.clone() })]
+        } else {
+            told.note(.NotTrusted, near.catalog, near.distrusted)
+        }
+    }
+    w.level = move level
+    for shelf in w.level { if shelf is .Catalog(from) | .Lost { from, .. } { told.read.insert(from.at.clone()) } }
+    true
+}
+
+/// Whether no folder further away counts. Nobody knows whether a side file that cannot be read says so.
+priv fn Walk.ends(mut w: Walk, known: Facts) -> bool fails { Wants } {
+    let at = jyt.side.of(w.near().catalog) ?? ""
+    match known.side(at)? {
+        .Absent => false,
+        .Broken(_) => true,
+        .Holds(side) => { if side.root { w.root = at.clone() }; side.root },
+    }
+}
+
+/// The folders that would count without a root, as a sentence, or nothing if there are none. Only a walk that
+/// is over knows.
+fn Walk.kept_away(w: Walk) -> Option<str> {
+    let away = [jyt.place.above(n.catalog) ?? "" for n in w.nears[w.reached..w.nears.len()] if n.distrusted.is_empty()]
+    if w.root.is_empty() || away.is_empty() { .None } else { .Some("root in ${w.root} ends the search there, so what is further away does not count: ${std.text.join(away, ", ")}") }
+}
+
+/// What the catalogs of this distance bring in for the file, each catalog once
+priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> fails { Wants } {
+    let path = w.near().path.clone()
+    let sides = [side.clone() for side in [s.side_file() for s in w.level] if side is .Some(side)]
+    let brought = each(sides) { side => try brought_in(side, .Some(path.clone()), known) }?
+    let found: Vec<Shelf> = []
+    for i in 0..sides.len() {
+        told.unknown_keys(sides[i].at, known)?
+        for shelf in brought[i] { if !(shelf is .Catalog(from)) || w.seen.insert(from.at.clone()) { found.push(shelf.clone()) } }
+    }
+    each(found) { s => try s.opened(known) }?
+}
+
+priv fn brought_in(by: Provenance, path: Option<str>, known: Facts) -> Vec<Shelf> fails { Wants } {
+    match known.side(by.at)? {
+        .Absent => [],
+        .Broken(why) => [.Lost { from: by.clone(), why }],
+        .Holds(side) => {
+            let entries = [i for i in 0..side.extends.len() if !(path is .Some(p)) || best(side.extends[i].files, p) is .Some(_)]
+            each(entries) { i => try named(side, i, by, known) }?
+        },
+    }
+}
+
+priv fn named(side: view jyt.side.Side, i: u64, by: Provenance, known: Facts) -> Shelf fails { Wants } {
+    let path = match side.extends[i].catalog {
+        .Shared(shared) => {
+            return match known.tip(shared)? {
+                .Ok(path) => .Catalog(Provenance { at: path.clone(), extended_by: by.at.clone(), follows: shared.version.follows() }),
+                .Err(why) => .Lost { from: Provenance { at: shared.address(), extended_by: by.at.clone() }, why: why.clone() },
+            }
+        },
+        .Refused(unclear) => { return .Lost { from: Provenance { at: unclear.text.clone(), extended_by: by.at.clone() }, why: unclear.why.clone() } },
+        .File(path) => known.meant(path)?,
+        .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
+    }
+    if leads_out(side, path, known)? is .Some(where) { return .Lost { from: by.clone(), why: "extends[$i] $where" } }
+    .Catalog(Provenance { at: path, extended_by: by.at.clone(), follows: by.follows.clone() })
+}
+
+/// The side file that says which other catalogs count, and for which files no public schema does. Another
+/// catalog in the same folder shares its own entries and nothing else.
+fn Shelf.side_file(s: Shelf) -> Option<Provenance> {
+    let .Catalog(from) = s else { return .None }
+    if !from.at.ends_with("/catalog.json") { return .None }
+    .Some(Provenance { at: jyt.side.of(from.at)?, ..from.clone() })
+}
+
+fn Shelf.opened(s: Shelf, known: Facts) -> Shelf fails { Wants } {
+    let .Catalog(from) = s else { return s.clone() }
+    let why = match known.catalog(from.at)? {
+        .Holds(_) => { return s.clone() },
+        .Broken(why) => why,
+        .Absent => { if s.side_file() is .Some(side) && !(known.side(side.at)? is .Absent) { return s.clone() }; "there is no such file" },
+    }
+    .Lost { from: from.clone(), why }
+}
+
+/// The pattern that fits a file most closely: one that also names a folder, or else the first
+priv fn best(patterns: Vec<str>, path: str) -> Option<str> {
+    let found: Option<str> = .None
+    for p in patterns {
+        if !jyt.patterns.fits(p, path) { continue }
+        if jyt.patterns.names_folder(p) { return .Some(p.clone()) }
+        if found is .None { found = .Some(p.clone()) }
+    }
+    found
+}

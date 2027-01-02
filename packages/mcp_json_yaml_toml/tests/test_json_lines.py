@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.services import schema_validation
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
@@ -71,19 +74,6 @@ def test_validate_when_a_json_file_has_several_values_then_does_not_parse(
     assert validate(tmp_path / "app.json", USER, TOOL)["parses"] is False
 
 
-def test_find_when_a_log_takes_long_to_read_then_still_names_its_schema(
-    log: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.NAME_SECONDS", 0)
-    path = write(log, USER)
-
-    [found] = data_schema("find", path)["schemas"]
-    saved = data_schema("associate", path, schema_url="https://a.example/log.json")
-
-    assert (found["name"], found["used"]) == ("Log", True)
-    assert saved["message"].startswith("User schema association saved, but it has no")
-
-
 def test_validate_when_every_line_fits_then_is_valid(log: Path) -> None:
     result = validate(log, USER, "", TOOL)
 
@@ -100,9 +90,9 @@ def test_validate_when_lines_are_wrong_then_names_their_line_and_value(
 
     assert result["schema_check"] == "invalid"
     assert result["schema_message"] == (
-        "Of 4 lines, 2 do not fit the schema.\n"
-        'Line 3: .ms is "x", and the closest of 2 forms in the schema takes a whole number.\n'
-        'Line 4 does not have "text", which the closest of 2 forms in the schema requires.'
+        "2 of 4 lines do not fit the schema. "
+        "Line 3: $.ms: closest match of 2 allowed forms: 'x' is not of type 'integer'; "
+        "Line 4: $: closest match of 2 allowed forms: 'text' is a required property"
     )
 
 
@@ -112,10 +102,28 @@ def test_validate_when_a_line_is_not_json_then_still_checks_the_others(
     result = validate(log, "{", USER, '{"type": "tool", "ms": "x"}', '{"a": NaN}')
 
     assert result["parses"] is False
-    assert "Line 1 cannot be read: " in result["parse_error"]
-    assert "Line 4 cannot be read: " in result["parse_error"]
+    assert "2 of 4 lines are not JSON. Line 1: " in result["parse_error"]
+    assert "Line 4: NaN" in result["parse_error"]
     assert result["schema_check"] == "invalid"
-    assert "Line 3: .ms is" in result["schema_message"]
+    assert "Line 3: $.ms" in result["schema_message"]
+
+
+@pytest.mark.parametrize("value", ["1e400", r'"\ud800"'])
+def test_validate_when_no_program_can_store_a_value_then_the_line_is_not_json(
+    log: Path, value: str
+) -> None:
+    result = validate(log, USER, f'{{"a": {value}}}')
+
+    assert "1 of 2 lines are not JSON. Line 2: " in result["parse_error"]
+
+
+def test_validate_when_only_lines_that_are_not_json_are_wrong_then_is_not_valid(
+    log: Path,
+) -> None:
+    result = validate(log, USER, "{")
+
+    assert result["schema_check"] == "not checked"
+    assert "Only 1 lines that are JSON were checked" in result["schema_message"]
 
 
 def test_validate_when_no_line_is_json_then_blames_the_file_and_not_the_schema(
@@ -123,9 +131,44 @@ def test_validate_when_no_line_is_json_then_blames_the_file_and_not_the_schema(
 ) -> None:
     result = validate(log, "a", "b")
 
-    assert "Line 2 cannot be read: " in result["parse_error"]
+    assert "2 of 2 lines are not JSON" in result["parse_error"]
     assert result["schema_check"] == "not checked"
     assert "schema_message" not in result
+
+
+def test_validate_when_one_error_is_in_most_lines_then_still_shows_a_rare_one(
+    log: Path,
+) -> None:
+    frequent = [f'{{"type": "tool", "ms": "{n}"}}' for n in range(500)]
+
+    message = validate(log, *frequent, '{"type": "user", "text": 1}')["schema_message"]
+
+    assert (
+        "Line 1 and 499 more like it: "
+        "$.ms: closest match of 2 allowed forms: '0' is not of type 'integer'"
+    ) in message
+    assert (
+        "Line 501: $.text: closest match of 2 allowed forms: 1 is not of type 'string'"
+        in message
+    )
+
+
+def test_validate_when_every_line_is_wrong_in_its_own_way_then_fits_on_a_page(
+    log: Path,
+) -> None:
+    schema = log.parents[1] / ".schemas" / "log.schema.json"
+    schema.write_text('{"additionalProperties": {"type": "integer"}}', "utf-8")
+    lines = [
+        json.dumps({f"{n}-{key}" * 20: "x" * 500 for key in range(30)})
+        for n in range(300)
+    ]
+
+    result = validate(log, *lines, *["{" * 1000] * 300)
+
+    assert "300 of 300 lines that are JSON do not fit" in result["schema_message"]
+    assert "and 292 other kinds of errors" in result["schema_message"]
+    assert "300 of 600 lines are not JSON" in result["parse_error"]
+    assert len(str(result)) < 10_000
 
 
 def test_validate_when_a_line_has_a_schema_key_then_uses_the_schema_of_the_file(
@@ -138,7 +181,48 @@ def test_validate_when_a_line_has_a_schema_key_then_uses_the_schema_of_the_file(
     result = validate(log, line)
 
     assert result["schema_info"]["name"] == "Log"
-    assert '.["$schema"] is not allowed' in result["schema_message"]
+    assert "'$schema' was unexpected" in result["schema_message"]
+
+
+@pytest.mark.usefixtures("empty_schema_store")
+def test_find_schemas_when_a_log_is_large_then_does_not_load_it(tmp_path: Path) -> None:
+    log = tmp_path / "trace.jsonl"
+    log.write_text('{"event": "start"}\n' * 200_000)
+    tracemalloc.start()
+    try:
+        found = schema_manager.find_schemas(log)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert found.schemas == []
+    assert peak < log.stat().st_size / 2
+
+
+def test_validate_when_the_schema_cannot_check_some_lines_then_says_which_it_checked(
+    log: Path,
+) -> None:
+    schema = log.parents[1] / ".schemas" / "log.schema.json"
+    schema.write_text(
+        '{"properties": {"a": {"type": "string"}, "b": {"$ref": "#/nowhere"}}}', "utf-8"
+    )
+
+    result = validate(log, '{"a": 1}', '{"b": 1}', '{"a": "x"}')
+
+    assert result["schema_check"] == "invalid"
+    assert "1 of the first 1 lines, out of 3, do not fit" in result["schema_message"]
+    assert "Cannot resolve schema reference" in result["schema_message"]
+
+
+def test_validate_when_the_check_takes_too_long_then_says_how_far_it_came(
+    log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(schema_validation, "CHECK_SECONDS", 0)
+
+    result = validate(log, USER, USER, USER)
+
+    assert result["schema_check"] == "not checked"
+    assert "Only the first 1 lines, out of 3, were checked" in result["schema_message"]
 
 
 @pytest.mark.parametrize(("formats", "allowed"), [("json", True), ("yaml", False)])
@@ -169,7 +253,8 @@ def test_validate_when_a_log_has_windows_line_ends_then_names_the_line(
         {"action": "validate", "file_path": str(log), "schema_path": str(schema)},
     )
 
-    assert 'Line 3: .ms is "x"' in checked["schema_message"]
+    assert "Line 3: $.ms: " in checked["schema_message"]
+    assert "'x' is not of type 'integer'" in checked["schema_message"]
 
 
 def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> None:
@@ -177,5 +262,83 @@ def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> No
 
     result = check_changed_files(str(log.parents[1]), str(log))
 
-    found = json.loads(result)["hookSpecificOutput"]["additionalContext"]
-    assert 'Line 4: .ms is "x", and the closest of 2 forms in the schema takes' in found
+    assert "line 4: $.ms: " in result
+    assert "'x' is not of type 'integer'" in result
+
+
+def test_validate_when_lines_could_have_several_forms_then_counts_those_alike(
+    log: Path,
+) -> None:
+    text = {"type": "string"}
+    schema = {"anyOf": [{"properties": {"a": text}}, {"properties": {"b": text}}]}
+    use_schema(log, schema)
+
+    message = validate(log, *(f'{{"a": {n}, "b": -{n}}}' for n in range(1, 501)))[
+        "schema_message"
+    ]
+
+    assert message == (
+        "500 of 500 lines do not fit the schema. Line 1 and 499 more like it: "
+        "$: closest match of 2 allowed forms: a: 1 is not of type 'string', "
+        "or b: -1 is not of type 'string'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("rule", "problem"),
+    [
+        ({"minimum": 1000}, "1 is less than the minimum of 1000"),
+        (
+            {"anyOf": [{"minimum": 1000}, {"type": "null"}, {"type": "string"}]},
+            "closest match of 3 allowed forms: 1 is less than the minimum of 1000",
+        ),
+    ],
+)
+def test_validate_when_a_value_is_also_a_number_in_the_message_then_counts_its_line(
+    log: Path, rule: dict[str, object], problem: str
+) -> None:
+    use_schema(log, {"properties": {"ms": rule}})
+
+    message = validate(log, *(f'{{"ms": {n}}}' for n in range(1, 501)))[
+        "schema_message"
+    ]
+
+    assert message == (
+        "500 of 500 lines do not fit the schema. "
+        f"Line 1 and 499 more like it: $.ms: {problem}"
+    )
+
+
+def test_validate_when_lines_have_a_mistake_in_a_union_inside_a_union_then_counts_them(
+    log: Path,
+) -> None:
+    text = {"type": "string"}
+    inner = {"anyOf": [{"properties": {"a": text}}, {"properties": {"b": text}}]}
+    schema = {"anyOf": [{"properties": {"v": inner}}, {"properties": {"w": text}}]}
+    use_schema(log, schema)
+
+    message = validate(
+        log, *(f'{{"v": {{"a": {n}, "b": -{n}}}, "w": {n}}}' for n in range(1, 501))
+    )["schema_message"]
+
+    assert message == (
+        "500 of 500 lines do not fit the schema. Line 1 and 499 more like it: "
+        "$: closest match of 3 allowed forms: v.a: 1 is not of type 'string', "
+        "or v.b: -1 is not of type 'string', or w: 1 is not of type 'string'"
+    )
+
+
+def test_validate_when_the_same_error_is_at_other_places_of_a_list_then_counts_it_once(
+    log: Path,
+) -> None:
+    use_schema(log, {"properties": {"a": {"items": SCHEMA}}})
+    wrong = '{"type": "tool", "ms": "x"}'
+
+    message = validate(log, f'{{"a": [{wrong}]}}', f'{{"a": [{USER}, {wrong}]}}')[
+        "schema_message"
+    ]
+
+    assert message == (
+        "2 of 2 lines do not fit the schema. Line 1 and 1 more like it: "
+        "$.a[0].ms: closest match of 2 allowed forms: 'x' is not of type 'integer'"
+    )

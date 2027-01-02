@@ -93,11 +93,7 @@ class Survey:
 
 
 def take_survey(
-    schema_manager: SchemaManager,
-    place: Path | None,
-    schema_named: str | None,
-    *,
-    everywhere: bool,
+    schema_manager: SchemaManager, place: Path | None, *, everywhere: bool
 ) -> Survey:
     """Find all schemas that fit a file, and not only the one that it has.
 
@@ -107,7 +103,6 @@ def take_survey(
         schema_manager: Searches the places of schemas.
         place: The file, which need not exist. For a folder, all schemas of its project
             and of this computer count.
-        schema_named: The schema that the file names itself, as it stands there.
         everywhere: Whether to add all other schemas, whatever files they are for: those
             that the project of the place leads to, those of this computer, and the
             public ones.
@@ -120,9 +115,7 @@ def take_survey(
     of_folder = catalogs
     if place and catalogs.file:
         of_folder = Catalogs(catalogs.folder, git_lookup)
-        to_decide, all_steps = tee(
-            schema_manager.steps(place, schema_named, None, catalogs)
-        )
+        to_decide, all_steps = tee(schema_manager.steps(place, None, catalogs))
         decided = decide(to_decide)
         # Before the other repositories can use up the time
         chosen = git_lookup.at_commits(decided.chosen())

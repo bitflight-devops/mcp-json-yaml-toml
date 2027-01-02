@@ -9,9 +9,13 @@ The server reads these variables when it starts. [Change the settings of the ser
 | `MCP_CONFIG_FORMATS`    | `json,yaml,toml` | The formats that the tools accept, separated by commas. `json` includes JSON Lines. The server ignores a name that it does not know. If it knows none of the names, it uses the default. The [check after each edit](after-edit-check.md) covers all formats, whatever this variable says. |
 | `MCP_SCHEMA_CACHE_DIRS` | None             | More folders with schemas, separated by `:`, or by `;` on Windows. A leading `~` stands for the home folder. The server ignores a folder that does not exist or that it cannot open. The command [`check`](commit-hook.md#copies-of-schemas) uses these schemas too, and names them.       |
 
+## yq
+
+`YQ_BINARY_PATH`, `YQ_VERSION`, `GITHUB_TOKEN`, and `GH_TOKEN` decide which yq program the server runs and how it downloads it. [The yq program that the server runs](yq-wrapper.md#environment-variables) describes them.
+
 ## Certificates
 
-When the server downloads a schema or a schema catalog, it trusts the certificates of the operating system, the public ones in [certifi](https://github.com/certifi/python-certifi), and those that you name here. Each variable adds certificates and takes none away, so neither one limits the server to the certificates that it names.
+When the server downloads yq, a schema, or a schema catalog, it trusts the certificates of the operating system, the public ones in [certifi](https://github.com/certifi/python-certifi), and those that you name here. Each variable adds certificates and takes none away, so neither one limits the server to the certificates that it names.
 
 | Variable        | Default | Effect                                                                                                                                                  |
 | --------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |

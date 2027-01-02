@@ -1,0 +1,135 @@
+/// Places in other Git repositories. A file in a commit has its address as its path, such as
+/// `git+https://host/team/orders.git#<id of the commit>:contracts/order%201.json`.
+namespace jyt.place
+
+/// What leads to a commit of another Git repository. Two texts that mean the same are equal
+@derive(std.Eq, std.Hash)
+pub struct Version {
+    /// Its address as Git takes it, such as `https://host/team/orders.git`
+    pub repository: str
+    /// A tag, a branch, or the ID of a commit, as Git takes it. `HEAD` is the default branch
+    pub name: str
+}
+
+/// A file or folder in another Git repository, as somebody wrote it down
+@derive(std.Eq)
+pub struct Shared {
+    pub version: Version
+    /// From the top of the repository, with the escapes of an address. Empty for the top
+    pub path: str
+}
+
+priv const FORM: str = "it is not an address in the form git+https://host/team/repository.git#version:path or git+ssh://git@host/team/repository.git#version:path"
+priv const SCHEME: str = "only https:// and ssh:// addresses can be used after git+. An address such as git@host:team/repository.git is written as ssh://git@host/team/repository.git"
+priv const LOGIN: str = "the address holds a login. Leave it out: Git uses the one that this computer has for the host"
+priv const QUERY: str = "the address has a question mark, and Git takes no query. In the name of a file, write it as %3F. A login belongs in the settings of Git"
+
+/// Whether a text is meant as an address in another Git repository, also if it cannot be used
+pub fn is_shared(text: str) -> bool { std.text.ascii_lower_str(text).starts_with("git+") }
+
+/// Reads such an address. Each rule about its form is here.
+pub fn shared(text: str) -> Shared fails { Unclear } {
+    match read_shared(text) { .Ok(found) => found.clone(), .Err(why) => { fail Unclear { why, text: without_login(text) } } }
+}
+
+priv fn read_shared(text: str) -> Result<Shared, str> {
+    let (repository, place) = halves(text[4..text.len()].clone(), "#")
+    place = std.text.strip_suffix(place, "#") ?? place
+    if text.contains("?") { return .Err(QUERY.clone()) }
+    if place.contains("#") { return .Err(PART.clone()) }
+    // A line break, also an escaped one, could change what Git asks the program that knows the logins
+    let whole = ""
+    std.url.decode_segment(text, mut whole) catch { std.Malformed { .. } => { return .Err(FORM.clone()) } }
+    for c in std.bytes.of_str(whole) { if c < 32 || c == 127 { return .Err(FORM.clone()) } }
+    let scheme = std.text.ascii_lower_str(halves(repository, "://").0)
+    if scheme != "https" && scheme != "ssh" { return .Err(SCHEME.clone()) }
+    if has_login(repository) { return .Err(LOGIN.clone()) }
+    if repository.contains("\\") { return .Err(FORM.clone()) }
+    let url = std.url.parse(repository) catch { std.Malformed { .. } => { return .Err(FORM.clone()) } }
+    // SSH reads a host that starts with `-` as an option
+    if url.host.is_empty() || decoded(url.host).starts_with("-") || url.path.len() < 2 { return .Err(FORM.clone()) }
+    let (name, inside) = halves(place, ":")
+    let version = Version { repository: url.text.clone(), name: if name.is_empty() { "HEAD" } else { decoded(name) } }
+    // Git reads each of these as something else than the name of a tag or a branch
+    if version.name.starts_with("-") || version.name.starts_with("+") || std.bytes.of_str(" ~^:?*[\\").any({ c => std.bytes.of_str(version.name).contains(c) }) { return .Err(FORM.clone()) }
+    let path = under(version.top(), decoded(inside))
+    if strays(path) is .Some(where) { return .Err("its path $where") }
+    .Ok(Shared { version, path: from_top(path) })
+}
+
+pub fn Shared.address(s: Shared) -> str { "${s.version.top()}${s.path}" }
+
+/// Where the addresses of all its files start
+pub fn Version.top(v: Version) -> str { "git+${v.repository}#${escaped(v.name)}:" }
+
+pub fn Version.is_id(v: Version) -> bool { (v.name.len() == 40 || v.name.len() == 64) && std.enc.is_lower_hex(v.name) }
+
+/// The tag or branch, as the address has it, or `HEAD`. Empty for the ID of a commit.
+pub fn Version.follows(v: Version) -> str { if v.is_id() { "" } else { escaped(v.name) } }
+
+/// The exact version of the commit that has a path, or nothing for a path on this disk
+pub fn commit_of(path: str) -> Option<Version> {
+    let (top, _) = cut(path)?
+    let (repository, name) = halves(top[4..top.len() - 1].clone(), "#")
+    .Some(Version { repository, name: decoded(name) })
+}
+
+/// A path in a commit without that start, as in `Shared`
+pub fn from_top(path: str) -> str { if cut(path) is .Some((_, rest)) { rest } else { path.clone() } }
+
+priv fn cut(path: str) -> Option<(str, str)> {
+    if !path.starts_with("git+") { return .None }
+    let (repository, rest) = halves(path, "#")
+    let (ref, _) = halves(rest, ":")
+    let end = repository.len() + ref.len() + 2
+    if end > path.len() { .None } else { .Some((path[0..end].clone(), path[end..path.len()].clone())) }
+}
+
+/// Where a path in a commit leads if that is out of it, as the end of a sentence, or nothing
+pub fn strays(path: str) -> Option<str> {
+    let (_, inside) = cut(path)?
+    if inside.starts_with("/") || inside == ".." || inside.starts_with("../") { .Some("does not lead to a file inside the repository") } else { .None }
+}
+
+/// What is before and behind the first `mark`, or the text and nothing
+pub fn halves(text: str, mark: str) -> (str, str) {
+    let at = text.find(mark) catch { NotFound { .. } => { return (text.clone(), "") } }
+    (text[0..at].clone(), text[at + mark.len()..text.len()].clone())
+}
+
+/// Some marks mean nothing in these addresses, and people recognize a name such as `schemas@1.2.0` by them.
+priv fn escaped(name: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, name)
+    for (code, mark) in [("%2F", "/"), ("%40", "@"), ("%2B", "+"), ("%2C", ","), ("%3D", "=")] { out = out.replace(code, mark) }
+    out
+}
+
+/// Whether an address of Git holds a login, whatever its form is. What is behind one is the host. A URL parser ends the
+/// host at a `\` or a `/` before it looks for the login
+pub fn has_login(repository: str) -> bool {
+    let (scheme, rest) = halves(repository, "://")
+    // Without a scheme, SSH gets it, as `git@host:team/orders.git`
+    let ssh = rest.is_empty() || std.text.ascii_lower_str(scheme) == "ssh"
+    let at = std.text.rfind(if rest.is_empty() { scheme } else { rest }, "@") catch { NotFound { .. } => { return false } }
+    !(ssh && is_user(if rest.is_empty() { scheme } else { rest }[0..at].clone()))
+}
+
+/// Whether a text is only the name of a user, which is no secret in an SSH address. Behind each of these marks, a
+/// password can start or go on
+priv fn is_user(text: str) -> bool {
+    let whole = decoded(text)
+    !["@", ":", "/", "?", "#"].any({ mark => whole.contains(mark) })
+}
+
+/// An address that must not be used, without all that can be a login in it. That is a query, and everything up to the
+/// last `@`, because a password can hold the marks that end a host
+priv fn without_login(text: str) -> str {
+    let small = std.text.ascii_lower_str(text)
+    let from: u64 = if small.starts_with("git+https://") { 12 } else if small.starts_with("git+ssh://") { 10 } else { 4 }
+    if from == 10 && (try text.find_from("@", from)) is .Ok(at) && is_user(text[from..at].clone()) { from = at + 1 }
+    let behind = from
+    for mark in ["@", "%40"] { if (try std.text.rfind(text, mark)) is .Ok(at) { behind = std.num.max(behind, at + mark.len()) } }
+    let query = text.find("?") catch { NotFound { .. } => text.len() }
+    "${text[0..from]}${if behind > from { "...@" } else { "" }}${text[behind..std.num.max(behind, query)]}${if query < text.len() { "?..." } else { "" }}"
+}

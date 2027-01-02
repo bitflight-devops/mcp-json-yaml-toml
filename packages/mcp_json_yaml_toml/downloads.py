@@ -3,30 +3,21 @@
 from __future__ import annotations
 
 import contextlib
-import threading
-import time
-from functools import lru_cache
+import ssl
 from typing import TYPE_CHECKING
+from urllib.request import getproxies
 
 import httpx
 
 from mcp_json_yaml_toml.certificates import (
     RefusedError,
-    Trust,
     UntrustedError,
-    find_refusal,
-    proxies_with_tls,
+    open_with_trust,
+    trusting_contexts,
 )
 
 if TYPE_CHECKING:
-    import ssl
-    from collections.abc import Generator
-
-# How long the certificates count that were read last. Reading them takes a tenth of a
-# second, and a schema can link to hundreds of others
-KEEP_SECONDS = 60
-# Downloads start side by side, and all of them use the same trust
-trust_lock = threading.Lock()
+    from collections.abc import Generator, Mapping
 
 
 class UntrustedCertificateError(httpx.ConnectError):
@@ -34,7 +25,9 @@ class UntrustedCertificateError(httpx.ConnectError):
 
 
 @contextlib.contextmanager
-def open_download(url: str, *, timeout: float) -> Generator[httpx.Response]:
+def open_download(
+    url: str, *, timeout: float, headers: Mapping[str, str] | None = None
+) -> Generator[httpx.Response]:
     """Request a URL and follow its redirects.
 
     Yields:
@@ -51,31 +44,46 @@ def open_download(url: str, *, timeout: float) -> Generator[httpx.Response]:
                 timeout=timeout,
                 follow_redirects=True,
                 verify=context,
-                mounts={
-                    addresses: httpx.HTTPTransport(
-                        verify=context, proxy=httpx.Proxy(proxy, ssl_context=context)
-                    )
-                    for addresses, proxy in proxies_with_tls().items()
-                },
+                mounts=proxies_with_tls(context),
             )
-            request = stack.enter_context(client).stream("GET", url)
+            request = stack.enter_context(client).stream("GET", url, headers=headers)
             try:
                 return stack.enter_context(request)
             except httpx.ConnectError as error:
-                if refusal := find_refusal(error):
-                    raise RefusedError(error.request.url.host, refusal) from error
-                raise
+                refusal = find_refusal(error)
+                if refusal is None:
+                    raise
+                raise RefusedError(error.request.url.host, refusal) from error
 
-        with trust_lock:
-            trust = shared_trust(int(time.monotonic() // KEEP_SECONDS))
         try:
-            answer = trust.open(open_with)
+            answer = open_with_trust(open_with, trusting_contexts())
         except UntrustedError as error:
             raise UntrustedCertificateError(str(error)) from error
         yield answer
 
 
-@lru_cache(maxsize=1)
-def shared_trust(period: int) -> Trust:
-    """Keep what this computer trusts for a period of time."""
-    return Trust()
+def proxies_with_tls(context: ssl.SSLContext) -> dict[str, httpx.HTTPTransport]:
+    """Connect to each proxy with an https address in the way that hosts are checked.
+
+    HTTPX checks the certificate of such a proxy with a context of its own.
+    """
+    proxies = getproxies()
+    # HTTPX then asks no proxy at all, but it does ask those that are given here
+    if "*" in [host.strip() for host in proxies.get("no", "").split(",")]:
+        return {}
+    return {
+        f"{scheme}://": httpx.HTTPTransport(
+            verify=context, proxy=httpx.Proxy(url, ssl_context=context)
+        )
+        for scheme, url in proxies.items()
+        if scheme in {"http", "https", "all"} and url.lower().startswith("https://")
+    }
+
+
+def find_refusal(error: httpx.ConnectError) -> ssl.SSLCertVerificationError | None:
+    """Find out whether a connection failed because of a certificate."""
+    cause: BaseException | None = error
+    # Not __cause__, which httpcore clears with "from None"
+    while cause is not None and not isinstance(cause, ssl.SSLCertVerificationError):
+        cause = cause.__context__
+    return cause

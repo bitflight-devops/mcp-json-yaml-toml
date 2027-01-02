@@ -14,7 +14,6 @@ from mcp_json_yaml_toml.backends.core import (
     RefusedError,
     UnusableFileError,
     outline,
-    schema_named_in,
     show_schema,
 )
 from mcp_json_yaml_toml.config import require_format_enabled
@@ -45,9 +44,6 @@ if TYPE_CHECKING:
     from mcp_json_yaml_toml.schemas.models import FoundSchemas
 
 __all__ = ["get_schema", "get_server_info", "get_structure"]
-
-# The tool gives up after 300 seconds. Measured: 6 seconds for a log of 1 GB
-DATA_SECONDS = 290
 
 OUTLINED = (
     "This is an outline. To see a part, pass its key_path. schema_file has the whole "
@@ -92,13 +88,8 @@ def get_schema(
     Raises:
         InputError: If the key path is invalid, or leads to nothing in the schema.
     """
-    deadline = time.monotonic() + DATA_SECONDS
-    try:
-        schema_named = None if schema_url else schema_named_in(path, DATA_SECONDS)
-    except CoreError as e:
-        raise InputError(str(e)) from e
-    found = schema_manager.find_schemas(path, schema_named, schema_url)
-    response = show_found_schema(path, found, key_path, page, schema_manager, deadline)
+    found = schema_manager.find_schemas(path, schema_url)
+    response = show_found_schema(path, found, key_path, page, schema_manager)
     if note := search_note(found.notes):
         response.message = f"{response.message}\n{note}"
     return response
@@ -110,7 +101,6 @@ def show_found_schema(
     key_path: str | None,
     page: int,
     schema_manager: SchemaManager,
-    deadline: float,
 ) -> SchemaResponse:
     """Show the schema that was found for a file, or say why there is not one."""
     schemas = found.schemas
@@ -125,12 +115,7 @@ def show_found_schema(
     [schema] = schemas
     try:
         schema_file = schema_manager.get_schema_path(schema)
-        shown = show_schema(
-            schema_file,
-            seconds=deadline - time.monotonic(),
-            key_path=key_path,
-            page=page,
-        )
+        shown = show_schema(schema_file, key_path=key_path, page=page)
     except RefusedError as e:
         raise InputError(str(e)) from e
     except (UnusableSchemaError, UnusableFileError) as e:
@@ -187,7 +172,6 @@ def get_structure(
     try:
         found = outline(
             path,
-            seconds=DATA_SECONDS,
             key_path=key_path,
             page=page,
             document_index=document_index,
@@ -198,7 +182,7 @@ def get_structure(
     # An outline needs no schema, so it waits for one only as long as a check after an edit
     deadline = time.monotonic() + QUICK_FETCH_SECONDS
     schemas = schema_manager.find_schemas(
-        path, found.schema_named, git_deadline=deadline
+        path, git_deadline=deadline, name_in=lambda _: found.names
     )
     notes = [*found.notes, search_note(schemas.notes)]
     return DataResponse(

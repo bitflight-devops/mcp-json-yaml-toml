@@ -1,22 +1,21 @@
 """Shared inputs for the benchmarks.
 
 The files look like what an agent reads with this server: a service configuration in
-JSON, YAML, and TOML that names its schema, a JSON Lines log, files with mistakes, and a
-file whose schema links to others. They are written once per session, so that the
-benchmarks measure only the tools.
+JSON, YAML, and TOML that names its schema, and a JSON Lines log. They are written once
+per session, so that the benchmarks measure only the tools.
 """
 
 from __future__ import annotations
 
 import json
-from copy import deepcopy
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import tomlkit
 
+from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.models import SchemaCatalog, SchemaEntry
 
 if TYPE_CHECKING:
@@ -26,6 +25,21 @@ if TYPE_CHECKING:
 SERVICE_COUNT = 200
 LOG_LINES = 2000
 SCHEMA_NAME = "services.schema.json"
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """Paths and parsed data that the benchmarks share."""
+
+    config: dict[str, Any]
+    schema: dict[str, Any]
+    log_records: list[dict[str, Any]]
+    schema_file: Path
+    json_file: Path
+    yaml_file: Path
+    toml_file: Path
+    log_file: Path
+    log_schema_file: Path
 
 
 def build_config() -> dict[str, Any]:
@@ -137,34 +151,6 @@ LOG_SCHEMA = {
 }
 
 
-# What a list of ports breaks in either form, once for each item
-FORMS_SCHEMA = {
-    "anyOf": [
-        {"properties": {"ports": {"items": {"type": "integer"}}}},
-        {"properties": {"ports": {"maxItems": 1}}, "required": ["host", "user"]},
-    ]
-}
-
-
-def build_linked_schemas() -> dict[str, dict[str, Any]]:
-    """Build a schema that links to others, which link further, by address.
-
-    Schema Store's schema for ``pyproject.toml`` has this form: one linked schema for the
-    settings of each tool, most of which a file does not use.
-    """
-    tools = [f"tool-{number}" for number in range(12)]
-    option = {"description": "What the option changes. " * 8, "$ref": "common.json"}
-    schemas: dict[str, dict[str, Any]] = {
-        "project": {"properties": {tool: {"$ref": f"{tool}.json"} for tool in tools}},
-        "common": {"type": ["boolean", "integer", "string"]},
-    }
-    for tool in tools:
-        options = {f"option-{number}": option for number in range(200)}
-        schemas[tool] = {"properties": options, "additionalProperties": False}
-    urls = {name: f"https://schemas.example.com/{name}.json" for name in schemas}
-    return {urls[name]: {"$id": urls[name], **schemas[name]} for name in schemas}
-
-
 def build_catalog() -> SchemaCatalog:
     """Build a catalog as large as Schema Store's in December 2026."""
     entries = [
@@ -184,9 +170,10 @@ def build_catalog() -> SchemaCatalog:
 
 
 def yaml_lines(value: Any, indent: int = 0) -> list[str]:
-    """Write a mapping as block YAML.
+    """Write a mapping as block YAML, without yq.
 
-    Strings are quoted as JSON, which YAML reads the same way.
+    yq runs very slowly under CPU simulation, so the setup must not call it. Strings
+    are quoted as JSON, which YAML reads the same way.
     """
     pad = " " * indent
     lines: list[str] = []
@@ -209,52 +196,42 @@ def to_yaml(value: dict[str, Any]) -> str:
 
 
 @pytest.fixture(scope="session")
-def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Path]:
+def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Workspace]:
     """Write the benchmark files, and keep schema lookups local and offline.
 
     Yields:
-        The folder of the files.
+        The paths and the parsed data of the files.
     """
     root = tmp_path_factory.mktemp("bench")
     cache_dir = root / "schema-cache"
     cache_dir.mkdir()
-
-    def write(name: str, value: dict[str, Any]) -> None:
-        (root / name).write_text(json.dumps(value, indent=2), encoding="utf-8")
+    # Download yq before any benchmark, so that no measurement includes it
+    get_yq_binary_path()
 
     config = build_config()
-    write(SCHEMA_NAME, build_schema())
-    write("services.json", {"$schema": f"./{SCHEMA_NAME}", **config})
-    (root / "services.yaml").write_text(
-        f"# yaml-language-server: $schema=./{SCHEMA_NAME}\n{to_yaml(config)}",
+    schema = build_schema()
+    records = build_log_records()
+
+    schema_file = root / SCHEMA_NAME
+    schema_file.write_text(json.dumps(schema, indent=2), encoding="utf-8")
+    log_schema_file = root / "log.schema.json"
+    log_schema_file.write_text(json.dumps(LOG_SCHEMA, indent=2), encoding="utf-8")
+
+    json_file = root / "services.json"
+    json_file.write_text(
+        json.dumps({"$schema": f"./{SCHEMA_NAME}", **config}, indent=2),
         encoding="utf-8",
     )
-    (root / "services.toml").write_text(
-        f"#:schema ./{SCHEMA_NAME}\n{tomlkit.dumps(config)}", encoding="utf-8"
+    yaml_header = f"# yaml-language-server: $schema=./{SCHEMA_NAME}\n"
+    yaml_file = root / "services.yaml"
+    yaml_file.write_text(yaml_header + to_yaml(config), encoding="utf-8")
+    toml_file = root / "services.toml"
+    toml_file.write_text(
+        f"#:schema ./{SCHEMA_NAME}\n" + tomlkit.dumps(config), encoding="utf-8"
     )
-
-    broken = deepcopy(config)
-    for service in broken["services"][::20]:
-        service["replicas"] = 0
-        service["unknown"] = True
-    write("broken.json", {"$schema": f"./{SCHEMA_NAME}", **broken})
-
-    write("forms.schema.json", FORMS_SCHEMA)
-    ports = [f"port {number}" for number in range(2000)]
-    write("forms.json", {"$schema": "./forms.schema.json", "ports": ports})
-
-    (root / "linked.toml").write_text(
-        "#:schema https://schemas.example.com/project.json\n[tool-3]\noption-7 = true\n",
-        encoding="utf-8",
-    )
-    for url, schema in build_linked_schemas().items():
-        download_path(cache_dir, url).write_text(json.dumps(schema), encoding="utf-8")
-
-    write("log.schema.json", LOG_SCHEMA)
     log_file = root / "requests.jsonl"
     log_file.write_text(
-        "".join(json.dumps(record) + "\n" for record in build_log_records()),
-        encoding="utf-8",
+        "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
     )
 
     with pytest.MonkeyPatch.context() as patch:
@@ -262,7 +239,15 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[Path]:
         patch.setattr(schema_manager, "catalog_path", cache_dir / "catalog.json")
         patch.setattr(schema_manager, "config_path", cache_dir / "schema_config.json")
         # A JSON Lines file cannot name its schema, so the log gets a saved association
-        schema_manager.add_file_association(
-            log_file, (root / "log.schema.json").as_uri()
+        schema_manager.add_file_association(log_file, log_schema_file.as_uri())
+        yield Workspace(
+            config=config,
+            schema=schema,
+            log_records=records,
+            schema_file=schema_file,
+            json_file=json_file,
+            yaml_file=yaml_file,
+            toml_file=toml_file,
+            log_file=log_file,
+            log_schema_file=log_schema_file,
         )
-        yield root

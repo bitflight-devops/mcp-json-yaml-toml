@@ -11,7 +11,6 @@ from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.server import data_schema
-from mcp_json_yaml_toml.tests.search import breaks
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOST,
     SIDE_FILE,
@@ -122,7 +121,7 @@ def test_explicit_only_when_no_pattern_fits_then_the_public_schema_counts(
     checked = validate(shop, name)
 
     assert checked["schema_info"]["source"] == "schemastore"
-    assert 'does not have "version"' in checked["schema_message"]
+    assert "'version' is a required property" in checked["schema_message"]
 
 
 def in_the_project(shop: Path, url: str) -> dict[str, Any]:
@@ -144,7 +143,7 @@ def test_explicit_only_when_somebody_names_a_schema_then_it_counts(
 
     checked = choose(shop, schema.as_uri())
 
-    assert checked["schema_message"] == breaks("string")
+    assert checked["schema_message"] == "$.id: 7 is not of type 'string'"
 
 
 def test_explicit_only_when_a_shared_catalog_has_an_entry_then_it_counts(
@@ -159,7 +158,7 @@ def test_explicit_only_when_a_shared_catalog_has_an_entry_then_it_counts(
     write(shop / SIDE_FILE, explicit_only("**", extends=[PRODUCT]))
     write(shop / NAME, '{"id": 7}')
 
-    assert validate(shop, NAME)["schema_message"] == breaks("string")
+    assert validate(shop, NAME)["schema_message"] == "$.id: 7 is not of type 'string'"
 
 
 def test_explicit_only_when_lists_are_in_several_side_files_then_they_are_joined(

@@ -1,0 +1,11 @@
+namespace jyt.json
+
+/// Whether a text is one value in JSON, which can have comments
+pub fn is_json(text: [u8]) -> bool requires text.len < jyt.tape.SIDE.to_u64() {
+    let r = Reader.new(false)
+    if text.len >= 3 && std.bytes.eq(text[0..3], BOM) { r.at = 3 }
+    let side = std.bytes.Bytes.new()
+    let rows: Vec<jyt.tape.Row> = []
+    run(text, mut r, true, mut side, mut rows) catch { Expected { .. } => { return false } }
+    !rows.is_empty()
+}

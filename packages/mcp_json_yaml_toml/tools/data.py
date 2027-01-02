@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from mcp_json_yaml_toml.errors import InputError
-from mcp_json_yaml_toml.formats.base import full_path
+from mcp_json_yaml_toml.formats.base import resolve_file_path
 from mcp_json_yaml_toml.models.responses import (
     DataResponse,
     SchemaResponse,
@@ -84,7 +84,7 @@ def data(
 
     if schema_url and data_type != "schema":
         raise InputError("schema_url needs data_type 'schema'")
-    path = full_path(file_path, must_exist=not schema_url)
+    path = resolve_file_path(file_path, must_exist=not schema_url)
     if data_type == "schema":
         return get_schema(path, schema_manager, schema_url, key_path, page)
     return get_structure(
