@@ -308,9 +308,47 @@ test "apart from the schema that a file names, its values do not decide what is 
     }
 }
 
-test "only a whole list of Git is a commit" {
+/// The ID of what is in the file with this number
+priv fn id_of(i: u64) -> str { "${ID[0..37]}${100 + i}" }
+
+/// What Git says about files with these paths, in this order
+priv fn list_of(paths: Vec<str>) -> std.bytes.Bytes {
+    let list = "$ID\0"
+    for i in 0..paths.len() { list.push(":000000 ${if paths[i].contains("sub") { "160000" } else { "100644" }} 0000000000000000000000000000000000000000 ${id_of(i)} A\0${paths[i]}\0") }
+    std.bytes.Bytes.from_vec(std.bytes.of_str(list))
+}
+
+/// As Git orders them: for it, a folder has a slash at the end of its name, and a submodule has none
+priv const ORDERED: Vec<str> = [":000000 100644 0000000000000000000000000000000000000000 0123456789012345678901234567890123456789 A", ":a", "B", "a", "a-b", "a.b", "a0", "d-b", "d.b", "d/a", "d/e-f", "d/e/f", "d/e/g/h", "d/e0", "d0", "sub", "sub-x", "sub.x", "sub0", "é"]
+
+test "each file, folder, and submodule is found wherever it stands in the list" {
+    for most in 0..=ORDERED.len() {
+        let .Some(commit) = jyt.commit.read("https://h/r.git", list_of([p.clone() for p in ORDERED[0..most]])) else { assert false; return }
+        for i in 0..ORDERED.len() {
+            let path = jyt.place.under(commit.top, ORDERED[i])
+            let is_sub = ORDERED[i].contains("sub")
+            assert commit.content(path) == (if i < most && !is_sub { .Some(id_of(i)) } else { .None })
+            assert commit.at(path) is .Closed(_) == (i < most && is_sub)
+            assert commit.at(path) is .Absent == (i >= most)
+            for near in ["$path~", "$path/x"] { assert commit.at(near) is .Absent }
+        }
+        for (folder, first) in [("d", "d/a"), ("d/e", "d/e/f"), ("d/e/g", "d/e/g/h")] {
+            let is_there = ORDERED[0..most].any({ p => p == first })
+            assert commit.at("${commit.top}$folder") is .Folder == is_there && commit.at("${commit.top}$folder") is .Absent == !is_there
+        }
+    }
+}
+
+test "the names in a folder are those of its files and submodules, and of nothing below or beside it" {
+    let .Some(commit) = jyt.commit.read("https://h/r.git", list_of(ORDERED)) else { assert false; return }
+    for (folder, expected) in [("d", "a e-f e0"), ("d/e", "f"), ("d/e/g", "h"), ("d/e/f", ""), ("gone", ""), ("", std.text.join([p.clone() for p in ORDERED if !p.contains("/")], " "))] {
+        assert std.text.join(commit.names(jyt.place.under(commit.top, folder)), " ") == expected
+    }
+}
+
+test "only a whole list in the order of Git is a commit" {
     let entry = ":000000 100644 0000000000000000000000000000000000000000 $ID A\0a.json\0"
-    for (list, whole) in [("$ID\0$entry", true), ("$ID\0", true), ("$ID\0$entry:000000 1006", false), (entry.clone(), false), ("", false), ("${ID[0..39]}\0$entry", false), ("${ID[0..39]}A\0$entry", false), ("warning: it was moved\n$ID\0$entry", false)] {
+    for (list, whole) in [("$ID\0$entry", true), ("$ID\0", true), ("$ID\0$entry:000000 1006", false), (entry.clone(), false), ("", false), ("${ID[0..39]}\0$entry", false), ("${ID[0..39]}A\0$entry", false), ("warning: it was moved\n$ID\0$entry", false), ("$ID\0$entry${entry.replace("a.json", "b.json")}", true), ("$ID\0${entry.replace("a.json", "b.json")}$entry", false), ("$ID\0$entry$entry", false), ("$ID\0${entry[0..entry.len() - 7]}", false), ("$ID\0:000000 100644 0000000 0123456 A\0$ID/$ID/a.json\0", false)] {
         assert jyt.commit.read("https://h/r.git", std.bytes.Bytes.from_vec(std.bytes.of_str(list))).is_some() == whole
     }
 }
