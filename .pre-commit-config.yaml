@@ -96,6 +96,17 @@ repos:
       - id: shellcheck
         exclude: ^scripts/apt-fast
 
+  # This also finds what `blood check` finds
+  - repo: local
+    hooks:
+      - id: blood-lint
+        name: Lint Blood with blood lint
+        entry: sh -c 'PATH="$HOME/.blood/bin:$PATH" && cd blood && exec blood lint'
+        language: system
+        files: ^blood/.*\.(blood|lock)$
+        include_deleted: true
+        pass_filenames: false
+
   - repo: local
     hooks:
       - id: private-names
@@ -120,4 +131,4 @@ default_language_version:
   python: python3
   node: 26.15.1
 
-exclude: (\.agents/skills/blood/|node_modules/|.venv/|__pycache__/|\.ruff_cache/|\.mypy_cache/|\.pytest_cache/|\.pem$|\.cer$|\.crt$|\.key$|\.lock$|mkdocs\.yml|docs/generated/)
+exclude: (\.agents/skills/blood/|node_modules/|.venv/|__pycache__/|\.ruff_cache/|\.mypy_cache/|\.pytest_cache/|\.pem$|\.cer$|\.crt$|\.key$|uv\.lock$|mkdocs\.yml|docs/generated/)
