@@ -68,7 +68,6 @@ class Trust:
                     f"({refusal.verify_message})"
                 )
                 if refusal.verify_code in way.for_another_host:
-                    # No other way, and no further CA, changes that
                     raise UntrustedError(problem) from refusal
                 if refusal.verify_code in way.outside_its_dates:
                     outside_its_dates = True
@@ -78,7 +77,7 @@ class Trust:
                         "names, or in the certificates of the operating system"
                     )
                 elif outside_its_dates:
-                    # Another way can name another fault of the same certificate
+                    # macOS can name another fault of the same certificate
                     continue
                 else:
                     options = (

@@ -27,9 +27,7 @@ OUTSIDE_ITS_DATES = frozenset({9, 10})
 class Way(NamedTuple):
     """One way to check certificates, which can refuse what the next one accepts."""
 
-    # Reads what the computer trusts, which takes time
     read: Callable[[], ssl.SSLContext]
-    # The numbers that it gives for these faults
     for_another_host: frozenset[int] = FOR_ANOTHER_HOST
     outside_its_dates: frozenset[int] = OUTSIDE_ITS_DATES
 

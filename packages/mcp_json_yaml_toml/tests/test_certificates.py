@@ -104,7 +104,6 @@ def name_places_of_the_system(
     file: Path | None = None,
     folder: Path | None = None,
 ) -> None:
-    """Replace where OpenSSL says that the system keeps its certificates."""
     places = ssl.get_default_verify_paths()._replace(
         openssl_cafile=str(file or ""), openssl_capath=str(folder or "")
     )
@@ -536,7 +535,6 @@ def test_trust_when_threads_need_it_at_once_then_all_get_the_same_context() -> N
 
 
 def contexts_of_this_system() -> list[ssl.SSLContext]:
-    """Refuse each context, so that the next one is tried."""
     contexts: list[ssl.SSLContext] = []
 
     def refuse(context: ssl.SSLContext) -> None:
@@ -586,8 +584,8 @@ def test_context_when_threads_share_it_then_each_connection_works(
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, args=[0.01]).start()
         stack.callback(server.shutdown)
-        # A change does harm only at the wrong moment of a connection. Threads that
-        # change the context all the time, and take turns often, meet that moment
+        # The fault of python/cpython#141012 shows only at one moment of a connection.
+        # Threads that change the context all the time, and take turns often, meet it
         stack.callback(sys.setswitchinterval, sys.getswitchinterval())
         sys.setswitchinterval(1e-5)
         pool = stack.enter_context(ThreadPoolExecutor(9))
@@ -718,7 +716,6 @@ def test_schema_when_only_the_system_trusts_the_ca_then_works(
     """One test for both files, because macOS loses a CA if two are added at once."""
     (tmp_path / "empty").mkdir()
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
-    # As if this Python was built for another system. The one that the helper runs is not changed
     name_places_of_the_system(monkeypatch)
     # What the CA was before its company renewed it
     save_expired_copy(ca_of_the_system, tmp_path / "expired.pem")

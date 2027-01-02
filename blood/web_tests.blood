@@ -1,5 +1,3 @@
-/// What `Web` promises, with each of its layers. The program that `Web.Helper` starts is a few lines of
-/// Python here, because the pipe to it differs between Linux, macOS, and Windows.
 namespace jyt.web
 
 priv const START: str = r#"
@@ -21,7 +19,6 @@ priv fn after(ms: i64) -> std.time.Timestamp needs { std.sys.Clock } {
     std.time.add(std.sys.Clock.wall(), std.time.millis(ms)) ?? std.sys.Clock.wall()
 }
 
-/// All answers until no address is open, as `ADDRESS: TEXT` or `ADDRESS! REASON`
 priv fn answers() -> Vec<str> needs { Web, std.sys.Clock } {
     let all: Vec<str> = []
     while Web.next(after(30_000)) is .Some(a) {
@@ -56,8 +53,7 @@ test "each address gives one answer, from a test" {
     }
 }
 
-/// Asks for three addresses with a login, and for a fourth when all are answered.
-priv fn four() -> Vec<str> needs { Web, std.sys.Clock } {
+priv fn ask_three_then_one() -> Vec<str> needs { Web, std.sys.Clock } {
     Web.ask(["http://me:secret@h/1", "http://me:secret@h/2", "http://me:secret@h/3"])
     let all = answers()
     Web.ask(["http://me:secret@h/4"])
@@ -72,9 +68,8 @@ priv fn all_say(reason: str) -> Vec<str> {
 test "a program that cannot start is the reason for each address" {
     provide { std.sys.Host } {
         provide { Web.Helper(["no-such-program"]) } {
-            let all = four()
-            // The words behind it are those of the system
-            let reason = all[0][22..all[0].len()].clone()
+            let all = ask_three_then_one()
+            let reason = all[0]["http://me:secret@h/1! ".len()..all[0].len()].clone()
             assert reason.starts_with("the program that downloads did not start: no-such-program: ") && !reason.contains("secret")
             assert all == all_say(reason)
         }
@@ -83,14 +78,14 @@ test "a program that cannot start is the reason for each address" {
 
 test "a program that ends at once is the reason for each address" {
     provide { std.sys.Host } {
-        provide { Web.Helper(python("")) } { assert four() == all_say("the program that downloads ended too early") }
+        provide { Web.Helper(python("")) } { assert ask_three_then_one() == all_say("the program that downloads ended too early") }
     }
 }
 
 test "a program that ends in an answer is the reason for what it did not give" {
     provide { std.sys.Host } {
         provide { Web.Helper(python("say(next(addresses)); write(b'2 200 ' + next(addresses) + b'\\n{')")) } {
-            let all = four()
+            let all = ask_three_then_one()
             assert all[0] == "http://me:secret@h/1: {}"
             assert all[1..4].to_vec() == all_say("the program that downloads ended too early")[1..4].to_vec()
         }
@@ -101,9 +96,8 @@ test "an answer that cannot be read is the reason for each address" {
     provide { std.sys.Host } {
         let wrong = ["hello", "x 200 http://me:secret@h/1", "2 x http://me:secret@h/1", "99999999999999999999 200 http://me:secret@h/1", "2 200 http://me:secret@h/9", "2 200", "-1 200 http://me:secret@h/1"]
         for line in wrong {
-            // It goes on after that, so only the answer itself can show the fault
             provide { Web.Helper(python("write(b'$line\\n{}')\nfor a in addresses: pass")) } {
-                assert four() == all_say("the program that downloads gave an answer that cannot be read")
+                assert ask_three_then_one() == all_say("the program that downloads gave an answer that cannot be read")
             }
         }
     }
@@ -161,11 +155,10 @@ test "the program starts with the first address and ends with the layer" {
         let idle = folder.join("idle")?
         let started = folder.join("started")?
         let pid: u64 = 0
-        provide { Web.Helper(marks(idle)) } {
+        provide { Web.Helper(outlives_its_input(idle)) } {
             Web.ask([])
             assert Web.next(after(30_000)).is_none()
-            // While this one starts and answers, the other one would have started as well
-            provide { Web.Helper(marks(started)) } {
+            provide { Web.Helper(outlives_its_input(started)) } {
                 Web.ask(["http://h/a"])
                 if Web.next(after(30_000)) is .Some(a) { if a.body is .Ok(body) { pid = std.num.parse_u64(body.to_str()?)? } }
                 assert runs(pid)
@@ -177,8 +170,7 @@ test "the program starts with the first address and ends with the layer" {
     }
 }
 
-/// Makes a file when it starts, answers with its number, and does not end when its input does.
-priv fn marks(file: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+priv fn outlives_its_input(file: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let command = python("open(sys.argv[1], 'w').close()\nfor a in addresses: say(a, b'%d' % os.getpid())\ntime.sleep(60)")
     command.push(file.clone())
     command
@@ -200,7 +192,6 @@ test "a caller that never waits gets its answer too" {
     }
 }
 
-/// Asks for two addresses and waits, in a task that is cancelled already.
 priv fn cancelled_caller_loses_nothing() -> bool needs { Web, std.sys.Clock, std.tasks.Tasks } {
     let in_time = try {
         with_timeout(std.time.millis(1)) {
@@ -229,7 +220,6 @@ test "a cancelled caller loses no answer, from a test" {
 
 test "a wait that is cancelled ends no download" {
     provide { std.sys.Host } {
-        // No answer comes before the second address, so the wait for the first one is cancelled
         provide { std.tasks.PoolTasks, Web.Helper(python("a = next(addresses); b = next(addresses); say(a); say(b)")) } {
             Web.ask(["http://h/a"])
             assert !(try { with_timeout(std.time.millis(200)) { Web.next(after(30_000)).is_some() } } catch { std.tasks.Timeout { .. } => false })

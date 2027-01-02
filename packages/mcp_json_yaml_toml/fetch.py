@@ -34,11 +34,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 SECONDS = 10.0
-# In use at once. As many can wait for another file
-MOST_CONNECTIONS = 64
+DOWNLOADS_AT_ONCE = 64
 TOO_LONG = f"no whole answer came within {SECONDS:.0f} seconds"
-# What httpx2 says of a broken answer without quoting it
-QUOTES_NOTHING = ("peer closed connection", "Server disconnected")
 
 
 class ProxySettingsError(Exception):
@@ -87,7 +84,6 @@ class Downloads:
         except httpx2.ProtocolError as error:
             problem = reason_without_quotes(error)
         except (httpx2.NetworkError, httpx2.TooManyRedirects, UntrustedError) as error:
-            # Words of the system or of certificates.py, which name no more than a host
             problem = str(error)
         except Exception:
             logging.getLogger(__name__).exception("A fault in fetch.py")
@@ -107,7 +103,7 @@ def reason_without_quotes(error: httpx2.ProtocolError) -> str:
     if isinstance(error, httpx2.LocalProtocolError):
         return "the program that downloads made a request that cannot be sent"
     reason = str(error)
-    if reason.startswith(QUOTES_NOTHING):
+    if reason.startswith(("peer closed connection", "Server disconnected")):
         return reason
     return "the server sent an answer that cannot be used"
 
@@ -118,10 +114,7 @@ def make_client(context: ssl.SSLContext) -> httpx2.Client:
     Raises:
         ProxySettingsError: If this computer names a proxy that httpx2 cannot use.
     """
-    # Only the workers limit what is in use, because a download can outlast its worker
-    limits = httpx2.Limits(
-        max_connections=None, max_keepalive_connections=MOST_CONNECTIONS
-    )
+    limits = httpx2.Limits(max_keepalive_connections=DOWNLOADS_AT_ONCE)
     try:
         return httpx2.Client(
             verify=context,
@@ -224,10 +217,9 @@ def main() -> None:
 
     start(watch)
     for number, line in enumerate(sys.stdin.buffer):
-        if number < MOST_CONNECTIONS:
+        if number < DOWNLOADS_AT_ONCE:
             start(work)
         waiting.put(line.removesuffix(b"\n").decode())
-    # Nobody waits for the answers that are still open
     os._exit(0)
 
 
