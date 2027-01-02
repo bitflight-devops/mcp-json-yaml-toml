@@ -1,6 +1,6 @@
 # Audit the description of a pull request
 
-Before you ask the maintainer for a merge, give the description to an agent that did not write it, with the instructions below, the branch, the commit before the change, and a folder for its files. Do not say which sentence you doubt. Then correct the text. If you write a sentence that is not the agent's own, let an agent that did not write it take that sentence through parts 2 and 3.
+Before you ask the maintainer for a merge, give the description to an agent that did not write it, with the instructions below, the branch, the commit before the change, and a folder for its files. Do not say which sentence you doubt. Then correct the text. If you write a sentence that is not the agent's own, let an agent that did not write it take that sentence through part 3, and also through part 2 if it is in the title or in `## Why`.
 
 ## Instructions for the agent
 
@@ -8,17 +8,18 @@ Read a writing skill first, such as `technical-writing`. An installed skill can 
 
 ### 1. Why does the change matter?
 
-Find out from the code and the evidence, and not from the description, who meets the problem, how often, and what it costs them. For a feature, find out who gains from it, and what they do without it. An issue, a report, or a measurement is evidence. An idea of the author is none.
+Find out from the code and the evidence, and not from the description, who meets the problem, how often, what it costs them, and what is different with the change. For a feature, find out who gains from it, and what they do without it. An issue, a report, or a measurement is evidence. An idea of the author is none.
 
 ### 2. Who is the text for, and do they understand it?
 
 For each section, write down who reads it and what it tells them that they need. The maintainer decides on the merge from the whole text. For a title that goes in the release, the release also prints the title and `## Why` to people who have not seen the code.
 
-Then give the title and `## Why`, and nothing else, to an agent that knows nothing of this project. In Claude Code, run this in an empty folder outside the repository: `claude -p --model haiku --setting-sources "" --strict-mcp-config --tools "" -- "QUESTIONS, TITLE, AND WHY" </dev/null`. It answers these questions, and writes "unclear" where the text does not say it:
+Then give the questions below, the title, and `## Why` to an agent that knows nothing of this project. Write them to a file, because a shell would run what stands in backticks. In Claude Code, run this in an empty folder outside the repository: `claude -p --model haiku --setting-sources "" --strict-mcp-config --tools "" < prompt.txt`. The agent writes "unclear" where the text does not say it:
 
-1. Who meets the problem?
-2. What happens to them, and what does it cost them?
-3. What is different now?
+1. What is the text about, and what is that thing for?
+2. Who meets the problem?
+3. What happens to them, and what does it cost them?
+4. What is different now?
 
 Compare the answers with part 1. The text has a fault where an answer is wrong, and where it is unclear although you found the answer.
 

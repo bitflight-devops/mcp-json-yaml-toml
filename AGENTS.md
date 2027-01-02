@@ -47,7 +47,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Text for an agent says only what the agent does not know. Test the text before you claim that it helps.
 - Do not wrap prose by hand in pull requests, commits, issues, and docs. Write each paragraph and each list item as one line.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
-- Before you write the description of a pull request, open a writing skill, such as `technical-writing`, and decide who reads each section and why the change matters to them.
+- Before you write the description of a pull request, open a writing skill, such as `technical-writing`, and decide who reads each section and why the change matters to them. A skill that is missing from your list can still be installed, so look for its `SKILL.md`.
 - Start the body of a pull request from `.github/pull_request_template.md`. The release prints its `## Why` section to people who have not seen the code. It comes from the squash commit, so finish it before the merge.
 
 ## Workflow
@@ -58,7 +58,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Run the tests with `uv run pytest`. For some of the tests, use `uv run pytest --no-cov -k <pattern>`, because a run fails below the required coverage.
 - Commit and pull request titles have the form `<type>(<scope>): <description>`, and the scope is required.
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
-- Before you ask for a merge, let an agent that did not write the description find out whether it says why the change matters, whether its readers understand it, and whether it is true. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
+- Before you ask for a merge, let an agent that did not write the description audit it. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
 - A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description found, with the writing skills that the author and the auditor used.
 - Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, `.claude/rules/yq-wrapper.md` before you change how the server runs yq, and `.claude/rules/blood.md` before you change `blood/`, the outline, or what a wheel holds.
 
@@ -71,7 +71,7 @@ Fix the mistake and add the rule here. If the rule was already here, make someth
 | No private Python names                              | `.github/scripts/check_private_names.py`, in the commit hook and CI |
 | A test uses the fakes it installs with `monkeypatch` | `fakes_must_run` in `tests/conftest.py`                             |
 | Commit and pull request titles follow the convention | The `conventional-pre-commit` hook, also in `pull-request.yml`      |
-| A change in the release says why                     | `pull-request.yml` checks its form, and the audit checks the rest   |
+| A change in the release says why                     | `pull-request.yml` checks its form, and the audit checks the text   |
 | A feature names the projects it was compared with    | `pull-request.yml` checks the links, and the audit opens them       |
 | A schema that is only implied is marked as implied   | The required field `SchemaInfo.implied`                             |
 | A breaking change starts no major release for now    | `.github/scripts/next_version.py`, with a test                      |
