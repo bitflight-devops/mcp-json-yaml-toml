@@ -36,10 +36,10 @@ An outline never compares numbers as floats, and lists a value as it stands in t
 
 ## Downloads
 
-Code that needs a file from the web asks the service `Web` in `web.blood`. `Web.Helper` starts `fetch.py` for that, because the HTTPS of Blood ignores the proxy settings. `Web.Canned` holds the files of a test. How many downloads run at once, and that another program makes them, stays behind `Web`, so that a layer in Blood can take its place.
+Code that needs a file from the web asks the service `Web` in `web.blood`. `Web.Helper` gets it from a program, whose command it is given. `fetch.py` is written to be that program, because the HTTPS of Blood ignores the proxy settings. `Web.Canned` holds the files of a test. The head of `web.blood` says what a caller has to know, and both layers keep to it. How many downloads run at once, and that another program makes them, stays behind `Web`, so that a layer in Blood can take its place.
 
 - The reason for a failed download never quotes the address, because it can hold a login.
-- `fetch.py` imports nothing that it does not need, because a check waits for its start. The rules for certificates are in `certificates.py`, which `downloads.py` uses too.
+- `fetch.py` imports nothing that it does not need, because a caller waits for its start. The rules for certificates are in `certificates.py`, which `downloads.py` uses too.
 - `web_tests.blood` tests the pipe to a program of a few lines, and `test_fetch.py` tests `fetch.py` against a server on this computer.
 
 ## Memory
