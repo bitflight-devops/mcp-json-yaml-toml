@@ -8,13 +8,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import httpx
 import pytest
 
 from mcp_json_yaml_toml.check import check_files
-from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
-from mcp_json_yaml_toml.schemas.manager import download_path
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.tests.surroundings import PUBLIC_LIST, no_web
 from mcp_json_yaml_toml.tests.test_change_check import patch
 from mcp_json_yaml_toml.tests.test_git_files import associate, catalog, entry
 from mcp_json_yaml_toml.tests.test_schema_choice import (
@@ -28,6 +27,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from mcp_json_yaml_toml.schemas.models import SearchNotes
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
 pytestmark = pytest.mark.integration
 
@@ -50,21 +50,13 @@ BROKEN = "$: {} is not of type 'string'"
 
 
 @pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+def web(web: Web, new_computer: None) -> Web:
     """Serve PUBLIC as the public list, and a schema for each entry but one."""
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        if request.url.host != "store.example" or request.url.path == "/gone.json":
-            raise httpx.ConnectError("no route to the server")
-        schema = LINKED if request.url.path == "/linked.json" else SCHEMA
-        return httpx.Response(200, content=json.dumps(schema))
-
-    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=answer)
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-    write(manager.catalog_path, catalog(*PUBLIC))
-    for user in ("check", "tools.data", "tools.schema", "tools.hook"):
-        mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
-    return manager
+    web.texts = {one["url"].removesuffix("#"): json.dumps(SCHEMA) for one in PUBLIC}
+    web.texts[PUBLIC_LIST] = catalog(*PUBLIC)
+    web.texts[f"{STORE}/linked.json"] = json.dumps(LINKED)
+    del web.texts[f"{STORE}/gone.json"]
+    return web
 
 
 @pytest.fixture
@@ -85,7 +77,7 @@ def note_about(path: str) -> str:
         f"The file {path} associated schema version.json is implied by the pattern "
         "version.json. There are 0 other possible schema it matches.\n"
         '"The version of a project", from the public list '
-        f"{SCHEMA_STORE_CATALOG_URL}: {STORE}/version.json\n"
+        f"{PUBLIC_LIST}: {STORE}/version.json\n"
         "To list, view, search for, or assign a schema: data_schema "
         f'action="find", file_path="{path}"'
     )
@@ -181,18 +173,22 @@ def test_note_when_a_list_cannot_be_read_then_the_number_is_a_minimum_and_says_w
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     address = "https://user:hunter2@team.example/catalog.json?token=hunter2"
-    data_schema("add_catalog", name="team", uri=address)
     path = write(project / "data/version.json", "{}")
+    data_schema("validate", path)
 
-    told = hook_report(path)
-    validated = data_schema("validate", path)
-    printed = check_output(path, capsys)
+    with no_web():
+        data_schema("add_catalog", name="team", uri=address)
+        told = hook_report(path)
+        validated = data_schema("validate", path)
+        printed = check_output(path, capsys)
 
-    unread = "https://...@team.example/catalog.json?...: no route to the server"
+    unread = validated["not_searched"]
+    assert re.fullmatch(
+        r"https://\.\.\.@team\.example/catalog\.json\?\.\.\.: .*refused.*", unread
+    )
     for text in (told, validated["schema_message"]):
         assert "There are at least 0 other possible schema it matches." in text
     assert f"so the file can have another schema: {unread}\n" in told
-    assert validated["not_searched"] == unread
     # No list of this computer counts for the command
     assert "There are 0 other possible schema it matches." in printed
     assert unread not in printed
@@ -200,12 +196,12 @@ def test_note_when_a_list_cannot_be_read_then_the_number_is_a_minimum_and_says_w
 
 
 def test_report_when_it_is_cut_then_still_says_what_the_schema_is_and_how_to_find_more(
-    project: Path, manager: SchemaManager
+    project: Path, web: Web
 ) -> None:
     long = entry("long", f"{STORE}/{'x' * 200}.json", "data.json")
-    write(manager.catalog_path, catalog(long | {"description": "about " * 1000}))
+    web.texts[PUBLIC_LIST] = catalog(long | {"description": "about " * 1000})
     schema = json.dumps({"additionalProperties": {"pattern": "y" * 400}})
-    write(download_path(manager.cache_dir, long["url"]), schema)
+    web.texts[long["url"]] = schema
     for n in range(9):
         data_schema("add_catalog", name=f"{n}", uri=f"https://team{n}.example/c.json")
     values = {f"k{n}": "x" * 500 for n in range(30)}
@@ -254,12 +250,13 @@ def test_report_when_only_the_note_changes_then_it_is_not_sent_again(
 
 
 def test_report_when_another_schema_gives_the_same_errors_then_it_is_told(
-    project: Path, manager: SchemaManager
+    project: Path, web: Web
 ) -> None:
     path = write(project / "data/version.json", "{}")
     first = hook_report(path)
     other = entry("v2", f"{STORE}/v2.json", "version.json")
-    write(manager.catalog_path, catalog(other))
+    web.texts |= {PUBLIC_LIST: catalog(other), other["url"]: json.dumps(SCHEMA)}
+    data_schema("refresh")
     write(Path(path), "{ }")
 
     second = hook_report(path)
@@ -269,21 +266,21 @@ def test_report_when_another_schema_gives_the_same_errors_then_it_is_told(
 
 
 def test_report_when_much_comes_before_the_errors_then_still_names_the_first_one(
-    project: Path, manager: SchemaManager, mocker: MockerFixture
+    project: Path, web: Web, mocker: MockerFixture
 ) -> None:
     long = "x" * 2000
     path = write(project / f"{'data/' * 20}linked.yaml", "b: 1\n---\na: 1\n")
     linked = entry("linked", f"{STORE}/linked.json", "linked.yaml")
-    write(manager.catalog_path, catalog(linked | {"description": long}))
+    web.texts[PUBLIC_LIST] = catalog(linked | {"description": long})
     for n in range(4):
         data_schema("add_catalog", name=f"{n}", uri=f"https://team.example/{long}/{n}")
     notes: SearchNotes = {
         "catalogs_not_trusted": {f"{n}{long}": long for n in range(4)},
         "unknown_keys": {f"{n}{long}": long for n in range(4)},
     }
-    find = manager.find_schemas
+    find = schema_manager.find_schemas
     mocker.patch.object(
-        manager,
+        schema_manager,
         "find_schemas",
         lambda *args, **options: replace(find(*args, **options), notes=notes),
     )
@@ -297,13 +294,18 @@ def test_report_when_much_comes_before_the_errors_then_still_names_the_first_one
 def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
     project: Path,
 ) -> None:
-    for name in ("a", "b"):
-        uri = f"https://team.example/file?path={name}"
-        data_schema("add_catalog", name=name, uri=uri)
     path = write(project / "data/version.json", "{}")
+    data_schema("validate", path)
 
-    for text in (hook_report(path), data_schema("validate", path)["not_searched"]):
-        assert text.count("https://team.example/file?...: no route") == 2
+    with no_web():
+        for name in ("a", "b"):
+            uri = f"https://team.example/file?path={name}"
+            data_schema("add_catalog", name=name, uri=uri)
+        texts = (hook_report(path), data_schema("validate", path)["not_searched"])
+
+    for text in texts:
+        unread = re.findall(r"https://team\.example/file\?\.\.\.: [^;\n]*refused", text)
+        assert len(unread) == 2
 
 
 @pytest.mark.e2e
@@ -396,19 +398,21 @@ def test_file_when_its_implied_schema_cannot_be_used_then_each_reader_gets_the_n
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = write(project / "gone.json", "{}")
+    data_schema("find", path)
 
-    told = hook_report(path)
-    texts = (
-        told,
-        data_schema("validate", path)["schema_message"],
-        data(path, data_type="schema")["message"],
-        check_output(path, capsys),
-    )
+    with no_web():
+        told = hook_report(path)
+        texts = (
+            told,
+            data_schema("validate", path)["schema_message"],
+            data(path, data_type="schema")["message"],
+            check_output(path, capsys),
+        )
 
     for text in texts:
         assert f"The file {path} associated schema gone is implied by" in text
         assert text.count(f"{STORE}/gone.json") == 1
-        assert "could not be used or looked up: no route to the server" in text
+        assert re.search(r"could not be used or looked up: .*refused", text)
         assert 'action="associate"' not in text
     assert told.splitlines()[-1].startswith(f"{path} was not checked. Its implied")
 

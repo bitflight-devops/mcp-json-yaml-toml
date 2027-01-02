@@ -7,14 +7,12 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
-from mcp_json_yaml_toml.schemas.manager import download_path
-from mcp_json_yaml_toml.schemas.scanning import schema_cache_dir
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.surroundings import PUBLIC_LIST, cache
 from mcp_json_yaml_toml.tests.test_git_files import (
     SIDE_FILE,
     associate,
@@ -23,7 +21,6 @@ from mcp_json_yaml_toml.tests.test_git_files import (
     extend,
     hook_report,
     id_is,
-    start_manager,
     validate,
 )
 from mcp_json_yaml_toml.tests.test_schema_choice import write
@@ -32,19 +29,12 @@ from mcp_json_yaml_toml.tools.data import data
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pytest_mock import MockerFixture
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
-    from mcp_json_yaml_toml.schemas import SchemaManager
-
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("new_computer")]
 
 NAME = "data/orders/a.json"
 BREAKS = "$.id: 7 is not of type"
-
-
-@pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
-    return start_manager(tmp_path, mocker)
 
 
 @pytest.fixture
@@ -152,15 +142,11 @@ def test_check_when_only_this_computer_has_a_schema_then_it_is_left_out_and_name
 
 @pytest.mark.parametrize("scheme", ["https", "HTTPS", "htps"])
 def test_check_when_an_address_of_this_computer_has_a_secret_then_does_not_show_it(
-    shop: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], scheme: str
+    shop: Path, web: Web, capsys: pytest.CaptureFixture[str], scheme: str
 ) -> None:
     schema = f"{scheme}://user:hunter2@c.example/s.json?token=hunter2"
-    content = catalog(entry("Mine", schema, "a.json"))
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        return_value=httpx.Response(200, text=content),
-    )
     uri = "https://user:hunter2@c.example/c.json?token=hunter2"
+    web.texts[uri] = catalog(entry("Mine", schema, "a.json"))
     data_schema("add_catalog", name="mine", uri=uri)
 
     _, told = run_check(capsys, shop)
@@ -209,10 +195,10 @@ def test_check_when_two_places_of_this_computer_fit_then_names_what_would_have_c
 
 
 def test_check_when_a_public_schema_fits_too_then_that_one_is_used(
-    shop: Path, manager: SchemaManager, capsys: pytest.CaptureFixture[str]
+    shop: Path, web: Web, capsys: pytest.CaptureFixture[str]
 ) -> None:
     public = entry("Public", address(shop, "string"), "a.json")
-    write(manager.catalog_path, catalog(public))
+    web.texts[PUBLIC_LIST] = catalog(public)
     save(shop)
 
     exit_code, told = run_check(capsys, shop)
@@ -223,12 +209,12 @@ def test_check_when_a_public_schema_fits_too_then_that_one_is_used(
     assert f"{BREAKS} 'boolean'" in validate(shop)["schema_message"]
 
 
-def break_the_settings(shop: Path, manager: SchemaManager) -> None:
+def break_the_settings(shop: Path) -> None:
     save(shop)
-    manager.config_path.write_text("{", "utf-8")
+    (cache() / "schema_config.json").write_text("{", "utf-8")
 
 
-def lose_the_added_catalog(shop: Path, _manager: SchemaManager) -> None:
+def lose_the_added_catalog(shop: Path) -> None:
     Path(add(shop)).unlink()
 
 
@@ -241,8 +227,7 @@ def lose_the_added_catalog(shop: Path, _manager: SchemaManager) -> None:
 )
 def test_check_when_this_computer_has_something_broken_then_the_output_is_the_same(
     shop: Path,
-    manager: SchemaManager,
-    damage: Callable[[Path, SchemaManager], None],
+    damage: Callable[[Path], None],
     blamed: str,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -251,7 +236,7 @@ def test_check_when_this_computer_has_something_broken_then_the_output_is_the_sa
     write(shop / bill, '{"id": 7}')
     for_others = run_check(capsys, shop, NAME, bill)
 
-    damage(shop, manager)
+    damage(shop)
 
     assert run_check(capsys, shop, NAME, bill) == for_others
     assert "2 files: 1 without a schema, 1 invalid." in for_others[1]
@@ -302,13 +287,13 @@ def test_validate_when_schemas_of_this_computer_fit_equally_then_it_names_none_a
 
 
 def test_validate_when_the_saved_settings_are_broken_then_no_schema_is_called_local(
-    shop: Path, manager: SchemaManager
+    shop: Path,
 ) -> None:
-    break_the_settings(shop, manager)
+    break_the_settings(shop)
 
     checked = validate(shop)
 
-    assert checked["schema_info"]["url"] == manager.config_path.as_uri()
+    assert checked["schema_info"]["url"] == (cache() / "schema_config.json").as_uri()
     assert "outside_the_project" not in checked
 
 
@@ -404,26 +389,9 @@ def age_is(value_type: str, address: str = PERSON) -> str:
 
 
 @pytest.fixture
-def web(mocker: MockerFixture) -> dict[str, str]:
-    """Make a web that has only these texts, by their addresses."""
-    pages: dict[str, str] = {}
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        text = pages.get(str(request.url))
-        return httpx.Response(404) if text is None else httpx.Response(200, text=text)
-
-    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=respond)
-    return pages
-
-
-@pytest.fixture
-def people(
-    shop: Path, manager: SchemaManager, web: dict[str, str], mocker: MockerFixture
-) -> Path:
+def people(shop: Path, web: Web) -> Path:
     """Make a project whose catalog gives a file a schema at a web address."""
-    mocker.patch.object(Path, "home", return_value=shop.parent / "home")
-    manager.config_path = schema_cache_dir() / "schema_config.json"
-    web[PERSON] = age_is("integer")
+    web.texts[PERSON] = age_is("integer")
     write(shop / NAME, '{"age": "eighty"}')
     associate(shop, entry("Person", PERSON, "data/orders/*"))
     return shop
@@ -476,11 +444,11 @@ def test_check_when_only_this_computer_has_a_copy_then_checks_against_the_addres
 @ON_THIS_COMPUTER
 def test_check_when_the_address_is_offline_then_names_the_copy_that_it_leaves_out(
     people: Path,
-    web: dict[str, str],
+    web: Web,
     keep_copy: Callable[[Path, str], str],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    web.clear()
+    web.texts.clear()
     copy = keep_copy(people, age_is("integer"))
 
     exit_code, told = run_check(capsys, people)
@@ -517,13 +485,13 @@ def test_validate_when_only_this_computer_has_a_copy_then_each_reply_names_it(
 @pytest.mark.parametrize("online", [True, False])
 def test_copy_when_it_is_in_a_cache_dir_then_it_counts_everywhere_and_is_named(
     people: Path,
-    web: dict[str, str],
+    web: Web,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     online: bool,
 ) -> None:
     if not online:
-        web.clear()
+        web.texts.clear()
     copy = write(people.parent / "shared/person.json", age_is("array"))
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(Path(copy).parent))
 
@@ -570,9 +538,10 @@ def test_check_when_an_added_folder_has_another_copy_then_the_cache_dir_counts(
 
 
 def test_validate_when_the_downloaded_schema_is_only_false_then_no_copy_replaces_it(
-    people: Path, manager: SchemaManager
+    people: Path, web: Web
 ) -> None:
-    write(download_path(manager.cache_dir, PERSON), "false")
+    web.texts[PERSON] = "false"
+    validate(people)
     copy_of_an_extension(people, age_is("string"))
 
     checked = validate(people)
@@ -610,13 +579,11 @@ def test_check_when_a_later_cache_dir_is_also_added_then_the_first_one_counts(
 
 
 def test_copy_when_the_download_is_damaged_then_it_counts_as_without_a_download(
-    people: Path,
-    manager: SchemaManager,
-    web: dict[str, str],
-    capsys: pytest.CaptureFixture[str],
+    people: Path, web: Web, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    web.clear()
-    write(download_path(manager.cache_dir, PERSON), '{"type": ')
+    validate(people)
+    write(web.saved_copy(PERSON), '{"type": ')
+    web.texts.clear()
     copy = copy_of_an_extension(people, age_is("array"))
 
     assert validate(people)["schema_message"] == NOT_A_LIST
@@ -652,9 +619,10 @@ def test_check_when_a_folder_for_copies_cannot_be_examined_then_it_is_ignored(
 
 
 def test_check_when_the_download_cannot_be_examined_then_it_is_not_silent(
-    people: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    people: Path, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    refuse_access(monkeypatch, download_path(manager.cache_dir, PERSON))
+    validate(people)
+    refuse_access(monkeypatch, web.saved_copy(PERSON))
 
     assert hook_report(people)
 

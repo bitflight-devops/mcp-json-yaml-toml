@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.surroundings import PUBLIC_LIST
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOST,
     SIDE_FILE,
@@ -25,7 +25,6 @@ from mcp_json_yaml_toml.tests.test_git_files import (
     in_the_call,
     in_the_file,
     start_host,
-    start_manager,
     validate,
 )
 from mcp_json_yaml_toml.tests.test_schema_choice import install_extension, write
@@ -35,9 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from pytest_mock import MockerFixture
-
-    from mcp_json_yaml_toml.schemas import SchemaManager
+    from mcp_json_yaml_toml.tests.surroundings import Web
     from mcp_json_yaml_toml.tests.test_git_files import GitHost
 
 PRODUCT = f"git+{HOST}/product.git"
@@ -51,15 +48,11 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
 
 
 @pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
+def web(web: Web, new_computer: None) -> Web:
     """Let the public list have a schema that version.json breaks."""
-    manager = start_manager(tmp_path, mocker)
-    write(manager.catalog_path, catalog(entry("version.json", PUBLIC, "version.json")))
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        return_value=httpx.Response(200, json={"required": ["version"]}),
-    )
-    return manager
+    web.texts[PUBLIC_LIST] = catalog(entry("version.json", PUBLIC, "version.json"))
+    web.texts[PUBLIC] = '{"required": ["version"]}'
+    return web
 
 
 @pytest.fixture
@@ -239,15 +232,12 @@ def test_side_file_when_patterns_have_another_form_then_it_is_refused(
 
 
 def test_explicit_only_when_a_list_is_offline_then_only_one_that_counts_is_blamed(
-    shop: Path, manager: SchemaManager, mocker: MockerFixture
+    shop: Path, web: Web
 ) -> None:
-    manager.catalog_path.unlink()
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("offline")
-    )
+    web.is_down = True
     side_file = write(shop / SIDE_FILE, explicit_only("data/**"))
     write(shop / "version.json", "{}")
-    assert "offline" in validate(shop, "version.json")["schema_message"]
+    assert PUBLIC_LIST in validate(shop, "version.json")["schema_message"]
 
     without_it = validate(shop, NAME)["schema_message"]
     edited_without_it = hook_report(shop, NAME)
@@ -259,5 +249,5 @@ def test_explicit_only_when_a_list_is_offline_then_only_one_that_counts_is_blame
     assert not edited_without_it
     for text in (with_ours, edited_with_ours):
         assert f"could not be loaded ({shop / 'ours.json'}: it is missing" in text
-        assert "offline" not in text
+        assert PUBLIC_LIST not in text
     assert reason(side_file, "data/**") in with_ours

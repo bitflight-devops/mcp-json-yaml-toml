@@ -8,21 +8,24 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 from jsonschema import Draft202012Validator
 
-from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
-from mcp_json_yaml_toml.schemas.loading import exact_glob, match_from_top
 from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.tests.surroundings import (
+    PUBLIC_LIST,
+    Refusal,
+    no_web,
+    start_again,
+)
 from mcp_json_yaml_toml.tests.test_git_files import associate, catalog, entry
 from mcp_json_yaml_toml.tests.test_schema_choice import install_extension, write
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pytest_mock import MockerFixture
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
 pytestmark = pytest.mark.integration
 
@@ -37,15 +40,10 @@ MANIFEST = "custom_components/x/manifest.json"
 
 
 @pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
-    """Use PUBLIC as the public list, and an empty cache."""
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-    write(manager.catalog_path, catalog(*PUBLIC))
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("offline")
-    )
-    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
-    return manager
+def web(web: Web, new_computer: None) -> Web:
+    """Use PUBLIC as the public list, without the schemas that it names."""
+    web.texts[PUBLIC_LIST] = catalog(*PUBLIC)
+    return web
 
 
 @pytest.fixture
@@ -88,7 +86,7 @@ def test_find_when_several_schemas_fit_a_file_then_lists_all_from_the_used_one_o
         "url": f"{STORE}/ha.json",
         "source": "schemastore",
         "implied": True,
-        "named_by": SCHEMA_STORE_CATALOG_URL,
+        "named_by": PUBLIC_LIST,
         "pattern": "**/custom_components/*/manifest.json",
         "description": "A part of Home Assistant",
     }
@@ -282,17 +280,17 @@ def test_find_when_a_folder_is_given_then_lists_the_schemas_of_its_project(
 
 
 def test_find_when_the_public_list_is_missing_then_only_a_search_of_it_says_so(
-    project: Path, manager: SchemaManager
+    project: Path, web: Web
 ) -> None:
     associate(project, entry("Own", f"{STORE}/own.json", "x.json"))
-    manager.catalog_path.unlink()
+    web.texts[PUBLIC_LIST] = Refusal(404)
 
     fitting = find(project / MANIFEST)
     listed = find(project)
     searched = find(project, "own")
 
-    assert SCHEMA_STORE_CATALOG_URL in fitting["not_searched"]
-    assert SCHEMA_STORE_CATALOG_URL in searched["not_searched"]
+    assert PUBLIC_LIST in fitting["not_searched"]
+    assert PUBLIC_LIST in searched["not_searched"]
     assert "not_searched" not in listed
 
 
@@ -359,23 +357,33 @@ def test_new_catalog_from_the_reply_when_it_is_written_then_it_fits_the_standard
     Draft202012Validator(STANDARD).validate(content)
 
 
-def test_glob_when_a_name_has_marks_then_only_that_name_fits() -> None:
-    name = Path("a*b/c?[1]!(d).json")
+def assign_as_the_reply_says(project: Path, name: str) -> None:
+    """Add a schema to the catalog of a project with the pattern of the reply."""
+    step = find(project / name)["next"]["assign_for_everyone"]
+    associate(project, entry("Own", f"{STORE}/own.json", *step["entry"]["fileMatch"]))
 
-    glob = exact_glob(name)
 
-    assert match_from_top(name, glob)
-    for other in ("axb/c?[1]!(d).json", "a*b/cx[1]!(d).json", "a*b/c?1!(d).json"):
-        assert not match_from_top(Path(other), glob)
-    assert not match_from_top(Path("a*b/c?[1]x.json"), glob)
+def test_entry_when_a_name_has_marks_then_only_that_name_fits(project: Path) -> None:
+    name = "a*b/c?[1]!(d).json"
+
+    assign_as_the_reply_says(project, name)
+
+    assert names(find(project / name)) == ["Own"]
+    for other in (
+        "axb/c?[1]!(d).json",
+        "a*b/cx[1]!(d).json",
+        "a*b/c?1!(d).json",
+        "a*b/c?[1]x.json",
+    ):
+        assert names(find(project / other)) == []
 
 
 @pytest.mark.e2e
 @pytest.mark.skipif(os.name == "nt", reason="A backslash separates folders there")
-def test_glob_when_a_name_has_a_backslash_then_it_fits() -> None:
-    name = Path("a/b\\c.json")
+def test_entry_when_a_name_has_a_backslash_then_it_fits(project: Path) -> None:
+    assign_as_the_reply_says(project, "a/b\\c.json")
 
-    assert match_from_top(name, exact_glob(name))
+    assert names(find(project / "a/b\\c.json")) == ["Own"]
 
 
 @pytest.mark.e2e
@@ -417,11 +425,11 @@ def test_find_when_no_schema_fits_then_a_step_leads_to_those_of_the_project(
 
 
 def test_search_when_many_schemas_match_then_none_is_hidden_by_those_of_others(
-    project: Path, manager: SchemaManager
+    project: Path, web: Web
 ) -> None:
     public = [f"Data {n}" for n in range(12)]
     own = [f"Row {n}" for n in range(12)]
-    write(manager.catalog_path, catalog(*(entry(n, f"{STORE}/{n}") for n in public)))
+    web.texts[PUBLIC_LIST] = catalog(*(entry(n, f"{STORE}/{n}") for n in public))
     associate(project, *(entry(n, f"{STORE}/{n}", "data/*.csv") for n in own))
 
     found = find(project, "data")
@@ -473,7 +481,8 @@ def test_find_when_an_entry_would_not_count_then_says_what_keeps_it_from_that(
     own_catalog = Path(step["add_to_schemas_in"])
     entries = json.loads(own_catalog.read_text(encoding="utf-8"))["schemas"]
     write(own_catalog, catalog(*entries, step["entry"] | {"url": f"{STORE}/own.json"}))
-    result = data_schema("validate", str(project / MANIFEST))
+    with no_web():
+        result = data_schema("validate", str(project / MANIFEST))
     assert result.get("schema_info", {}).get("source") == source
 
 
@@ -616,17 +625,16 @@ def test_associate_when_the_schema_is_in_an_added_folder_then_its_name_works(
     ],
 )
 def test_added_catalog_when_its_address_has_a_secret_then_replies_do_not_show_it(
-    project: Path, manager: SchemaManager, address: str, shown: str
+    project: Path, web: Web, address: str, shown: str
 ) -> None:
     added = catalog(entry("Added", f"{STORE}/added.json", "manifest.json"))
-    saved = manager.catalog_cache_path(address)
     data_schema("add_catalog", name="added", uri=address)
-    write(saved, added)
 
+    missed = find(project / MANIFEST)
+    web.texts[address] = added
+    start_again()
     found = find(project / MANIFEST)
     checked = data_schema("validate", str(project / MANIFEST))
-    saved.unlink()
-    missed = find(project / MANIFEST)
 
     assert found["schemas"][0]["named_by"] == shown
     assert shown in missed["not_searched"]
@@ -634,22 +642,31 @@ def test_added_catalog_when_its_address_has_a_secret_then_replies_do_not_show_it
 
 
 def test_added_catalogs_when_only_their_query_differs_then_each_one_counts(
-    project: Path, manager: SchemaManager
+    project: Path, web: Web
 ) -> None:
-    copies = []
-    for team in ("orders", "billing"):
-        address = f"https://c.example/c.json?team={team}"
-        data_schema("add_catalog", name=team, uri=address)
-        own = catalog(entry(team, f"{STORE}/{team}.json", "x.json"))
-        copies.append(Path(write(manager.catalog_cache_path(address), own)))
+    orders, billing = (
+        {
+            f"https://c.example/c.json?team={team}": catalog(
+                entry(team, f"{STORE}/{team}.json", "x.json")
+            )
+        }
+        for team in ("orders", "billing")
+    )
+    web.texts |= orders | billing
+    data_schema("add_catalog", name="orders", uri=next(iter(orders)))
+    find(project)
 
+    with no_web():
+        data_schema("add_catalog", name="billing", uri=next(iter(billing)))
+        one = find(project)
+    start_again()
     both = find(project)
-    copies[0].unlink()
-    one = find(project)
 
     assert names(both) == ["orders", "billing"]
-    assert names(one) == ["billing"]
-    assert one["not_searched"] == "https://c.example/c.json?...: offline"
+    assert names(one) == ["orders"]
+    assert re.fullmatch(
+        r"https://c\.example/c\.json\?\.\.\.: .*refused.*", one["not_searched"]
+    )
 
 
 def test_associate_when_a_name_is_unknown_then_names_what_was_not_searched(

@@ -11,22 +11,23 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 
 from mcp_json_yaml_toml.refresh import refresh_schemas
+from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import git_files
-from mcp_json_yaml_toml.schemas.config_file import IN_USE_SECONDS
-from mcp_json_yaml_toml.schemas.git_files import GitFiles
-from mcp_json_yaml_toml.schemas.manager import ADDRESS, download_path
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.surroundings import (
+    PUBLIC_LIST,
+    Refusal,
+    cache,
+    start_again,
+)
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_git_files import (
     HOLD,
@@ -42,18 +43,15 @@ from mcp_json_yaml_toml.tests.test_git_files import (
     in_the_call,
     in_the_file,
     start_host,
-    start_manager,
     validate,
 )
 from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
 
-    from pytest_mock import MockerFixture
-
-    from mcp_json_yaml_toml.schemas import SchemaManager
     from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
 pytestmark = pytest.mark.integration
 
@@ -73,42 +71,15 @@ WAY_OUT = (
 )
 
 
-@dataclass
-class Web:
-    """What the web has at each address, what delays an answer, and what was asked."""
-
-    texts: dict[str, str] = field(default_factory=dict)
-    first: dict[str, Callable[[], object]] = field(default_factory=dict)
-    asked: list[str] = field(default_factory=list)
-
-    def answer(self, request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        self.asked.append(url)
-        text = self.texts.get(url)
-        if url in self.first:
-            self.first[url]()
-        return httpx.Response(404 if text is None else 200, text=text or "")
-
-
-@pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
-    manager = start_manager(tmp_path, mocker)
-    # The second one gets the schemas that another schema links to
-    for user in ("refresh", "services.schema_validation"):
-        mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
-    return manager
-
-
 @pytest.fixture(autouse=True)
 def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
     return start_host(tmp_path, monkeypatch)
 
 
 @pytest.fixture(autouse=True)
-def web(mocker: MockerFixture) -> Web:
-    """Let the web have only what a test puts here."""
-    web = Web()
-    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=web.answer)
+def web(web: Web, new_computer: None) -> Web:
+    """Leave out the public list, so that only what a test saves can be refreshed."""
+    web.texts[PUBLIC_LIST] = Refusal(404)
     return web
 
 
@@ -142,7 +113,7 @@ def wait_for_what_goes_on() -> None:
 
 
 def test_refresh_when_a_schema_changed_then_the_next_check_uses_the_new_one(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     web.texts[ORDER] = id_is("string")
     in_the_file(shop, ORDER)
@@ -155,7 +126,7 @@ def test_refresh_when_a_schema_changed_then_the_next_check_uses_the_new_one(
     assert reply == {
         "success": True,
         "action": "refresh",
-        "new": {ORDER: str(download_path(manager.cache_dir, ORDER))},
+        "new": {ORDER: str(web.saved_copy(ORDER))},
         "unchanged": 0,
     }
     assert validate(shop)["schema_message"] == breaks("boolean")
@@ -236,14 +207,14 @@ def test_refresh_when_nothing_changed_then_new_is_empty(shop: Path, web: Web) ->
 
 
 def test_refresh_when_one_address_fails_then_its_copy_stays_and_the_others_are_new(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
     in_the_file(shop, RETURN)
     in_the_file(shop, ORDER)
     del web.texts[ORDER]
     web.texts[RETURN] = id_is("boolean")
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
 
     reply = refresh()
 
@@ -315,7 +286,7 @@ def test_refresh_when_the_answer_is_a_boolean_then_it_is_a_new_schema(
 
 
 def test_check_when_a_later_download_is_certainly_no_schema_then_the_saved_one_counts(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     linked = "https://schemas.example.com/id.json"
     web.texts |= {
@@ -325,7 +296,7 @@ def test_check_when_a_later_download_is_certainly_no_schema_then_the_saved_one_c
     in_the_file(shop, ORDER)
     for address in (ORDER, linked):
         web.texts[address] = '"Service unavailable"'
-        os.utime(download_path(manager.cache_dir, address), (0, 0))
+        os.utime(web.saved_copy(address), (0, 0))
     web.asked.clear()
 
     result = validate(shop)
@@ -335,17 +306,18 @@ def test_check_when_a_later_download_is_certainly_no_schema_then_the_saved_one_c
 
 
 def test_refresh_when_a_saved_copy_is_damaged_then_it_is_replaced(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     web.texts[ORDER] = id_is("string")
     in_the_file(shop, ORDER)
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
     saved.write_text('{"prop', "utf-8")
 
     reply = refresh()
 
     assert list(reply["new"]) == [ORDER]
-    assert json.loads(saved.read_text("utf-8")) == json.loads(web.texts[ORDER])
+    web.is_down = True
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 @pytest.mark.parametrize(
@@ -376,7 +348,7 @@ def test_refresh_when_an_address_holds_a_token_then_the_reply_hides_it(
 
 
 def test_refresh_when_only_the_hidden_part_differs_then_each_address_is_named(
-    web: Web, manager: SchemaManager
+    web: Web,
 ) -> None:
     addresses = [f"https://c.example/c.json?team={team}" for team in ("a", "b")]
     for address in addresses:
@@ -386,9 +358,10 @@ def test_refresh_when_only_the_hidden_part_differs_then_each_address_is_named(
 
     reply = refresh()
 
-    for address in addresses:
-        saved = download_path(manager.cache_dir, address)
-        assert str(saved) in reply["new"]["https://c.example/c.json?..."]
+    copies = reply["new"]["https://c.example/c.json?..."].split("; ")
+    assert len(set(copies)) == len(addresses)
+    for copy in copies:
+        assert ORDER in Path(copy).read_text("utf-8")
     assert reply["unchanged"] == 0
 
 
@@ -413,31 +386,32 @@ def test_refresh_when_this_computer_cannot_save_then_nothing_is_called_new(
 
 
 def test_refresh_when_it_ends_then_the_saved_settings_are_the_same(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     web.texts[CATALOG] = catalog()
     add_catalog()
     data_schema("associate", str(shop / NAME), schema_url=ORDER)
     data_schema("add_dir", path=str(shop))
     data_schema("scan", search_paths=[str(shop.parent)])
-    settings = manager.config_path.read_bytes()
+    settings_file = cache() / "schema_config.json"
+    settings = settings_file.read_bytes()
     web.asked.clear()
 
     reply = refresh()
 
     assert reply == {"success": True, "action": "refresh", "new": {}, "unchanged": 1}
     assert web.asked == [CATALOG]
-    assert manager.config_path.read_bytes() == settings
+    assert settings_file.read_bytes() == settings
 
 
-@pytest.mark.parametrize("endings", [[".json"], [".json", ADDRESS]])
+@pytest.mark.parametrize("endings", [[".json"], [".json", ".url"]])
 def test_refresh_when_the_copy_of_a_dead_address_was_deleted_then_it_is_not_asked(
-    shop: Path, web: Web, manager: SchemaManager, endings: list[str]
+    shop: Path, web: Web, endings: list[str]
 ) -> None:
     web.texts[ORDER] = id_is("string")
     in_the_file(shop, ORDER)
     del web.texts[ORDER]
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
     assert str(saved) in refresh()["not_fetched"][ORDER]
     web.asked.clear()
 
@@ -450,13 +424,13 @@ def test_refresh_when_the_copy_of_a_dead_address_was_deleted_then_it_is_not_aske
 
 
 def test_refresh_when_a_copy_is_deleted_during_the_request_then_its_address_stays_away(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     web.texts[ORDER] = id_is("string")
     in_the_file(shop, ORDER)
     web.texts[ORDER] = id_is("boolean")
-    saved = download_path(manager.cache_dir, ORDER)
-    holder = saved.with_suffix(ADDRESS)
+    saved = web.saved_copy(ORDER)
+    holder = saved.with_suffix(".url")
 
     def delete_both() -> None:
         saved.unlink()
@@ -470,15 +444,15 @@ def test_refresh_when_a_copy_is_deleted_during_the_request_then_its_address_stay
     assert not saved.exists()
 
 
-@pytest.mark.parametrize("ending", [".json", ADDRESS])
+@pytest.mark.parametrize("ending", [".json", ".url"])
 def test_refresh_when_a_saved_file_cannot_be_read_then_it_is_named_and_others_are_new(
-    shop: Path, web: Web, manager: SchemaManager, ending: str
+    shop: Path, web: Web, ending: str
 ) -> None:
     web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
     in_the_file(shop, ORDER)
     in_the_file(shop, RETURN)
     web.texts[ORDER] = id_is("boolean")
-    unreadable = download_path(manager.cache_dir, RETURN).with_suffix(ending)
+    unreadable = web.saved_copy(RETURN).with_suffix(ending)
     unreadable.unlink()
     unreadable.mkdir()
 
@@ -489,13 +463,13 @@ def test_refresh_when_a_saved_file_cannot_be_read_then_it_is_named_and_others_ar
 
 
 def test_refresh_when_a_saved_address_is_damaged_then_it_is_named_and_others_are_new(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
     in_the_file(shop, ORDER)
     in_the_file(shop, RETURN)
     web.texts[ORDER] = id_is("boolean")
-    damaged = download_path(manager.cache_dir, RETURN).with_suffix(ADDRESS)
+    damaged = web.saved_copy(RETURN).with_suffix(".url")
     damaged.write_bytes(b"\xff\xfe\x00")
 
     reply = refresh()
@@ -506,15 +480,17 @@ def test_refresh_when_a_saved_address_is_damaged_then_it_is_named_and_others_are
 
 @pytest.mark.parametrize("mark", ["\0", "%00"])
 def test_refresh_when_a_saved_git_address_is_damaged_then_it_is_named_and_others_are_new(
-    host: GitHost, shop: Path, web: Web, manager: SchemaManager, mark: str
+    host: GitHost, shop: Path, web: Web, mark: str
 ) -> None:
     host.publish("orders", ORDERS, "v2")
     web.texts[ORDER] = id_is("string")
     in_the_call(shop, f"{V2}:{SCHEMA}")
     in_the_call(shop, ORDER)
+    host.rename("orders", "gone")
+    damaged = Path(refresh()["not_fetched"][V2].rpartition(" in ")[2])
+    damaged.write_text(damaged.read_text("utf-8").replace(V2, f"{V2}{mark}"), "utf-8")
+    host.rename("gone", "orders")
     web.texts[ORDER] = id_is("boolean")
-    [(damaged, pointer)] = manager.git_files.saved()
-    damaged.write_text(f"{pointer.commit} 1.0 {V2}{mark}", "utf-8")
 
     reply = refresh()
 
@@ -524,7 +500,7 @@ def test_refresh_when_a_saved_git_address_is_damaged_then_it_is_named_and_others
 
 
 def test_download_when_it_ends_halfway_then_no_schema_is_saved_without_its_address(
-    shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    shop: Path, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     web.texts[ORDER] = id_is("string")
     to_disk = os.fsync
@@ -542,16 +518,12 @@ def test_download_when_it_ends_halfway_then_no_schema_is_saved_without_its_addre
 
     assert result["schema_message"] == breaks("string")
     assert len(written) == 2
-    saved = download_path(manager.cache_dir, ORDER)
-    assert saved.with_suffix(ADDRESS).exists()
-    assert not saved.exists()
+    assert [file.suffix for file in cache().glob("order-*")] == [".url"]
 
 
 @pytest.mark.e2e
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no such permissions")
-def test_address_when_it_is_saved_then_only_its_owner_can_read_it(
-    web: Web, manager: SchemaManager
-) -> None:
+def test_address_when_it_is_saved_then_only_its_owner_can_read_it(web: Web) -> None:
     address = f"https://c.example/c.json?token={SECRET}"
     web.texts[address] = catalog()
     umask = os.umask(0o022)
@@ -561,10 +533,10 @@ def test_address_when_it_is_saved_then_only_its_owner_can_read_it(
     finally:
         os.umask(umask)
 
-    holders = [f for f in manager.cache_dir.iterdir() if SECRET in f.read_text("utf-8")]
+    holders = [f for f in cache().iterdir() if SECRET in f.read_text("utf-8")]
 
-    saved = download_path(manager.cache_dir, address).with_suffix(ADDRESS)
-    assert sorted(holders) == sorted([manager.config_path, saved])
+    saved = web.saved_copy("https://c.example/c.json?...").with_suffix(".url")
+    assert sorted(holders) == sorted([cache() / "schema_config.json", saved])
     assert saved.stat().st_mode & 0o077 == 0
 
 
@@ -687,8 +659,9 @@ def test_refresh_when_folders_are_beside_the_saved_addresses_then_it_waits_for_n
 
     refresh()
 
-    # Windows refuses to read a folder with the error of a file that is in use
-    assert time.monotonic() - started < IN_USE_SECONDS
+    # Windows refuses to read a folder with the error of a file that is in use, and for
+    # such a file, a refresh waits 5 seconds
+    assert time.monotonic() - started < 5
 
 
 def test_refresh_when_the_network_ends_after_it_then_a_check_has_all_files_of_the_new_commit(
@@ -739,7 +712,7 @@ def test_refresh_when_a_tag_has_marks_of_an_address_then_it_is_asked_for(
 
 
 def test_refresh_when_the_commits_cannot_be_saved_then_no_temporary_folder_counts(
-    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     saved = host.publish("orders", ORDERS, "v2")
     extend(shop, V2)
@@ -748,12 +721,12 @@ def test_refresh_when_the_commits_cannot_be_saved_then_no_temporary_folder_count
     make_folder = tempfile.TemporaryDirectory
 
     def refuse_the_cache(**options: Any) -> tempfile.TemporaryDirectory[str]:
-        if str(options.get("dir", "")).startswith(str(manager.cache_dir)):
+        if str(options.get("dir", "")).startswith(str(cache())):
             raise OSError(30, "Read-only file system")
         return make_folder(**options)
 
     monkeypatch.setattr(tempfile, "TemporaryDirectory", refuse_the_cache)
-    manager.git_files = GitFiles(manager.git_files.cache)
+    start_again()
     in_the_session = validate(shop)
 
     refused = refresh()
@@ -769,11 +742,7 @@ def test_refresh_when_the_commits_cannot_be_saved_then_no_temporary_folder_count
 
 
 def test_refresh_when_a_server_is_silent_then_the_reply_comes_in_time_and_names_it(
-    host: GitHost,
-    shop: Path,
-    web: Web,
-    manager: SchemaManager,
-    monkeypatch: pytest.MonkeyPatch,
+    host: GitHost, shop: Path, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
     host.publish("orders", ORDERS, "v2")
@@ -794,7 +763,7 @@ def test_refresh_when_a_server_is_silent_then_the_reply_comes_in_time_and_names_
     for why in reply["not_fetched"].values():
         assert why.startswith("the server took too long. This one stays: ")
     # An answer after the reply is not saved, and so the next reply calls it new
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
     before = saved.read_bytes()
     answers.set()
     wait_for_what_goes_on()
@@ -802,7 +771,7 @@ def test_refresh_when_a_server_is_silent_then_the_reply_comes_in_time_and_names_
 
 
 def test_refresh_when_the_time_ended_then_the_next_one_starts_with_the_rest(
-    shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    shop: Path, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hours = {name: f"https://schemas.example.com/{name}.json" for name in "cab"}
     for ago, url in zip((3, 2, 1), hours.values(), strict=True):
@@ -810,7 +779,7 @@ def test_refresh_when_the_time_ended_then_the_next_one_starts_with_the_rest(
         in_the_call(shop, url)
         web.texts[url] = id_is("boolean")
         then = time.time() - ago * 3600
-        os.utime(download_path(manager.cache_dir, url), (then, then))
+        os.utime(web.saved_copy(url), (then, then))
     first, second, third = hours.values()
     monkeypatch.setattr("mcp_json_yaml_toml.schemas.refresh.MAX_FETCHES", 1)
 
@@ -884,11 +853,11 @@ def test_refresh_when_its_answer_is_from_before_another_one_then_the_newer_one_s
 
 
 def test_refresh_when_a_newer_answer_was_written_in_place_then_it_stays_too(
-    shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    shop: Path, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     web.texts[ORDER] = id_is("string")
     in_the_file(shop, ORDER)
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
     replace = Path.replace
 
     def refuse_a_mount(part: Path, target: Path) -> Path:
@@ -951,7 +920,7 @@ def test_refresh_when_a_release_was_taken_back_meanwhile_then_its_answer_does_no
 
 @pytest.mark.parametrize("address", [ORDER, CATALOG])
 def test_check_when_its_answer_is_from_before_a_refresh_then_the_newer_one_stays(
-    shop: Path, web: Web, manager: SchemaManager, address: str
+    shop: Path, web: Web, address: str
 ) -> None:
     web.texts |= {
         CATALOG: catalog(entry("Order", ORDER, "a.json")),
@@ -960,7 +929,7 @@ def test_check_when_its_answer_is_from_before_a_refresh_then_the_newer_one_stays
     add_catalog()
     validate(shop)
     released = {ORDER: id_is("boolean"), CATALOG: catalog()}[address]
-    os.utime(download_path(manager.cache_dir, address), (0, 0))
+    os.utime(web.saved_copy(address), (0, 0))
 
     def release_and_refresh() -> None:
         del web.first[address]
@@ -971,7 +940,7 @@ def test_check_when_its_answer_is_from_before_a_refresh_then_the_newer_one_stays
 
     validate(shop)
 
-    saved = download_path(manager.cache_dir, address)
+    saved = web.saved_copy(address)
     assert json.loads(saved.read_text("utf-8")) == json.loads(released)
 
 
@@ -1002,7 +971,7 @@ def test_refresh_when_another_one_asked_later_then_both_name_the_commit_in_use(
 
 
 def test_refresh_when_the_commit_of_a_later_request_is_damaged_then_it_does_not_count(
-    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host.publish("orders", ORDERS, "v2")
     extend(shop, V2)
@@ -1015,7 +984,7 @@ def test_refresh_when_the_commit_of_a_later_request_is_damaged_then_it_does_not_
         if not later:
             later.append(host.publish("orders", {SCHEMA: id_is("null")}, "v2"))
             refresh()
-            [(file, _)] = manager.git_files.saved()
+            [(file, _)] = schema_manager.git_files.saved()
             shutil.rmtree(git_files.git_folder(file.parent, later[0]) / "objects")
         keep_files_of(*args)
 
@@ -1028,12 +997,12 @@ def test_refresh_when_the_commit_of_a_later_request_is_damaged_then_it_does_not_
 
 
 def test_refresh_when_the_disk_is_slower_than_the_reply_then_nothing_is_saved_after_it(
-    shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    shop: Path, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     web.texts[ORDER] = id_is("string")
     in_the_file(shop, ORDER)
     web.texts[ORDER] = id_is("boolean")
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
     before = saved.read_bytes()
     replied = threading.Event()
     written = []
@@ -1074,13 +1043,13 @@ def test_refresh_when_git_is_slower_than_the_reply_then_no_commit_is_saved_after
 
 
 def test_refresh_when_an_answer_comes_just_before_the_reply_then_it_is_not_saved_after_it(
-    shop: Path, web: Web, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    shop: Path, web: Web, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for address in (RETURN, ORDER):
         web.texts[address] = id_is("string")
         in_the_file(shop, address)
         web.texts[address] = id_is("boolean")
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
     before = saved.read_bytes()
     replied = threading.Event()
     replace = Path.replace
@@ -1120,11 +1089,7 @@ def test_check_when_a_refresh_is_under_way_then_the_saved_schema_counts(
 
 
 def test_command_refresh_when_something_is_new_then_it_says_what(
-    host: GitHost,
-    shop: Path,
-    web: Web,
-    manager: SchemaManager,
-    capsys: pytest.CaptureFixture[str],
+    host: GitHost, shop: Path, web: Web, capsys: pytest.CaptureFixture[str]
 ) -> None:
     web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
     old = host.publish("orders", ORDERS, "v2")
@@ -1138,21 +1103,21 @@ def test_command_refresh_when_something_is_new_then_it_says_what(
     assert exit_codes == [0, 0]
     assert capsys.readouterr().out.splitlines() == [
         f"New: {V2}: commit {new}, before commit {old}",
-        f"New: {ORDER}: {download_path(manager.cache_dir, ORDER)}",
+        f"New: {ORDER}: {web.saved_copy(ORDER)}",
         "3 saved addresses: 2 new, 1 unchanged.",
         "3 saved addresses: 3 unchanged.",
     ]
 
 
 def test_command_refresh_when_an_address_fails_then_the_exit_code_is_1(
-    shop: Path, web: Web, manager: SchemaManager, capsys: pytest.CaptureFixture[str]
+    shop: Path, web: Web, capsys: pytest.CaptureFixture[str]
 ) -> None:
     web.texts |= {ORDER: id_is("string"), RETURN: id_is("string")}
     for address in (ORDER, RETURN):
         in_the_call(shop, address)
     del web.texts[ORDER]
     web.texts[RETURN] = id_is("boolean")
-    saved = {url: download_path(manager.cache_dir, url) for url in (ORDER, RETURN)}
+    saved = {url: web.saved_copy(url) for url in (ORDER, RETURN)}
 
     exit_code = refresh_schemas()
 
@@ -1193,41 +1158,19 @@ def test_command_refresh_when_nothing_is_saved_then_it_says_so(
     assert web.asked == []
 
 
-@pytest.fixture
-def local_web() -> Generator[dict[str, str]]:
-    """Serve texts on this computer. Their addresses begin with the one at "base"."""
-    texts: dict[str, str] = {}
-
-    class Texts(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            body = texts[self.path].encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Texts) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        texts["base"] = f"http://127.0.0.1:{server.server_port}"
-        yield texts
-        server.shutdown()
-
-
 @pytest.mark.e2e
 def test_command_refresh_when_a_server_runs_then_its_next_check_uses_the_new_schema(
-    home: Path,
-    shop: Path,
-    local_web: dict[str, str],
-    start_server: Callable[..., MCPClient],
+    home: Path, shop: Path, web: Web, start_server: Callable[..., MCPClient]
 ) -> None:
-    url = f"{local_web['base']}/größe.json"
+    url = "https://schemas.example.com/größe.json"
+    place = "https://schemas.example.com/gr%C3%B6%C3%9Fe.json"
     file = write(shop / NAME, json.dumps({"$schema": url, "id": 7}))
-    here = {"NO_PROXY": "127.0.0.1", "HOME": str(home), "USERPROFILE": str(home)}
+    here = {"HOME": str(home), "USERPROFILE": str(home)}
     server = start_server(**here)
     call = {"action": "validate", "file_path": file}
-    local_web["/gr%C3%B6%C3%9Fe.json"] = id_is("string")
+    web.texts[place] = id_is("string")
     before = server.call_tool("data_schema", call)
-    local_web["/gr%C3%B6%C3%9Fe.json"] = id_is("boolean")
+    web.texts[place] = id_is("boolean")
 
     command = [*server_command(), "refresh"]
     result = run(shop, *command, PYTHONIOENCODING="ascii", **here)
@@ -1235,7 +1178,7 @@ def test_command_refresh_when_a_server_runs_then_its_next_check_uses_the_new_sch
     assert before["schema_message"] == breaks("string")
     assert result.returncode == 0, result.stderr
     first, last = result.stdout.splitlines()
-    assert first.startswith(f"New: {local_web['base']}/gr\\xf6\\xdfe.json: ")
+    assert first.startswith("New: https://schemas.example.com/gr\\xf6\\xdfe.json: ")
     assert last == "1 saved address: 1 new."
     after = server.call_tool("data_schema", call)
     assert after["schema_message"] == breaks("boolean")
@@ -1246,14 +1189,14 @@ def test_command_refresh_when_a_server_runs_then_its_next_check_uses_the_new_sch
     os.name != "nt", reason="Only Windows refuses to replace such a file"
 )
 def test_refresh_when_a_program_has_the_saved_copy_open_then_it_waits_for_it(
-    shop: Path, web: Web, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     web.texts[ORDER] = id_is("string")
     in_the_file(shop, ORDER)
     web.texts[ORDER] = id_is("boolean")
     script = write(shop / "hold.ps1", HOLD)
     shell = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
-    saved = download_path(manager.cache_dir, ORDER)
+    saved = web.saved_copy(ORDER)
 
     with subprocess.Popen([*shell, str(saved)], stdout=subprocess.PIPE) as holder:
         assert holder.stdout

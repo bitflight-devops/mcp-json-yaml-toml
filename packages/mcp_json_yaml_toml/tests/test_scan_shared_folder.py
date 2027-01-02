@@ -4,22 +4,30 @@ from __future__ import annotations
 
 import json
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 
-from mcp_json_yaml_toml.schemas import SchemaManager
 from mcp_json_yaml_toml.server import data_schema
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pytest_mock import MockerFixture
+
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
 pytestmark = pytest.mark.integration
 
 ME, ANOTHER = 1000, 2000
 ADDRESS = "https://schemas.example.com/settings.json"
+
+
+@pytest.fixture(autouse=True)
+def web(web: Web, new_computer: None) -> Web:
+    """Let the web have a schema that the file fits."""
+    web.texts[ADDRESS] = '{"type": "object"}'
+    return web
 
 
 def scan_and_validate(
@@ -43,19 +51,12 @@ def scan_and_validate(
     shared.chmod(0o1777)
     schema.write_text(json.dumps({"$id": ADDRESS, "type": "array"}), "utf-8")
     config = tmp_path / "home" / "settings.json"
-    config.parent.mkdir()
     config.write_text(json.dumps({"$schema": ADDRESS}), "utf-8")
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        side_effect=lambda _: httpx.Response(200, json={"type": "object"}),
-    )
     mocker.patch("os.getuid", return_value=ME)
     mocker.patch(
         "mcp_json_yaml_toml.schemas.shared_folders.owner_of",
         side_effect=lambda path: ME if "mine" in path.parts else ANOTHER,
     )
-    mocker.patch.object(Path, "home", return_value=config.parent)
-    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", SchemaManager())
     starts = [str(shared / path) for path in search_paths]
     scanned = data_schema("scan", search_paths=starts)
     return scanned, data_schema("validate", str(config))
@@ -97,11 +98,9 @@ def test_scan_when_the_schema_is_mine_or_its_folder_is_named_then_it_counts(
 
 @pytest.mark.e2e
 def test_scan_when_i_own_all_of_it_then_only_the_folder_for_everyone_is_left_out(
-    tmp_path: Path, mocker: MockerFixture
+    tmp_path: Path,
 ) -> None:
     """Nothing here replaces the rights or the owners, so each system gives its own."""
-    mocker.patch.object(Path, "home", return_value=tmp_path / "home")
-    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", SchemaManager())
     shared = tmp_path / "shared"
     mine = shared / "mine" / "schemas"
     mine.mkdir(parents=True)

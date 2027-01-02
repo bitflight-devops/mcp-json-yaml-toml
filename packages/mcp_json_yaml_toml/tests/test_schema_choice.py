@@ -6,19 +6,19 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
+from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.models.responses import DataResponse
-from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.tests.surroundings import PUBLIC_LIST
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pytest_mock import MockerFixture
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
 pytestmark = pytest.mark.integration
 
@@ -47,7 +47,7 @@ def write_catalog(folder: Path, schemas: dict[str, tuple[list[str], str]]) -> Pa
 
 
 @pytest.fixture(autouse=True)
-def store(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> Path:
+def store(tmp_path: Path, web: Web, new_computer: None) -> Path:
     """Serve STORE as Schema Store, and return the folder of its schemas."""
     folder = tmp_path / "store"
     folder.mkdir()
@@ -58,20 +58,11 @@ def store(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> Path:
         "description": "Files of acme",
         "fileMatch": ["one.json", "**/data/one.json"],
     }
-    served = {
-        SCHEMA_STORE_CATALOG_URL: catalog.read_bytes(),
-        OWN_CATALOG_URL: json.dumps({"schemas": [own]}).encode(),
-        own["url"]: b"{}",
+    web.texts = {
+        PUBLIC_LIST: catalog.read_bytes(),
+        OWN_CATALOG_URL: json.dumps({"schemas": [own]}),
+        own["url"]: "{}",
     }
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        side_effect=lambda request: httpx.Response(
-            200, content=served[str(request.url)]
-        ),
-    )
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-    for tool in ("data", "schema", "hook"):
-        mocker.patch(f"mcp_json_yaml_toml.tools.{tool}.schema_manager", manager)
     return folder
 
 
@@ -101,6 +92,10 @@ def write(path: Path, content: str) -> str:
 def hook_report(path: str) -> str:
     result: dict[str, Any] = json.loads(check_changed_files("/", file_path=path))
     return result["hookSpecificOutput"]["additionalContext"] if result else ""
+
+
+def schema_info(path: str) -> dict[str, Any]:
+    return data_schema("validate", path)["schema_info"]
 
 
 def in_the_file(tmp_path: Path, schema: str) -> None:
@@ -204,7 +199,7 @@ def in_an_extension(
         (in_the_project, "project", Path(".schemas/catalog.json"), "**/data/one.json"),
         (in_an_added_file, "added", Path("added.json"), "**/data/one.json"),
         (in_an_added_list, "added", OWN_CATALOG_URL, "**/data/one.json"),
-        (in_the_store, "schemastore", SCHEMA_STORE_CATALOG_URL, "one.json"),
+        (in_the_store, "schemastore", PUBLIC_LIST, "one.json"),
         (in_an_extension, "ide", "acme.tool", "**/data/one.json"),
     ],
 )
@@ -277,7 +272,7 @@ def test_file_when_several_schemas_fit_equally_then_each_reply_lists_them_unused
     for text in (validated["schema_message"], schema["message"], hook_report(path)):
         for name in ("text", "number"):
             address = (store / f"{name}.schema.json").as_uri()
-            assert f"{name} ({address}, named by {SCHEMA_STORE_CATALOG_URL})" in text
+            assert f"{name} ({address}, named by {PUBLIC_LIST})" in text
         assert f'data_schema action="find", file_path="{path}"' in text
 
 
@@ -338,17 +333,16 @@ def test_file_when_an_added_catalog_has_several_that_fit_equally_then_lists_them
 
 
 def test_file_when_two_addresses_serve_the_same_schema_then_it_counts_once(
-    tmp_path: Path,
+    tmp_path: Path, web: Web
 ) -> None:
-    entries = [
-        {"name": host, "url": f"https://{host}/a.json", "fileMatch": ["one.json"]}
-        for host in ("json.schemastore.org", "www.schemastore.org")
-    ]
+    urls = [f"https://{host}.schemastore.org/a.json" for host in ("json", "www")]
+    web.texts |= dict.fromkeys(urls, '{"type": "object"}')
+    entries = [{"name": url, "url": url, "fileMatch": ["one.json"]} for url in urls]
     catalog = write(tmp_path / "mine.json", json.dumps({"schemas": entries}))
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-    manager.add_custom_catalog("mine", catalog)
+    data_schema("add_catalog", name="mine", uri=catalog)
+    path = write(tmp_path / "one.json", "{}")
 
-    assert len(manager.find_schemas(tmp_path / "one.json").schemas) == 1
+    assert data_schema("validate", path)["schema_check"] == "valid"
 
 
 def write_project_catalog(project: Path, pattern: str, schema: str) -> None:
@@ -357,22 +351,19 @@ def write_project_catalog(project: Path, pattern: str, schema: str) -> None:
 
 
 def test_file_when_two_projects_hold_it_then_the_closest_catalog_wins(
-    tmp_path: Path,
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     inner = tmp_path / "outer" / "inner"
     write_project_catalog(inner.parent, "**/*.yaml", "outer.json")
     write_project_catalog(inner, "app.yaml", "inner.json")
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    app, other = (write(inner / name, "v: 1\n") for name in ("app.yaml", "other.yaml"))
 
-    def schemas(path: Path) -> list[str]:
-        return [Path(schema.url).name for schema in manager.find_schemas(path).schemas]
-
-    assert schemas(inner / "app.yaml") == ["inner.json"]
-    assert schemas(inner / "other.yaml") == ["outer.json"]
+    assert Path(schema_info(app)["url"]).name == "inner.json"
+    assert Path(schema_info(other)["url"]).name == "outer.json"
     (inner / ".git").mkdir()
-    assert schemas(inner / "other.yaml") == ["outer.json"]
-    for_everyone = manager.find_schemas(inner / "other.yaml", for_everyone=True)
-    assert for_everyone.schemas == []
+    assert Path(schema_info(other)["url"]).name == "outer.json"
+    check_files([other])
+    assert "1 file: 1 without a schema." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -399,9 +390,9 @@ def test_project_association_when_a_pattern_names_a_path_then_it_starts_at_the_t
 ) -> None:
     project = tmp_path / "project"
     write_project_catalog(project, pattern, "mine.json")
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
+    path = write(project / file, "v: 1\n")
 
-    assert bool(manager.find_schemas(project / file).schemas) is applies
+    assert ("schema_info" in data_schema("validate", path)) is applies
 
 
 def test_file_when_it_or_the_user_names_other_schemas_then_the_project_is_between(
@@ -410,17 +401,16 @@ def test_file_when_it_or_the_user_names_other_schemas_then_the_project_is_betwee
     write_project_catalog(tmp_path, "*.yaml", "in-project.json")
     folder = tmp_path / "mine"
     folder.mkdir()
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
     added = write_catalog(folder, {"added": (["*.yaml"], "integer")})
-    manager.add_custom_catalog("mine", str(added))
+    data_schema("add_catalog", name="mine", uri=str(added))
     plain = write(tmp_path / "plain.yaml", "v: 1\n")
     named = write(
         tmp_path / "named.yaml", "# yaml-language-server: $schema=named.json\nv: 1\n"
     )
 
     in_project = (tmp_path / ".schemas/in-project.json").as_uri()
-    assert manager.find_schemas(Path(plain)).schemas[0].url == in_project
-    assert manager.find_schemas(Path(named)).schemas[0].url == "named.json"
+    assert schema_info(plain)["url"] == in_project
+    assert schema_info(named)["url"] == "named.json"
 
 
 def test_file_when_the_project_catalog_has_comments_then_its_schema_is_found(
@@ -429,11 +419,8 @@ def test_file_when_the_project_catalog_has_comments_then_its_schema_is_found(
     entry = '{"name": "mine", "url": "mine.json", "fileMatch": ["one.json"]}'
     text = f'{{\n  // Our own files\n  "schemas": [{entry}],\n}}'
     write(tmp_path / ".schemas" / "catalog.json", text)
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
 
-    [schema] = manager.find_schemas(tmp_path / "one.json").schemas
-
-    assert schema.name == "mine"
+    assert schema_info(write(tmp_path / "one.json", "{}"))["name"] == "mine"
 
 
 def test_validate_when_the_project_catalog_is_broken_then_no_other_schema_is_used(
@@ -516,9 +503,8 @@ def test_file_when_a_schema_comment_is_among_the_first_lines_then_it_counts(
 ) -> None:
     comment = "# yaml-language-server: $schema=named.json\n"
     path = write(tmp_path / "a.yaml", f"{above}{comment}v: 1\n")
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
 
-    assert manager.find_schemas(Path(path)).schemas[0].url == "named.json"
+    assert schema_info(path)["url"] == "named.json"
 
 
 def test_validate_when_the_call_names_none_then_says_that_it_is_no_schema(

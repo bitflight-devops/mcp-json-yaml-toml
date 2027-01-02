@@ -6,10 +6,9 @@ import json
 import os
 from typing import TYPE_CHECKING
 
-import httpx
 import pytest
 
-from mcp_json_yaml_toml.schemas import SchemaManager
+from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas.shared_folders import owner_of
 from mcp_json_yaml_toml.server import data_schema
 
@@ -18,6 +17,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+    from mcp_json_yaml_toml.tests.surroundings import Web
+
 pytestmark = pytest.mark.integration
 
 ADMINISTRATOR, ME, ANOTHER = 0, 1000, 2000
@@ -25,21 +26,20 @@ FOR_EVERYONE = 0o1777
 ADDRESS = "https://schemas.example.com/settings.json"
 
 
-def write_shared_folder(
-    tmp_path: Path, mocker: MockerFixture, *names: str, mode: int = FOR_EVERYONE
-) -> Path:
+@pytest.fixture(autouse=True)
+def web(web: Web, new_computer: None) -> Web:
+    """Let the web have a schema that the files fit."""
+    web.texts[ADDRESS] = '{"type": "object"}'
+    return web
+
+
+def write_shared_folder(tmp_path: Path, *names: str, mode: int = FOR_EVERYONE) -> Path:
     """Write a file of mine below a folder that has a catalog.
 
     Args:
         names: The names of the folders in it: ".schemas", and ".git" for a repository.
         mode: The rights of that folder.
     """
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        side_effect=lambda _: httpx.Response(200, json={"type": "object"}),
-    )
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-    mocker.patch("mcp_json_yaml_toml.tools.schema.schema_manager", manager)
     shared = tmp_path / "shared"
     for name in names:
         (shared / name).mkdir(parents=True)
@@ -74,14 +74,14 @@ def write_with_owners(
     mocker.patch(
         "mcp_json_yaml_toml.schemas.shared_folders.owner_of", side_effect=find_owner
     )
-    return write_shared_folder(tmp_path, mocker, *owners, mode=mode)
+    return write_shared_folder(tmp_path, *owners, mode=mode)
 
 
 @pytest.mark.e2e
 def test_validate_when_i_put_the_catalog_in_a_folder_for_everyone_then_it_counts(
-    tmp_path: Path, mocker: MockerFixture
+    tmp_path: Path,
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, ".schemas")
+    app = write_shared_folder(tmp_path, ".schemas")
 
     checked = data_schema("validate", str(app))
 
@@ -91,9 +91,9 @@ def test_validate_when_i_put_the_catalog_in_a_folder_for_everyone_then_it_counts
 
 @pytest.mark.e2e
 def test_validate_when_my_catalog_is_above_my_repository_in_such_a_folder_then_it_counts(
-    tmp_path: Path, mocker: MockerFixture
+    tmp_path: Path,
 ) -> None:
-    app = write_shared_folder(tmp_path, mocker, ".schemas")
+    app = write_shared_folder(tmp_path, ".schemas")
     (app.parent / ".git").mkdir()
 
     checked = data_schema("validate", str(app))
@@ -105,21 +105,19 @@ def test_validate_when_my_catalog_is_above_my_repository_in_such_a_folder_then_i
 
 @pytest.mark.parametrize("mode", [FOR_EVERYONE, 0o3775, 0o777, 0o775, 0o755])
 def test_validate_when_another_user_put_it_above_my_repository_then_it_does_not_count(
-    tmp_path: Path, mocker: MockerFixture, mode: int
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str], mode: int
 ) -> None:
     app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER}, mode)
     (app.parent / ".git").mkdir()
 
     checked = data_schema("validate", str(app))
-    for_everyone = SchemaManager(tmp_path / "cache").find_schemas(
-        app, for_everyone=True
-    )
+    check_files([str(app)])
 
     assert checked["schema_check"] == "not checked"
     catalog = app.parents[1] / ".schemas" / "catalog.json"
     why = f"it belongs to user {ANOTHER}, and it is above the repository"
     assert checked["catalogs_not_trusted"] == {str(catalog): why}
-    assert for_everyone.notes == {}
+    assert capsys.readouterr().out == "1 file: 1 without a schema.\n"
 
 
 @pytest.mark.parametrize("owner", [ME, ADMINISTRATOR])
@@ -136,15 +134,13 @@ def test_validate_when_an_administrator_or_i_put_it_above_my_repository_then_it_
 
 
 def test_validate_when_my_home_folder_names_the_one_of_another_user_then_it_counts(
-    tmp_path: Path, mocker: MockerFixture
+    tmp_path: Path, home: Path, mocker: MockerFixture
 ) -> None:
     app = write_with_owners(tmp_path, mocker, {".schemas": ANOTHER}, 0o755)
     (app.parent / ".git").mkdir()
-    home = tmp_path / "home"
-    (home / ".schemas").mkdir(parents=True)
+    (home / ".schemas").mkdir()
     extends = {"extends": ["../../shared"]}
     (home / ".schemas" / "config.json").write_text(json.dumps(extends), "utf-8")
-    mocker.patch("mcp_json_yaml_toml.schemas.lookup.home_folder", return_value=home)
 
     checked = data_schema("validate", str(app))
 

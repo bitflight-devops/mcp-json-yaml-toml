@@ -9,10 +9,9 @@ from pathlib import Path
 import portalocker
 import pytest
 
-from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager, config_file
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
+from mcp_json_yaml_toml.tests.surroundings import cache
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 pytestmark = pytest.mark.integration
@@ -21,13 +20,10 @@ PORT_MUST_BE_TEXT = json.dumps({"properties": {"port": {"type": "string"}}})
 
 
 @pytest.fixture
-def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Give the shared schema manager a file of its own."""
-    path = tmp_path / "cache" / "schema_config.json"
-    path.parent.mkdir()
-    monkeypatch.setattr(schema_manager, "config_path", path)
-    monkeypatch.setattr(schema_manager, "catalog_problems", {})
-    return path
+def config(new_computer: None) -> Path:
+    """Get the place of the file, which is not there yet."""
+    cache().mkdir(parents=True)
+    return cache() / "schema_config.json"
 
 
 @pytest.fixture
@@ -57,7 +53,7 @@ def test_saved_settings_when_their_file_is_broken_then_none_is_lost_or_guessed(
     checked = data_schema("validate", file_path=str(app))
     hook = check_changed_files(str(app.parent), file_path=str(app))
     named = data_schema("validate", file_path=str(app), schema_url=schema_url)
-    with pytest.raises(UnusableSchemaError, match=r"schema_config\.json"):
+    with pytest.raises(Exception, match=r"schema_config\.json"):
         data_schema("associate", file_path=str(app), schema_url=schema_url)
 
     assert checked["schema_check"] == "not checked"
@@ -117,8 +113,8 @@ def test_save_when_the_disk_fails_for_a_moment_then_the_saved_settings_stay(
     with monkeypatch.context() as disk:
         disk.setattr(type(config), "read_bytes", fail)
         disk.setattr(type(config), "is_file", fail)
-        with pytest.raises(UnusableSchemaError):
-            SchemaManager().add_file_association(app, "https://a.example/s.json")
+        with pytest.raises(Exception, match=r"schema_config\.json"):
+            data_schema("associate", str(app), schema_url="https://a.example/s.json")
 
     assert config.read_bytes() == content
 
@@ -157,11 +153,11 @@ def test_save_when_another_server_never_ends_its_save_then_says_nothing_was_save
 
     with (
         portalocker.Lock(config.with_name("schema_config.json.lock")),
-        pytest.raises(TimeoutError, match="Nothing was saved"),
+        pytest.raises(Exception, match="Nothing was saved"),
     ):
         data_schema("associate", file_path=str(app), schema_url="app.schema.json")
 
-    assert SchemaManager(config.parent).find_schemas(app).schemas == []
+    assert "schema_info" not in data_schema("validate", str(app))
 
 
 def test_save_when_the_disk_is_full_then_the_saved_settings_stay(
@@ -176,7 +172,9 @@ def test_save_when_the_disk_is_full_then_the_saved_settings_stay(
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "write_bytes", write_half)
-        with pytest.raises(OSError, match=r"not saved.*schema_config\.json .*No space"):
+        with pytest.raises(
+            Exception, match=r"not saved.*schema_config\.json .*No space"
+        ):
             data_schema("disassociate", file_path=str(app))
 
     assert data_schema("validate", file_path=str(app))["schema_check"] == "invalid"

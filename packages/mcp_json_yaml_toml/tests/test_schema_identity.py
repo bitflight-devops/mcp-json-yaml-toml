@@ -6,21 +6,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
-import httpx
 import pytest
+from pydantic_core import to_jsonable_python
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
-from mcp_json_yaml_toml.runtime import schema_manager
-from mcp_json_yaml_toml.schemas import SchemaManager, loading
-from mcp_json_yaml_toml.schemas.manager import download_path
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
-from mcp_json_yaml_toml.server import data_schema
-from mcp_json_yaml_toml.services.get_operations import get_schema
+from mcp_json_yaml_toml.schemas import loading
+from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
-    from pytest_mock import MockerFixture
-
-    from mcp_json_yaml_toml.models.responses import SchemaResponse
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
 URL = "https://acme.example/config.schema.json"
 DOWNLOADED = {"title": "downloaded", "type": "object"}
@@ -29,17 +22,15 @@ EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
 
 
 @pytest.fixture
-def home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
-) -> Path:
-    monkeypatch.setenv("YQ_BINARY_PATH", str(get_yq_binary_path()))
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        side_effect=lambda _: httpx.Response(200, json=DOWNLOADED),
-    )
-    return tmp_path
+def home(home: Path, web: Web, new_computer: None) -> Path:
+    """Let the web have a schema at each address that a test gives to a file."""
+    for url in (
+        URL,
+        "https://acme.example/config",
+        "https://www.schemastore.org/package.json",
+    ):
+        web.texts[url] = json.dumps(DOWNLOADED)
+    return home
 
 
 def save(path: Path, content: Any) -> Path:
@@ -49,13 +40,17 @@ def save(path: Path, content: Any) -> Path:
     return path
 
 
-def reply_for(home: Path, url: str) -> SchemaResponse:
-    config = save(home / "project" / "settings.json", {"$schema": url})
-    return get_schema(config, SchemaManager())
+def reply_about(file: Path) -> dict[str, Any]:
+    """Get what an agent is told about the schema of a file."""
+    return to_jsonable_python(data(str(file), data_type="schema"))
+
+
+def reply_for(home: Path, url: str) -> dict[str, Any]:
+    return reply_about(save(home / "project" / "settings.json", {"$schema": url}))
 
 
 def schema_for(home: Path, url: str) -> Any:
-    return reply_for(home, url).schema_
+    return reply_for(home, url)["schema"]
 
 
 def test_schema_when_extension_has_file_of_same_name_then_is_not_replaced(
@@ -71,7 +66,7 @@ def test_schema_when_scan_finds_file_of_same_name_then_is_not_replaced(
 ) -> None:
     save(home / "other" / "app.schema.json", {})
     save(home / "other" / "package.json", {"name": "other"})
-    SchemaManager().scan_for_schema_dirs([home / "other"])
+    data_schema("scan", search_paths=[str(home / "other")])
 
     assert schema_for(home, "https://www.schemastore.org/package.json") == DOWNLOADED
 
@@ -101,24 +96,22 @@ def test_schema_when_several_folders_have_a_copy_then_the_last_changed_one_wins(
         os.utime(copy, (changed, changed))
         # Another file in the folder does not make the copy newer
         os.utime(folder, (100 - changed, 100 - changed))
-    manager = SchemaManager()
-    manager.add_custom_dir(folders[0])
+    data_schema("add_dir", path=str(folders[0]))
     monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folders[1]))
-    manager.scan_for_schema_dirs([home / "scanned"])
+    data_schema("scan", search_paths=[str(home / "scanned")])
 
     winners = []
     for folder in folders:
-        winners.append(reply_for(home, URL).title)
+        winners.append(reply_for(home, URL)["title"])
         (folder / "copy.json").unlink()
 
     assert winners == [str(folder) for folder in folders]
 
 
 @pytest.fixture
-def config(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(schema_manager, "cache_dir", SchemaManager().cache_dir)
+def config(home: Path) -> Path:
     (home / "added").mkdir()
-    SchemaManager().add_custom_dir(home / "added")
+    data_schema("add_dir", path=str(home / "added"))
     return save(home / "project" / "settings.json", {"$schema": URL})
 
 
@@ -194,12 +187,14 @@ def test_validate_when_another_server_has_a_copy_then_it_does_not_count(
 
 
 def test_schema_when_a_scan_found_the_cache_of_the_server_then_old_copies_expire(
-    home: Path,
+    home: Path, web: Web
 ) -> None:
-    manager = SchemaManager()
-    old = save(download_path(manager.cache_dir, URL), {**LOCAL, "$id": URL})
-    os.utime(old, (0, 0))
-    manager.scan_for_schema_dirs([home])
+    new = web.texts[URL]
+    web.texts[URL] = json.dumps({**LOCAL, "$id": URL})
+    schema_for(home, URL)
+    os.utime(web.saved_copy(URL), (0, 0))
+    web.texts[URL] = new
+    data_schema("scan", search_paths=[str(home)])
 
     assert schema_for(home, URL) == DOWNLOADED
 
@@ -219,7 +214,7 @@ def test_schema_when_only_its_name_is_given_then_finds_it_in_an_added_folder(
 ) -> None:
     folder = save(home / "schemas" / "config.schema.json", schema).parent
     if added_with == "add_dir":
-        SchemaManager().add_custom_dir(folder)
+        data_schema("add_dir", path=str(folder))
     else:
         monkeypatch.setenv("MCP_SCHEMA_CACHE_DIRS", str(folder))
 
@@ -267,7 +262,7 @@ def test_schema_when_file_names_a_path_then_starts_in_the_folder_of_the_file(
     save(home / "my app" / "my tool.json", LOCAL)
     config = save(home / "my app" / name, text.format(path))
 
-    assert get_schema(config, SchemaManager()).schema_ == LOCAL
+    assert reply_about(config)["schema"] == LOCAL
 
 
 def link(path: Path, target: Path) -> None:
@@ -299,7 +294,7 @@ def test_schema_when_the_file_is_a_link_then_starts_in_the_folder_of_the_real_fi
     real = save(home / "dotfiles" / "a.json", {"$schema": "./tool.json"})
     link(home / "a.json", real)
 
-    assert get_schema(home / "a.json", SchemaManager()).schema_ == LOCAL
+    assert reply_about(home / "a.json")["schema"] == LOCAL
 
 
 @pytest.mark.parametrize("reference", ["./my tool.json", "./my%20tool.json"])
@@ -324,10 +319,9 @@ def test_schema_when_reference_is_odd_then_does_not_crash(
 def test_schema_when_a_path_is_associated_then_uses_the_file(home: Path) -> None:
     schema = save(home / "schemas" / "tool.json", LOCAL)
     config = save(home / "project" / "a.json", {})
-    manager = SchemaManager()
-    manager.add_file_association(config, str(schema))
+    data_schema("associate", str(config), schema_url=str(schema))
 
-    assert get_schema(config, manager).schema_ == LOCAL
+    assert reply_about(config)["schema"] == LOCAL
 
 
 @pytest.mark.parametrize("place", ["./tool.json", "file", "https://a.example/t.json"])
@@ -337,12 +331,11 @@ def test_schema_when_only_a_part_is_named_then_the_whole_is_not_used(
     schema = save(home / "tool.json", LOCAL)
     url = schema.as_uri() if place == "file" else place
     config = save(home / "a.json", {"$schema": f"{url}#/$defs/port"})
-    manager = SchemaManager()
-    [found] = manager.find_schemas(config).schemas
 
-    with pytest.raises(UnusableSchemaError, match="names a part of a schema"):
-        manager.get_schema_path(found)
-    assert get_schema(config, manager).schema_ is None
+    reply = reply_about(config)
+
+    assert "names a part of a schema" in reply["message"]
+    assert reply["schema"] is None
 
 
 def test_schema_when_a_part_is_named_of_one_in_an_added_folder_then_it_is_not_used(
@@ -361,10 +354,8 @@ def test_schema_when_a_file_url_has_a_plain_hash_in_the_name_then_uses_the_file(
 ) -> None:
     schema = save(home / "c#.json", LOCAL)
     config = save(home / "a.json", {"$schema": f"file://{schema}{end}"})
-    manager = SchemaManager()
-    [found] = manager.find_schemas(config).schemas
 
-    assert manager.get_schema_path(found) == schema
+    assert reply_about(config)["schema_file"] == str(schema)
 
 
 WSL_PATH = r"\\wsl$\Ubuntu\my shop\.schemas\catalog.json"
@@ -388,11 +379,7 @@ def test_path_when_a_file_url_has_the_host_of_a_windows_share_then_the_host_stay
 def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> None:
     config = save(home / "a.json", {"$schema": "./tool.json"})
 
-    manager = SchemaManager()
-    [schema] = manager.find_schemas(config).schemas
-
-    with pytest.raises(UnusableSchemaError, match="there is no such file"):
-        manager.get_schema_path(schema)
+    assert "there is no such file" in reply_about(config)["message"]
 
 
 @pytest.mark.parametrize(
@@ -476,7 +463,7 @@ def test_schema_when_extension_has_it_by_id_then_uses_it(
 def test_schema_when_scan_finds_it_by_id_then_uses_it(home: Path) -> None:
     schema = {"$id": URL}
     save(home / "other" / "any-name.schema.json", schema)
-    SchemaManager().scan_for_schema_dirs([home / "other"])
+    data_schema("scan", search_paths=[str(home / "other")])
 
     assert schema_for(home, URL) == schema
 
@@ -495,7 +482,7 @@ def test_schema_when_editor_cached_it_then_finds_it_by_url_hash(
     """Editors name a cached schema after its URL, so it needs no matching $id."""
     schema = {"$id": "https://moved.example/v2.json"}
     cache = save(home / "cache" / name, schema).parent
-    SchemaManager().add_custom_dir(cache)
+    data_schema("add_dir", path=str(cache))
 
     assert schema_for(home, URL) == schema
 
@@ -504,9 +491,8 @@ def test_schema_when_user_folder_and_extension_differ_then_url_beats_name(
     home: Path,
 ) -> None:
     exact = {"$id": URL}
-    SchemaManager().add_custom_dir(
-        save(home / "schemas" / "config.schema.json", LOCAL).parent
-    )
+    folder = save(home / "schemas" / "config.schema.json", LOCAL).parent
+    data_schema("add_dir", path=str(folder))
     save(home / EXTENSION / "bundled.json", exact)
 
     assert schema_for(home, URL) == exact
@@ -617,11 +603,8 @@ def test_schema_when_a_file_in_an_added_folder_has_comments_then_is_used(
 
 
 def test_schema_when_the_download_has_comments_then_is_used(
-    home: Path, mocker: MockerFixture
+    home: Path, web: Web
 ) -> None:
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        side_effect=lambda _: httpx.Response(200, text=COMMENTED % URL),
-    )
+    web.texts[URL] = COMMENTED % URL
 
     assert schema_for(home, URL) == {"$id": URL, "title": "commented"}

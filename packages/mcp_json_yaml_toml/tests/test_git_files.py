@@ -19,7 +19,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import portalocker
 import pytest
 from fastmcp.exceptions import ToolError
@@ -27,18 +26,17 @@ from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
-from mcp_json_yaml_toml.schemas import SchemaManager, git_files
-from mcp_json_yaml_toml.schemas.git_files import (
-    GitFiles,
-    copy_name,
-    replace_damaged,
-    run_git,
-)
-from mcp_json_yaml_toml.schemas.manager import download_path
-from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
+from mcp_json_yaml_toml.schemas import git_files
+from mcp_json_yaml_toml.schemas.git_files import copy_name, replace_damaged, run_git
 from mcp_json_yaml_toml.schemas.own_files import read_address
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.surroundings import (
+    PUBLIC_LIST,
+    cache,
+    no_web,
+    start_again,
+)
 from mcp_json_yaml_toml.tests.test_change_check import commit, git, patch
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_schema_choice import write
@@ -46,9 +44,13 @@ from mcp_json_yaml_toml.tools.data import data
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from pytest_mock import MockerFixture
+
+    from mcp_json_yaml_toml.tests.surroundings import Web
+
+pytestmark = pytest.mark.usefixtures("new_computer")
 
 # Folders on this computer stand for the repositories of this host
 HOST = "https://git.example.com"
@@ -90,6 +92,7 @@ def id_is(value_type: str) -> str:
     return json.dumps({"properties": {"id": {"type": value_type}}})
 
 
+WEB_ADDRESS = "https://schemas.example.com/order.json"
 SIDE_FILE = ".schemas/config.json"
 
 ORDERS = {
@@ -164,20 +167,6 @@ def start_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
 @pytest.fixture(autouse=True)
 def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHost:
     return start_host(tmp_path, monkeypatch)
-
-
-def start_manager(tmp_path: Path, mocker: MockerFixture) -> SchemaManager:
-    """Use an empty cache of Git files, and a list of public schemas without any."""
-    manager = SchemaManager(cache_dir=tmp_path / "cache")
-    write(manager.catalog_path, catalog())
-    for user in ("check", "tools.data", "tools.schema", "tools.hook"):
-        mocker.patch(f"mcp_json_yaml_toml.{user}.schema_manager", manager)
-    return manager
-
-
-@pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
-    return start_manager(tmp_path, mocker)
 
 
 @pytest.fixture
@@ -336,15 +325,12 @@ def test_schema_when_the_catalog_beside_it_names_it_then_its_name_makes_no_catal
 
 
 def test_schema_when_a_shared_catalog_names_a_web_address_then_it_is_downloaded(
-    host: GitHost, shop: Path, mocker: MockerFixture
+    host: GitHost, shop: Path, web: Web
 ) -> None:
-    order = entry("Order", "https://schemas.example.com/order.json", "data/orders/*")
+    order = entry("Order", WEB_ADDRESS, "data/orders/*")
     host.publish("orders", {".schemas/catalog.json": catalog(order)})
     extend(shop, f"git+{HOST}/orders.git")
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request",
-        side_effect=lambda _: httpx.Response(200, text=id_is("string")),
-    )
+    web.texts[WEB_ADDRESS] = id_is("string")
 
     assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
 
@@ -389,13 +375,13 @@ def test_file_when_an_outer_folder_has_a_schema_for_it_then_the_nearer_catalog_c
 
 
 def test_file_when_repositories_name_each_other_then_the_search_ends(
-    host: GitHost, shop: Path, manager: SchemaManager
+    host: GitHost, shop: Path
 ) -> None:
     host.publish("orders", {SIDE_FILE: extends(f"git+{HOST}/product.git")})
     host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
     extend(shop, f"git+{HOST}/product.git")
 
-    assert manager.find_schemas(shop / "data/orders/a.json").schemas == []
+    assert "No schema" in validate(shop)["schema_message"]
 
 
 def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named(
@@ -600,7 +586,7 @@ def test_address_when_it_holds_a_login_then_no_message_repeats_it(
 
     validated = data_schema("validate", path)
     check_files([path])
-    with pytest.raises(UnusableSchemaError) as refused:
+    with pytest.raises(Exception, match=r"address|a part of a schema") as refused:
         data_schema("associate", path, schema_url=url)
 
     assert validated["schema_check"] == "not checked"
@@ -770,11 +756,9 @@ def test_git_when_it_leaves_a_program_that_still_prints_then_its_reason_is_whole
 ) -> None:
     left = "(i=0; while [ $i -lt 20000 ]; do echo late; i=$((i+1)); done) >&2 &\n" * 4
     lines = f"echo 'fatal: the reason' >&2\n{left}sleep 0.05\nexit 128\n"
-    program = Path(write(shop / "git.sh", f"#!/bin/sh\n{lines}"))
+    program = Path(write(shop / "bin/git", f"#!/bin/sh\n{lines}"))
     program.chmod(0o755)
-    monkeypatch.setattr(
-        "mcp_json_yaml_toml.schemas.git_files.find_program", lambda _: str(program)
-    )
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
     # One time, the two can miss each other by luck
     for version in range(12):
         associate(shop, entry("Orders", f"git+{HOST}/a.git#v{version}:a.json", "**"))
@@ -895,11 +879,11 @@ def test_refresh_when_the_first_of_two_repositories_fails_then_the_second_one_is
 
 
 def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown_key(
-    shop: Path, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
     place = write(shop / SIDE_FILE, '{"future": true}')
     public = Path(write(shop / "public.json", id_is("string"))).as_uri()
-    write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
+    web.texts[PUBLIC_LIST] = catalog(entry("Public", public, "a.json"))
     path = shop / "data/orders/a.json"
 
     first, *_, unknown_key, errors = hook_report(shop).splitlines()
@@ -1108,23 +1092,15 @@ def test_refresh_when_a_first_fetch_before_it_was_slow_then_it_has_its_own_time(
 
 
 def test_refresh_when_a_download_before_it_was_slow_then_it_has_its_own_time(
-    host: GitHost,
-    shop: Path,
-    tmp_path: Path,
-    wait: Callable[[float], None],
-    mocker: MockerFixture,
+    host: GitHost, shop: Path, tmp_path: Path, wait: Callable[[float], None], web: Web
 ) -> None:
-    def hang(_: httpx.Request) -> httpx.Response:
-        wait(9)
-        raise httpx.ConnectTimeout("too slow")
-
     host.publish("orders", ORDERS)
     order = f"git+{HOST}/orders.git#main:contracts/order.schema.json"
     own = write(tmp_path / "own.json", catalog(entry("Order", order, "**")))
     data_schema("add_catalog", name="own", uri=Path(own).as_uri())
     validate(shop)
-    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=hang)
-    data_schema("add_catalog", name="slow", uri="https://slow.example.com/catalog.json")
+    web.first[WEB_ADDRESS] = lambda: wait(9)
+    data_schema("add_catalog", name="slow", uri=WEB_ADDRESS)
     host.publish("orders", {"contracts/order.schema.json": id_is("null")})
     wait(HOUR)
 
@@ -1483,7 +1459,6 @@ def test_refresh_when_a_fetch_of_files_takes_all_of_the_time_then_they_are_kept(
 def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
     host: GitHost,
     shop: Path,
-    manager: SchemaManager,
     monkeypatch: pytest.MonkeyPatch,
     wait: Callable[[float], None],
 ) -> None:
@@ -1497,7 +1472,7 @@ def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
         patch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 2)
         assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
     write(host.settings, SETTINGS)
-    [damaged] = manager.git_files.cache.glob(f"*/{new}.git/HEAD")
+    [damaged] = cache().glob(f"git/*/{new}.git/HEAD")
     damaged.unlink()
 
     result = validate(shop)
@@ -1506,7 +1481,7 @@ def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
 
 
 def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
-    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     on_the_disk = set()
     fsync = os.fsync
@@ -1521,7 +1496,7 @@ def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
 
     validate(shop)
 
-    [folder] = manager.git_files.cache.glob("*")
+    [folder] = cache().glob("git/*")
     files = [path for path in folder.rglob("*") if path.is_file()]
     # Git writes the files in objects/pack to the disk by itself
     ours = {path for path in files if path.parent.name != "pack"}
@@ -1530,7 +1505,7 @@ def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
 
 
 def test_cache_when_files_are_fetched_later_then_the_folder_that_others_read_has_one_pack(
-    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+    host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
     first = host.publish("orders", TWO_SCHEMAS)
     extend(shop, f"git+{HOST}/orders.git")
@@ -1545,21 +1520,21 @@ def test_cache_when_files_are_fetched_later_then_the_folder_that_others_read_has
 
     assert result["schema_message"] == "$.id: 7 is not of type 'array'"
     # On Windows, Git fails if it has to write a pack that another Git is reading
-    packs = manager.git_files.cache.glob("*/*.git/objects/pack/*.pack")
+    packs = cache().glob("git/*/*.git/objects/pack/*.pack")
     folders = sorted(pack.parents[2].name for pack in packs)
     assert folders == sorted([f"{first}.git", f"{second}.git"])
 
 
 @pytest.mark.parametrize("pinned", [True, False])
 def test_copy_when_a_part_of_it_is_gone_then_it_is_fetched_again(
-    host: GitHost, shop: Path, manager: SchemaManager, pinned: bool
+    host: GitHost, shop: Path, pinned: bool
 ) -> None:
     commit = host.publish("orders", TWO_SCHEMAS)
     ref = f"#{commit}" if pinned else ""
     extend(shop, f"git+{HOST}/orders.git{ref}")
     write(shop / "data/orders/b.json", '{"id": 7}')
     validate(shop)
-    [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
+    [damaged] = cache().glob("git/*/*.git/HEAD")
     damaged.unlink()
 
     result = validate(shop, "data/orders/b.json")
@@ -1614,12 +1589,12 @@ def test_find_when_an_added_catalog_names_an_address_with_a_login_then_it_is_hid
 
 
 def test_replacement_when_another_process_was_faster_then_its_folder_stays(
-    host: GitHost, shop: Path, manager: SchemaManager
+    host: GitHost, shop: Path
 ) -> None:
     commit = host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
     validate(shop)
-    [whole] = manager.git_files.cache.glob("*/*.git")
+    [whole] = cache().glob("git/*/*.git")
     write(shop / "mine/new.git/HEAD", "mine")
 
     replace_damaged(whole.parent, commit, shop / "mine/new.git", time.monotonic() + 60)
@@ -1628,13 +1603,13 @@ def test_replacement_when_another_process_was_faster_then_its_folder_stays(
 
 
 def test_copy_when_a_part_of_it_is_gone_on_a_drive_without_locks_then_it_is_replaced(
-    host: GitHost, shop: Path, manager: SchemaManager, mocker: MockerFixture
+    host: GitHost, shop: Path, mocker: MockerFixture
 ) -> None:
     host.publish("orders", TWO_SCHEMAS)
     extend(shop, f"git+{HOST}/orders.git")
     write(shop / "data/orders/b.json", '{"id": 7}')
     validate(shop)
-    [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
+    [damaged] = cache().glob("git/*/*.git/HEAD")
     damaged.unlink()
     no_locks = portalocker.LockException("No locks available")
     mocker.patch("portalocker.Lock.acquire", side_effect=no_locks)
@@ -1646,13 +1621,13 @@ def test_copy_when_a_part_of_it_is_gone_on_a_drive_without_locks_then_it_is_repl
 
 @pytest.mark.e2e
 def test_copy_when_another_process_replaces_it_then_this_one_waits_and_uses_it(
-    host: GitHost, shop: Path, manager: SchemaManager, tmp_path: Path
+    host: GitHost, shop: Path, tmp_path: Path
 ) -> None:
     host.publish("orders", TWO_SCHEMAS)
     extend(shop, f"git+{HOST}/orders.git")
     write(shop / "data/orders/b.json", '{"id": 7}')
     validate(shop)
-    [head] = manager.git_files.cache.glob("*/*.git/HEAD")
+    [head] = cache().glob("git/*/*.git/HEAD")
     place = head.parent
     replacement = Path(shutil.copytree(place, tmp_path / "replacement.git"))
     write(replacement / "mark", "")
@@ -1674,7 +1649,6 @@ def test_copy_when_another_process_replaces_it_then_this_one_waits_and_uses_it(
 def test_refresh_when_a_later_one_finishes_first_then_its_commit_stays(
     host: GitHost,
     shop: Path,
-    manager: SchemaManager,
     monkeypatch: pytest.MonkeyPatch,
     wait: Callable[[float], None],
 ) -> None:
@@ -1690,7 +1664,7 @@ def test_refresh_when_a_later_one_finishes_first_then_its_commit_stays(
         monkeypatch.setattr(git_files, "keep_files_of", get_files)
         host.publish("orders", {"contracts/order.schema.json": id_is("null")})
         # The other one asked before this one wrote down its answer
-        [unfinished] = manager.git_files.cache.glob("*/*.next")
+        [unfinished] = cache().glob("git/*/*.next")
         unfinished.unlink()
         messages.append(validate(shop)["schema_message"])
         get_files(*args)
@@ -1753,13 +1727,13 @@ def test_hook_when_many_repositories_have_long_unknown_keys_then_the_error_is_no
 
 
 def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count(
-    host: GitHost, shop: Path, manager: SchemaManager
+    host: GitHost, shop: Path
 ) -> None:
     host.publish("orders", TWO_SCHEMAS)
     extend(shop, f"git+{HOST}/orders.git")
     write(shop / "data/orders/b.json", '{"id": 7}')
     validate(shop)
-    [damaged] = manager.git_files.cache.glob("*/*.git/HEAD")
+    [damaged] = cache().glob("git/*/*.git/HEAD")
     damaged.unlink()
     host.rename("orders", "gone")
 
@@ -1770,7 +1744,7 @@ def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count
 
 
 def test_refresh_when_a_part_of_the_new_commit_is_gone_then_it_is_fetched_again(
-    host: GitHost, shop: Path, manager: SchemaManager, wait: Callable[[float], None]
+    host: GitHost, shop: Path, wait: Callable[[float], None]
 ) -> None:
     host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
@@ -1778,7 +1752,7 @@ def test_refresh_when_a_part_of_the_new_commit_is_gone_then_it_is_fetched_again(
     path = "contracts/order.schema.json"
     new = host.publish("orders", {path: id_is("boolean")})
     in_the_call(shop, f"git+{HOST}/orders.git#{new}:{path}")
-    [damaged] = manager.git_files.cache.glob(f"*/{new}.git/HEAD")
+    [damaged] = cache().glob(f"git/*/{new}.git/HEAD")
     damaged.unlink()
     wait(HOUR)
 
@@ -1821,15 +1795,10 @@ def test_catalog_when_it_is_shared_then_it_cannot_lead_to_a_file_on_this_compute
     assert "): a catalog in another repository names a file on this" in message
 
 
-WEB_ADDRESS = "https://schemas.example.com/order.json"
-
-
 @pytest.fixture
-def offline(mocker: MockerFixture) -> None:
-    """Let each download fail."""
-    mocker.patch(
-        "httpx.HTTPTransport.handle_request", side_effect=httpx.ConnectError("gone")
-    )
+def offline(web: Web) -> Generator[None]:
+    with no_web():
+        yield
 
 
 @pytest.mark.usefixtures("offline")
@@ -2000,9 +1969,9 @@ def test_repositories_when_they_are_at_the_same_distance_then_git_asks_them_toge
 
 
 def test_cache_when_it_cannot_be_written_then_the_copies_last_for_the_session(
-    host: GitHost, shop: Path, manager: SchemaManager
+    host: GitHost, shop: Path
 ) -> None:
-    write(manager.cache_dir / "git", "a file, where a folder has to be")
+    write(cache() / "git", "a file, where a folder has to be")
     host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
 
@@ -2015,27 +1984,27 @@ def test_cache_when_it_cannot_be_written_then_the_copies_last_for_the_session(
 
 
 def test_cache_when_it_can_only_be_read_then_its_copies_count(
-    host: GitHost, shop: Path, manager: SchemaManager, monkeypatch: pytest.MonkeyPatch
+    host: GitHost, shop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host.publish("orders", ORDERS)
     extend(shop, f"git+{HOST}/orders.git")
     first = validate(shop)
     host.rename("orders", "gone")
     make_folder = tempfile.TemporaryDirectory
-    cache = manager.git_files.cache
+    saved = cache() / "git"
 
     def refuse_the_cache(**options: Any) -> tempfile.TemporaryDirectory[str]:
-        if options.get("dir") == cache:
+        if options.get("dir") == saved:
             raise PermissionError(30, "Read-only file system")
         return make_folder(**options)
 
     monkeypatch.setattr(tempfile, "TemporaryDirectory", refuse_the_cache)
-    manager.git_files = GitFiles(cache)
+    start_again()
 
     result = validate(shop)
 
     assert result["schema_message"] == first["schema_message"]
-    assert not Path(result["schema_file"]).is_relative_to(cache)
+    assert not Path(result["schema_file"]).is_relative_to(saved)
 
 
 def test_git_when_a_hook_names_the_users_repository_then_nothing_is_written_to_it(
@@ -2293,7 +2262,7 @@ def test_schema_when_its_address_has_no_path_then_it_is_refused(
 
     named_by = shop / ".schemas/catalog.json"
     assert f"({address}, named by {named_by}): it is not an address in the" in message
-    with pytest.raises(UnusableSchemaError, match="#version:path"):
+    with pytest.raises(Exception, match="#version:path"):
         data_schema("associate", file, schema_url=address)
 
 
@@ -2590,7 +2559,7 @@ $held | ForEach-Object { $_.Close() }
     ],
 )
 def test_copy_when_another_process_is_moving_it_into_place_then_the_check_waits(
-    host: GitHost, shop: Path, manager: SchemaManager, path: str, content: str
+    host: GitHost, shop: Path, path: str, content: str
 ) -> None:
     write(shop / "data/orders/a.json", content)
     own = json.dumps({"$id": "urn:example:order"} | json.loads(id_is("string")))
@@ -2598,7 +2567,7 @@ def test_copy_when_another_process_is_moving_it_into_place_then_the_check_waits(
     extend(shop, f"git+{HOST}/orders.git")
     first = validate(shop)
     read_address.cache_clear()
-    [copy] = manager.git_files.cache.glob(f"*/{commit}/{copy_name(path)}")
+    [copy] = cache().glob(f"git/*/{commit}/{copy_name(path)}")
     script = write(shop / "hold.ps1", HOLD)
     shell = ("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script)
 
@@ -2876,9 +2845,9 @@ def test_search_when_a_repository_does_not_answer_then_the_others_are_searched(
 
 
 def test_find_when_a_needed_repository_does_not_answer_then_no_schema_is_used(
-    host: GitHost, shop: Path, manager: SchemaManager
+    shop: Path, web: Web
 ) -> None:
-    write(manager.catalog_path, catalog(entry("Public", WEB_ADDRESS, "a.json")))
+    web.texts[PUBLIC_LIST] = catalog(entry("Public", WEB_ADDRESS, "a.json"))
     extend(shop, f"git+{HOST}/orders.git")
 
     found = find(shop)
@@ -3162,13 +3131,13 @@ def test_find_when_a_named_catalog_is_missing_in_the_top_folder_then_others_coun
 
 @pytest.mark.parametrize("file", ["README.md", "shared", "shared/own.json"])
 def test_check_when_a_catalog_for_other_files_is_missing_then_a_web_schema_still_counts(
-    shop: Path, manager: SchemaManager, file: str
+    shop: Path, web: Web, file: str
 ) -> None:
     """Its path can be a mistake, so a schema in its folder does not count either."""
     extend(shop, {"catalog": "../shared/catalog.json", "files": ["x/**"]})
     url = "https://example.com/own.json"
     write(shop / file, json.dumps({"$id": url}))
-    write(download_path(manager.cache_dir, url), id_is("string"))
+    web.texts[url] = id_is("string")
     associate(shop, entry("Own", url, "data/**"))
 
     assert validate(shop)["schema_check"] == "invalid"

@@ -22,12 +22,16 @@ from mcp_json_yaml_toml.schemas import lookup
 from mcp_json_yaml_toml.schemas.git_files import GitFiles
 from mcp_json_yaml_toml.tests.fakes import require_fakes_to_run
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
+from mcp_json_yaml_toml.tests.surroundings import Web, send_to, serve_web, start_again
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from _pytest.logging import LogCaptureFixture
-    from pytest_mock import MockerFixture
+
+    from mcp_json_yaml_toml.tests.surroundings import WebServer
+
+find_home_folder = lookup.home_folder
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -368,23 +372,56 @@ def mcp_client_module() -> Generator[MCPClient, None, None]:
 
 
 @pytest.fixture
-def extensions(tmp_path: Path, mocker: MockerFixture) -> Path:
-    """Make a folder that stands for all folders with editor extensions."""
-    folder = tmp_path / "extensions"
-    folder.mkdir()
-    module = "mcp_json_yaml_toml.schemas.ide_cache"
-    mocker.patch(f"{module}.expand_ide_patterns", return_value=[folder])
-    mocker.patch(
-        f"{module}.get_ide_schema_index_path", return_value=tmp_path / "index.json"
-    )
-    return folder
-
-
-@pytest.fixture
 def home(tmp_path: Path) -> Path:
     path = tmp_path / "home"
     path.mkdir()
     return path
+
+
+@pytest.fixture(scope="session")
+def web_server(tmp_path_factory: pytest.TempPathFactory) -> Generator[WebServer]:
+    """Run one proxy for all tests, and save its CA where SSL_CERT_FILE can name it."""
+    with serve_web(tmp_path_factory.mktemp("web")) as server:
+        yield server
+
+
+@pytest.fixture
+def web(web_server: WebServer, monkeypatch: pytest.MonkeyPatch) -> Web:
+    """Let the test answer in place of the whole web."""
+    web_server.web = Web()
+    send_to(web_server.address, monkeypatch)
+    for name in ("no_proxy", "all_proxy"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.setenv(name.upper(), "")
+    monkeypatch.setenv("SSL_CERT_FILE", str(web_server.ca_file))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    return web_server.web
+
+
+@pytest.fixture
+def new_computer(
+    home: Path, web: Web, monkeypatch: pytest.MonkeyPatch
+) -> Generator[None]:
+    """Run the program as if for the first time, for a user whose home folder is empty."""
+    monkeypatch.setenv("YQ_BINARY_PATH", str(get_yq_binary_path()))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
+    monkeypatch.setattr(lookup, "home_folder", find_home_folder)
+    kept = dict(vars(schema_manager))
+    start_again()
+    yield
+    vars(schema_manager).update(kept)
+
+
+@pytest.fixture
+def extensions(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Make the folder with the extensions of an editor."""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    folder = home / ".vscode" / "extensions"
+    folder.mkdir(parents=True)
+    return folder
 
 
 @pytest.fixture

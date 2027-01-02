@@ -6,15 +6,15 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 from pydantic_core import to_jsonable_python
 
 from mcp_json_yaml_toml.check import check_files
-from mcp_json_yaml_toml.schemas import git_files, lookup
+from mcp_json_yaml_toml.schemas import git_files
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.surroundings import PUBLIC_LIST, no_web, start_again
 from mcp_json_yaml_toml.tests.test_change_check import git
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_git_files import (
@@ -27,7 +27,6 @@ from mcp_json_yaml_toml.tests.test_git_files import (
     hook_report,
     id_is,
     start_host,
-    start_manager,
     validate,
 )
 from mcp_json_yaml_toml.tests.test_schema_choice import write
@@ -37,11 +36,9 @@ from mcp_json_yaml_toml.tools.data import data
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pytest_mock import MockerFixture
+    from mcp_json_yaml_toml.tests.surroundings import Web
 
-    from mcp_json_yaml_toml.schemas import SchemaManager
-
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("new_computer")]
 
 NAME = "data/orders/a.json"
 LEFT_OUT = (
@@ -58,11 +55,6 @@ FILE_AS_URL = (
     "A call does not look for an address in the folders outside the project. For a schema "
     "with a file and the source computer, user, or added, pass that file as schema_url"
 )
-
-
-@pytest.fixture(autouse=True)
-def manager(tmp_path: Path, extensions: Path, mocker: MockerFixture) -> SchemaManager:
-    return start_manager(tmp_path, mocker)
 
 
 @pytest.fixture
@@ -209,11 +201,11 @@ def test_root_when_a_nearer_side_file_is_broken_then_a_reply_names_only_that_one
 
 
 def test_root_when_explicit_only_is_further_up_then_a_public_schema_counts(
-    shop: Path, app: Path, manager: SchemaManager
+    shop: Path, app: Path, web: Web
 ) -> None:
     url = (shop / "public.json").as_uri()
     write(shop / "public.json", id_is("string"))
-    write(manager.catalog_path, catalog(entry("Public", url, "a.json")))
+    web.texts[PUBLIC_LIST] = catalog(entry("Public", url, "a.json"))
     side_file(shop, explicitOnly=["**"])
     assert "explicitOnly" in validate(app)["schema_message"]
 
@@ -266,13 +258,10 @@ def test_root_when_it_is_neither_true_nor_false_then_only_what_is_nearer_counts(
 
 def live_in(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Make a folder the home folder."""
-    monkeypatch.setattr(lookup, "home_folder", lambda: folder)
+    monkeypatch.setenv("HOME", str(folder))
+    monkeypatch.setenv("USERPROFILE", str(folder))
+    start_again()
     return folder
-
-
-@pytest.fixture
-def home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    return live_in(home, monkeypatch)
 
 
 @pytest.fixture(params=["above", "home"])
@@ -325,9 +314,9 @@ def test_outside_when_others_name_a_schema_too_then_the_project_and_a_saved_one_
 
 
 def test_outside_when_the_project_has_the_schema_then_nothing_there_is_read(
-    shop: Path, outside: Path, mocker: MockerFixture
+    shop: Path, outside: Path, web: Web
 ) -> None:
-    serve(mocker, id_is("string"))
+    web.texts[ADDRESS] = id_is("string")
     associate(shop, entry("Order", ADDRESS, "data/**"))
     side_file(outside, future=1, extends=["gone"])
 
@@ -349,9 +338,9 @@ def test_folders_above_when_several_fit_then_the_nearest_counts(
     assert validate(shop)["schema_message"] == breaks("string")
 
 
-def use_a_public_schema(shop: Path, manager: SchemaManager) -> None:
+def use_a_public_schema(shop: Path, web: Web) -> None:
     url = Path(write(shop / "public.json", id_is("string"))).as_uri()
-    write(manager.catalog_path, catalog(entry("Public", url, "a.json")))
+    web.texts[PUBLIC_LIST] = catalog(entry("Public", url, "a.json"))
 
 
 @pytest.mark.parametrize("has_public", [False, True])
@@ -368,7 +357,7 @@ def use_a_public_schema(shop: Path, manager: SchemaManager) -> None:
 def test_check_when_a_side_file_is_outside_then_the_output_is_as_without_it(
     shop: Path,
     outside: Path,
-    manager: SchemaManager,
+    web: Web,
     capsys: pytest.CaptureFixture[str],
     keys: dict[str, Any],
     result: str,
@@ -376,7 +365,7 @@ def test_check_when_a_side_file_is_outside_then_the_output_is_as_without_it(
     has_public: bool,
 ) -> None:
     if has_public:
-        use_a_public_schema(shop, manager)
+        use_a_public_schema(shop, web)
     for_others = run_check(capsys, shop / NAME)
 
     place = side_file(outside, **keys)
@@ -690,17 +679,6 @@ def with_id(value_type: str) -> str:
     return json.dumps({"$id": ADDRESS, **json.loads(id_is(value_type))})
 
 
-def serve(mocker: MockerFixture, content: str) -> None:
-    """Let each web address have a content, or fail if that is empty."""
-
-    def respond(_: httpx.Request) -> httpx.Response:
-        if not content:
-            raise httpx.ConnectError("offline")
-        return httpx.Response(200, text=content)
-
-    mocker.patch("httpx.HTTPTransport.handle_request", side_effect=respond)
-
-
 def have_by_id(folder: Path, value_type: str = "boolean") -> str:
     associate(folder)
     return write(folder / ".schemas/order.json", with_id(value_type))
@@ -714,23 +692,22 @@ def have_by_source(folder: Path, value_type: str = "boolean") -> str:
 HAVE_IT = pytest.mark.parametrize("have_it", [have_by_id, have_by_source])
 
 
-def in_the_catalog(shop: Path) -> dict[str, Any]:
+def in_the_catalog(shop: Path, _web: Web) -> dict[str, Any]:
     associate(shop, entry("Order", ADDRESS, "data/**"))
     return validate(shop)
 
 
-def in_the_file(shop: Path) -> dict[str, Any]:
+def in_the_file(shop: Path, _web: Web) -> dict[str, Any]:
     write(shop / NAME, json.dumps({"$schema": ADDRESS, "id": 7}))
     return validate(shop)
 
 
-def in_the_call(shop: Path) -> dict[str, Any]:
+def in_the_call(shop: Path, _web: Web) -> dict[str, Any]:
     return data_schema("validate", str(shop / NAME), schema_url=ADDRESS)
 
 
-def in_the_public_list(shop: Path) -> dict[str, Any]:
-    store = shop.parents[1] / "cache/catalog.json"
-    write(store, catalog(entry("Order", ADDRESS, "a.json")))
+def in_the_public_list(shop: Path, web: Web) -> dict[str, Any]:
+    web.texts[PUBLIC_LIST] = catalog(entry("Order", ADDRESS, "a.json"))
     return validate(shop)
 
 
@@ -742,21 +719,25 @@ def in_the_public_list(shop: Path) -> dict[str, Any]:
 def test_address_when_a_folder_outside_has_it_then_it_means_the_same_as_for_others(
     shop: Path,
     outside: Path,
-    mocker: MockerFixture,
+    web: Web,
     have_it: Callable[[Path], str],
-    name_it: Callable[[Path], dict[str, Any]],
+    name_it: Callable[[Path, Web], dict[str, Any]],
     *,
     is_online: bool,
 ) -> None:
-    serve(mocker, with_id("string") if is_online else "")
     have_it(outside)
-
-    checked = name_it(shop)
-
     if is_online:
+        web.texts[ADDRESS] = with_id("string")
+        checked = name_it(shop, web)
         assert breaks("string") in checked["schema_message"]
     else:
+        name_it(shop, web)  # Saves the public list
+        start_again()
+        with no_web():
+            checked = name_it(shop, web)
         assert checked["schema_check"] == "not checked"
+        assert "refused" in checked["schema_message"]
+
     assert "file" not in checked["schema_info"]
     assert str(outside / ".schemas") not in checked["schema_message"]
 
@@ -780,11 +761,9 @@ def added(shop: Path, _outside: Path) -> None:
 def test_address_when_this_computer_names_it_then_the_project_and_then_outside_has_it(
     shop: Path,
     outside: Path,
-    mocker: MockerFixture,
     have_it: Callable[..., str],
     name_it: Callable[[Path, Path], None],
 ) -> None:
-    serve(mocker, "")
     file = have_it(outside)
     name_it(shop, outside)
 
@@ -803,11 +782,9 @@ def test_address_when_this_computer_names_it_then_the_project_and_then_outside_h
 def test_view_when_the_file_of_a_schema_is_outside_then_says_to_pass_it(
     shop: Path,
     outside: Path,
-    mocker: MockerFixture,
     have_it: Callable[[Path], str],
     name_it: Callable[[Path, Path], None],
 ) -> None:
-    serve(mocker, "")
     file = have_it(outside)
     name_it(shop, outside)
 
@@ -820,9 +797,8 @@ def test_view_when_the_file_of_a_schema_is_outside_then_says_to_pass_it(
 
 
 def test_view_when_the_project_has_the_file_of_a_schema_then_its_url_is_enough(
-    shop: Path, mocker: MockerFixture
+    shop: Path,
 ) -> None:
-    serve(mocker, "")
     file = have_by_source(shop)
     associate(shop, entry("Order", ADDRESS, "data/**"))
 
@@ -835,9 +811,8 @@ def test_view_when_the_project_has_the_file_of_a_schema_then_its_url_is_enough(
 
 
 def test_view_when_a_search_has_no_file_then_says_to_pass_the_file_of_a_schema_too(
-    home: Path, mocker: MockerFixture
+    home: Path,
 ) -> None:
-    serve(mocker, "")
     have_by_source(home)
     associate(home, entry("Order", ADDRESS, "**/a.json"))
 
@@ -889,9 +864,8 @@ def test_find_when_this_user_saved_the_schema_then_no_root_would_leave_it_out(
 
 
 def test_address_when_no_folder_has_it_then_the_reply_names_those_outside_too(
-    shop: Path, outside: Path, mocker: MockerFixture
+    shop: Path, outside: Path
 ) -> None:
-    serve(mocker, "")
     associate(shop)
     associate(outside, entry("Order", ADDRESS, "**/a.json"))
 
@@ -902,9 +876,8 @@ def test_address_when_no_folder_has_it_then_the_reply_names_those_outside_too(
 
 
 def test_address_when_a_root_keeps_only_folders_outside_away_then_it_is_no_reason(
-    shop: Path, outside: Path, mocker: MockerFixture
+    shop: Path, outside: Path
 ) -> None:
-    serve(mocker, "")
     associate(outside, entry("Order", ADDRESS, "**/a.json"))
     associate(shop, entry("Order", ADDRESS, "data/**"))
     of_root = side_file(shop, root=True)
@@ -922,11 +895,11 @@ def test_address_when_a_root_keeps_only_folders_outside_away_then_it_is_no_reaso
 
 @pytest.mark.parametrize("list_it", [in_the_public_list, in_the_catalog])
 def test_associate_when_a_source_outside_leads_to_no_file_then_nothing_is_saved(
-    shop: Path, outside: Path, mocker: MockerFixture, list_it: Callable[[Path], object]
+    shop: Path, outside: Path, web: Web, list_it: Callable[[Path, Web], object]
 ) -> None:
-    serve(mocker, with_id("string"))
+    web.texts[ADDRESS] = with_id("string")
     side_file(outside, sources={"https://schemas.example.com/": "gone/"})
-    list_it(shop)
+    list_it(shop, web)
     other = write(shop / "other/b.json", "{}")
 
     with pytest.raises(ToolError, match=r"'Order' cannot be used .*gone/order\.json"):
