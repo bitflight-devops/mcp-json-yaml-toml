@@ -171,7 +171,7 @@ test "what the side file of another repository says stays in its commit" {
     assert said(choose(.{ path: "/p/d/path.json" }, .Everyone, .Text, known)?) == "nothing explicitOnly in $side has the pattern d/*, so no schema from a public list or an editor extension counts (Topic.LeftOut ${HOME}s.json: /home/me/.schemas/catalog.json)"
 }
 
-test "if a side file in another repository is at fault, the answer has the file that led to it" {
+test "if a side file in another repository is at fault, the answer has the file that extends its catalog" {
     let side = "$TOP.schemas/config.json"
     let broken = known_of(.{})
     broken.give_side(side, .Broken("it has another form"))

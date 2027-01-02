@@ -381,7 +381,7 @@ test "a catalog that a side file names and that cannot be read has nothing for a
     }
 }
 
-test "the catalog of the project itself is not lost, also if one that it names leads back to it" {
+test "the catalog of the project itself is not lost, also if it extends one that extends it" {
     provide { Computer, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/a/x.json", r#"{"$schema": "urn:x"}"#)?

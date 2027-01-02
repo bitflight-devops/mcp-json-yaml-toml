@@ -96,16 +96,16 @@ priv fn assigned(mut walk: Walk, known: Facts, mut told: Told) -> Option<Assigne
         let layer: jyt.search.Layer = if walk.near().outside { .Computer } else { .Project }
         let all: Vec<Placed> = []
         for shelf in walk.level {
-            let .Catalog(origin) | .Lost { origin, .. } = shelf
-            let from = jyt.search.Schema { layer, named_by: origin.at.clone(), extended_by: origin.extended_by.clone(), follows: origin.follows.clone() }
-            if shelf is .Lost { why, .. } { return .Some(.Broken { schema: from, why: why.clone() }) }
-            match known.catalog(origin.at)? {
-                .Broken(why) => { return .Some(.Broken { schema: from, why }) },
+            let .Catalog(from) | .Lost { from, .. } = shelf
+            let schema = jyt.search.Schema { layer, named_by: from.at.clone(), extended_by: from.extended_by.clone(), follows: from.follows.clone() }
+            if shelf is .Lost { why, .. } { return .Some(.Broken { schema, why: why.clone() }) }
+            match known.catalog(from.at)? {
+                .Broken(why) => { return .Some(.Broken { schema, why }) },
                 .Absent => {},
                 .Holds(catalog) => {
                     for e in catalog.entries {
                         let .Some(pattern) = best(e.patterns, walk.near().path) else { continue }
-                        let m = placed(.{ address: e.url.clone(), name: e.name.clone(), description: e.description.clone(), pattern: pattern.clone(), ..from.clone() }, catalog.folder, known)?
+                        let m = placed(.{ address: e.url.clone(), name: e.name.clone(), description: e.description.clone(), pattern: pattern.clone(), ..schema.clone() }, catalog.folder, known)?
                         m.closer = jyt.patterns.names_folder(pattern)
                         all.push(m)
                     }

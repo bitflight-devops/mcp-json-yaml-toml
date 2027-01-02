@@ -583,7 +583,7 @@ test "a file beside a catalog at the top of a repository can have the address" {
     }
 }
 
-test "the side file of a repository leads to another one, and the file beside the catalog there has the address" {
+test "a shared catalog extends another one, and the file beside that one has the address" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
         defer bed.remove()

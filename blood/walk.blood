@@ -1,7 +1,8 @@
 /// The catalogs that count for a file, one distance after the other.
 namespace jyt.choice
 
-priv struct Origin {
+/// The catalog or side file that something comes from
+priv struct Provenance {
     at: str
     /// The side file that names the catalog, or empty if that is the one of a folder above the file
     extended_by: str = ""
@@ -12,8 +13,8 @@ priv struct Origin {
 priv enum Shelf {
     /// A catalog. The one of a folder above the file also if it cannot be read: what is beside it still counts,
     /// because the user can correct it
-    Catalog(Origin)
-    Lost { origin: Origin, why: str }
+    Catalog(Provenance)
+    Lost { from: Provenance, why: str }
 }
 
 /// The notes of an answer
@@ -31,8 +32,8 @@ fn Told.unknown_keys(mut t: Told, side: str, known: Facts) fails { Wants } {
     if known.side(side)? is .Holds(found) && !found.unknown.is_empty() { t.note(.UnknownKeys, side, std.text.join(found.unknown, ", ")) }
 }
 
-/// Goes from each folder to the catalogs that its side file names, then to those that their side files
-/// name, and then to the next folder. It wants only what the next distance needs.
+/// Goes from each folder to the catalogs that its side file extends, then to those that their side files
+/// extend, and then to the next folder. It wants only what the next distance needs.
 priv struct Walk {
     nears: Vec<Near>
     /// How many of the folders it has reached
@@ -64,13 +65,13 @@ fn Walk.next(mut w: Walk, known: Facts, mut told: Told) -> bool fails { Wants } 
         if near.distrusted.is_empty() {
             w.seen = Set.new()
             w.seen.insert(near.catalog.clone())
-            level = [.Catalog(Origin { at: near.catalog.clone() })]
+            level = [.Catalog(Provenance { at: near.catalog.clone() })]
         } else {
             told.note(.NotTrusted, near.catalog, near.distrusted)
         }
     }
     w.level = move level
-    for shelf in w.level { if shelf is .Catalog(from) | .Lost { origin: from, .. } { told.read.insert(from.at.clone()) } }
+    for shelf in w.level { if shelf is .Catalog(from) | .Lost { from, .. } { told.read.insert(from.at.clone()) } }
     true
 }
 
@@ -104,10 +105,10 @@ priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> f
     each(found) { s => try s.opened(known) }?
 }
 
-priv fn brought_in(by: Origin, path: Option<str>, known: Facts) -> Vec<Shelf> fails { Wants } {
+priv fn brought_in(by: Provenance, path: Option<str>, known: Facts) -> Vec<Shelf> fails { Wants } {
     match known.side(by.at)? {
         .Absent => [],
-        .Broken(why) => [.Lost { origin: by.clone(), why }],
+        .Broken(why) => [.Lost { from: by.clone(), why }],
         .Holds(side) => {
             let entries = [i for i in 0..side.extends.len() if !(path is .Some(p)) || best(side.extends[i].files, p) is .Some(_)]
             each(entries) { i => try named(side, i, by, known) }?
@@ -115,28 +116,28 @@ priv fn brought_in(by: Origin, path: Option<str>, known: Facts) -> Vec<Shelf> fa
     }
 }
 
-priv fn named(side: view jyt.side.Side, i: u64, by: Origin, known: Facts) -> Shelf fails { Wants } {
+priv fn named(side: view jyt.side.Side, i: u64, by: Provenance, known: Facts) -> Shelf fails { Wants } {
     let path = match side.extends[i].catalog {
         .Shared(shared) => {
             return match known.tip(shared)? {
-                .Ok(path) => .Catalog(Origin { at: path.clone(), extended_by: by.at.clone(), follows: shared.version.follows() }),
-                .Err(why) => .Lost { origin: Origin { at: shared.address(), extended_by: by.at.clone() }, why: why.clone() },
+                .Ok(path) => .Catalog(Provenance { at: path.clone(), extended_by: by.at.clone(), follows: shared.version.follows() }),
+                .Err(why) => .Lost { from: Provenance { at: shared.address(), extended_by: by.at.clone() }, why: why.clone() },
             }
         },
-        .Refused(unclear) => { return .Lost { origin: Origin { at: unclear.text.clone(), extended_by: by.at.clone() }, why: unclear.why.clone() } },
+        .Refused(unclear) => { return .Lost { from: Provenance { at: unclear.text.clone(), extended_by: by.at.clone() }, why: unclear.why.clone() } },
         .File(path) => known.meant(path)?,
         .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
     }
-    if leads_out(side, path, known)? is .Some(where) { return .Lost { origin: by.clone(), why: "extends[$i] $where" } }
-    .Catalog(Origin { at: path, extended_by: by.at.clone(), follows: by.follows.clone() })
+    if leads_out(side, path, known)? is .Some(where) { return .Lost { from: by.clone(), why: "extends[$i] $where" } }
+    .Catalog(Provenance { at: path, extended_by: by.at.clone(), follows: by.follows.clone() })
 }
 
 /// The side file that says which other catalogs count, and for which files no public schema does. Another
 /// catalog in the same folder shares its own entries and nothing else.
-fn Shelf.side_file(s: Shelf) -> Option<Origin> {
+fn Shelf.side_file(s: Shelf) -> Option<Provenance> {
     let .Catalog(from) = s else { return .None }
     if !from.at.ends_with("/catalog.json") { return .None }
-    .Some(Origin { at: jyt.side.of(from.at)?, ..from.clone() })
+    .Some(Provenance { at: jyt.side.of(from.at)?, ..from.clone() })
 }
 
 fn Shelf.opened(s: Shelf, known: Facts) -> Shelf fails { Wants } {
@@ -146,7 +147,7 @@ fn Shelf.opened(s: Shelf, known: Facts) -> Shelf fails { Wants } {
         .Broken(why) => why,
         .Absent => { if s.side_file() is .Some(side) && !(known.side(side.at)? is .Absent) { return s.clone() }; "there is no such file" },
     }
-    .Lost { origin: from.clone(), why }
+    .Lost { from: from.clone(), why }
 }
 
 /// The pattern that fits a file most closely: one that also names a folder, or else the first

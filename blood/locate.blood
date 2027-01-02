@@ -59,7 +59,7 @@ priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told:
 priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: Told, mut folders: Vec<str>) -> Vec<Held> fails { Wants } {
     let there: Vec<str> = []
     for shelf in level {
-        match shelf { .Catalog(from) => there.push(from.at.clone()), .Lost { origin, why } => told.note(.NotRead, origin.at, why) }
+        match shelf { .Catalog(from) => there.push(from.at.clone()), .Lost { from, why } => told.note(.NotRead, from.at, why) }
     }
     let by_source = each(there) { path => try in_source(path, place, known) }?
     for path in there { if jyt.side.of(path) is .Some(at) { told.unknown_keys(at, known)? } }
@@ -105,8 +105,8 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
 /// check of the file to say.
 priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
     let .Holds(side) = known.side(at)? else { return }
-    let shelves = each(brought_in(Origin { at: at.clone() }, .None, known)?) { s => try s.opened(known) }?
-    for shelf in shelves { if shelf is .Lost { origin, why } { told.note(.NotRead, origin.at, why) } }
+    let shelves = each(brought_in(Provenance { at: at.clone() }, .None, known)?) { s => try s.opened(known) }?
+    for shelf in shelves { if shelf is .Lost { from, why } { told.note(.NotRead, from.at, why) } }
     for source in side.sources {
         let folder = known.meant(source.folder)?
         if leads_out(side, folder, known)? is .Some(where) {
