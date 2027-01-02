@@ -51,8 +51,9 @@ pub struct Form { pub index: u32, pub faults: Vec<Fault>, pub more: u64 }
 /// fault of the value itself is then no more than one of the closest form. `level` says how many forms were chosen
 /// around these
 @derive(Copy)
-pub struct Chosen { pub of: u32, pub near: u32 = 1, pub only: bool, typed: Option<u64> = .None, level: u64 = 0 }
+pub struct Chosen { pub of: u32, pub near: u32 = 1, pub only: bool, typed: Option<u64> = .None, level: u32 = 0 }
 
+/// It has 200 bytes. With 208, a list of 64 forms with 20 faults each took at least a fifth longer
 pub struct Fault {
     /// The row of the value
     pub at: u64
@@ -67,6 +68,8 @@ pub struct Fault {
     scope: Vec<u32>
     /// How many values break this rule in the same way, if this is the last one that is kept
     pub times: u64
+    /// The rule holds only because of a condition in the form that was put to the value
+    depends: bool = false
     /// A number for what it is, which changes elsewhere in the file leave as it is. See `identity`
     pub id: u64 = 0
 }

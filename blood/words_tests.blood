@@ -512,6 +512,14 @@ test "behind the limit, a value that is refused for what it holds is not said to
     assert std.text.join(said(schema.replace("RULE", "false"), data)?, "\n") == "${no_steps_for(["n"])}\nThe file has \"y\" and \"z\", which the schema does not allow."
 }
 
+test "behind the limit, what a form asks for is a guess if another one is left out" {
+    for (links, who) in [(2u64, "the schema"), (200, "the closest of 2 forms in the schema")] {
+        let schema = "{\"a\": ${linked("b", "allOf", links)}, \"b\": ${linked("c", "allOf", links)}, \"c\": ${linked("d", "allOf", links)}, \"d\": {\"type\": \"string\"}, \"properties\": {\"n\": {\"not\": {\"$$ref\": \"#/a\"}}}, \"anyOf\": [{\"required\": [\"k\"]}, {\"required\": [\"k\", \"y\"]}]}"
+        // The first line takes all the steps, if there are many links
+        assert said(schema, "{\"n\": \"x\", \"k\": 1}\n{}", "/a.jsonl")?[1] == "Line 2 does not have \"k\", which $who requires."
+    }
+}
+
 test "a value that is refused for what it holds is not said to have a name that is not allowed" {
     for (rule, want) in [
         ("{\"dependentSchemas\": {\"b\": false}}", "has \"b\", which the schema does not take here."),
