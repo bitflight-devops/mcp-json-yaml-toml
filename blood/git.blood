@@ -32,7 +32,7 @@ pub fn installed() -> Git needs { std.sys.Env, std.sys.Fs } {
     for (name, value) in UNLESS_SET { set.insert(name.clone(), value.clone()) }
     for (name, value) in std.sys.Env.vars() { if !PLACE.contains(name) { set.insert(name.clone(), value.clone()) } }
     for (name, value) in QUIET { set.insert(name.clone(), value.clone()) }
-    Git { program: std.sys.which("git", .BinaryOnly), env: ["$name=$value" for (name, value) in set.entries()], temp: std.sys.temp_dir() }
+    Git { program: std.sys.which("git", .BinaryOnly), env: ["$name=$value" for (name, value) in set.entries()], temp: jyt.disk.real(std.sys.temp_dir()) }
 }
 
 /// Gets the commit that a version leads to, or takes the `known` one, which it led to before. With it come the
@@ -52,8 +52,11 @@ pub fn Git.get(g: Git, version: jyt.place.Version, known: Option<jyt.commit.Comm
 
 priv fn Git.get_with(g: Git, long: bool, version: jyt.place.Version, known: Option<jyt.commit.Commit>, wants: (jyt.commit.Commit) -> Vec<str>, until: std.time.Timestamp) -> Got needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Stopped } {
     let .Some(program) = g.program else { fail Stopped { why: "it takes Git to read it, and there is no Git here" } }
-    let run = Run { program: program.clone(), env: g.env.clone(), folder: g.empty_repository(long)?, url: version.repository.clone(), until }
+    let none = "Git needs a folder in ${g.temp}, and none can be made there"
+    let name = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => { fail Stopped { why: none } } }
+    let run = Run { program: program.clone(), env: g.env.clone(), folder: std.path.join(g.temp, "jyt-${std.enc.hex_str(name)}"), url: version.repository.clone(), until }
     defer { let _ = try std.sys.Fs.remove_tree(run.folder) }
+    make_repository(run.folder, long) catch { std.sys.IoError { .. } => { fail Stopped { why: none } } }
     let commit = if known is .Some(commit) { commit.clone() } else {
         run.fetch(["--filter=blob:none"], [version.name.clone()])?
         let list = run.git(["diff-tree", "--root", "-r", "-z", "--end-of-options", "FETCH_HEAD"], "")?
@@ -84,16 +87,12 @@ priv struct Stopped { why: str, said: str = "", moved: bool = false }
 priv struct Run { program: str, env: Vec<str>, folder: str, url: str, until: std.time.Timestamp }
 
 /// What `git init --bare --template=` makes, without one more start of Git. Only this user can write there.
-priv fn Git.empty_repository(g: Git, long: bool) -> str needs { std.sys.Fs, std.sys.Random } fails { Stopped } {
+priv fn make_repository(folder: str, long: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     let config = if long { "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = sha256\n" } else { "[core]\n\trepositoryformatversion = 0\n\tbare = true\n" }
-    try {
-        let folder = std.path.join(g.temp, "jyt-${std.enc.hex_str(std.sys.Random.bytes(8)?)}")
-        std.sys.Fs.create_dir_mode(folder, 0o700)?
-        for name in ["objects", "refs"] { std.sys.Fs.create_dir("$folder/$name")? }
-        std.sys.Fs.write("$folder/HEAD", std.bytes.of_str("ref: refs/heads/none\n"))?
-        std.sys.Fs.write("$folder/config", std.bytes.of_str(config))?
-        folder
-    } catch { std.sys.IoError { .. } | std.os.Errno { .. } => { fail Stopped { why: "Git needs a folder in ${g.temp}, and none can be made there" } } }
+    std.sys.Fs.create_dir_mode(folder, 0o700)?
+    for name in ["objects", "refs"] { std.sys.Fs.create_dir("$folder/$name")? }
+    std.sys.Fs.write("$folder/HEAD", std.bytes.of_str("ref: refs/heads/none\n"))?
+    std.sys.Fs.write("$folder/config", std.bytes.of_str(config))?
 }
 
 priv fn Run.fetch(r: Run, options: Vec<str>, names: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stopped } {

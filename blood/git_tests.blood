@@ -22,10 +22,12 @@ priv fn bed(settings: str = "") -> Bed needs { std.sys.Fs, std.sys.Env, std.sys.
 priv fn Bed.remove(b: Bed) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(b.top) }
 
 priv fn Bed.variables(b: Bed, more: Vec<(str, str)> = []) -> std.sys.EnvMap {
-    let all: Vec<(str, str)> = [("GIT_TRACE", "${b.top}/trace"), ("GIT_TRACE_PACKET", "${b.top}/trace")]
-    all.append_cloned(b.env)
-    all.append_cloned(more)
-    std.sys.EnvMap.from(all) ?? std.sys.EnvMap.empty()
+    // Of two with the same name, the last one counts
+    let all: Map<str, str> = Map.new()
+    for name in ["GIT_TRACE", "GIT_TRACE_PACKET"] { all.insert(name.clone(), "${b.top}/trace") }
+    for (name, value) in b.env { all.insert(name.clone(), value.clone()) }
+    for (name, value) in more { all.insert(name.clone(), value.clone()) }
+    std.sys.EnvMap.from([(name.clone(), value.clone()) for (name, value) in all.entries()]) ?? std.sys.EnvMap.empty()
 }
 
 priv fn Bed.git(b: Bed, folder: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
@@ -434,6 +436,26 @@ test "a repository with long IDs works like the others, by a tag and by the ID, 
                 let _ = bed.ran()?
                 provide { Later(1_000_000) } { assert bed.check()?.first.outcome is .One { .. } && bed.names()? == "" }
             }
+        }
+    }
+}
+
+/// A disk with room for folders, but for nothing in them
+priv layer Full: std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } { fail std.sys.io(.Other { code: std.os.ENOSPC }, path) }
+    ..
+}
+
+test "the folder for temporary files can have any form, and a full one keeps nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let _ = bed.orders()?
+        let up = std.text.join([".." for _ in std.sys.Fs.resolve(".")?.split("/")], "/")
+        provide { std.sys.Env.Fixed(bed.variables([("TMPDIR", "$up${bed.top}/tmp")])) } {
+            provide { Full } { assert bed.check()?.answers.ends_with(": Git needs a folder in ${bed.top}/tmp, and none can be made there") }
+            assert std.sys.Fs.list("${bed.top}/tmp")?.is_empty()
+            assert text_of(bed.check()?) == "{\"title\": \"one\"}"
         }
     }
 }
