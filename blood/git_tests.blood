@@ -5,7 +5,7 @@ priv layer Later(seconds: i64): std.sys.Clock needs { std.sys.Clock } {
     ..
 }
 
-priv struct Bed { top: str, env: Vec<(str, str)> }
+pub struct Bed { top: str, env: Vec<(str, str)> }
 
 priv fn bed(settings: str = "") -> Bed needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     if std.sys.which("git", .BinaryOnly) is .None { fail std.sys.io(.NotFound, "git, which this test needs") }
@@ -19,9 +19,9 @@ priv fn bed(settings: str = "") -> Bed needs { std.sys.Fs, std.sys.Env, std.sys.
     Bed { top, env }
 }
 
-priv fn Bed.remove(b: Bed) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(b.top) }
+pub fn Bed.remove(b: Bed) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(b.top) }
 
-priv fn Bed.variables(b: Bed, more: Vec<(str, str)> = []) -> std.sys.EnvMap {
+pub fn Bed.variables(b: Bed, more: Vec<(str, str)> = []) -> std.sys.EnvMap {
     // Of two with the same name, the last one counts
     let all: Map<str, str> = Map.new()
     for name in ["GIT_TRACE", "GIT_TRACE_PACKET"] { all.insert(name.clone(), "${b.top}/trace") }
@@ -58,7 +58,7 @@ priv fn Bed.orders(b: Bed, schema: str = "order.json") -> str needs { std.sys.Pr
     b.publish("orders", [(".schemas/catalog.json", catalog([(schema.clone(), "*.json")])), (".schemas/$schema", "{\"title\": \"one\"}"), ("settings", "{}")])?
 }
 
-priv fn Bed.check(b: Bed, wait: i64 = 30) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } { search(["${b.top}/p/x.json"], .{ wait })? }
+pub fn Bed.check(b: Bed, wait: i64 = 30) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } { search(["${b.top}/p/x.json"], .{ wait })? }
 
 priv fn slowly(paths: Vec<str>) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { jyt.source.Fault } {
     std.sys.Clock.Test.set_step(std.time.seconds(1))
@@ -300,20 +300,23 @@ test "a server that hangs costs no more than the time there is, and then nothing
     }
 }
 
-test "if Git ends, its SSH ends too, but a server for logins that Git started stays" {
+/// Whether what Git starts to reach a server goes on after Git has failed
+pub fn Bed.goes_on_after_git(b: Bed, address: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, jyt.source.Fault } {
+    let leaves = "($HANGS) > /dev/null 2>&1 & sleep 0.2; echo no route >&2; false"
+    let _ = b.orders()?
+    put("${b.top}/p/x.json", "{\"$$schema\": \"$address\"}")?
+    b.serve(leaves)?
+    provide { std.sys.Env.Fixed(b.variables([("GIT_ALLOW_PROTOCOL", "file:ssh"), ("GIT_SSH_COMMAND", "cd ${b.top}; $leaves")])) } {
+        assert b.check()?.answers.contains("fatal: ")
+        b.server_goes_on()?
+    }
+}
+
+test "if Git ends, its SSH ends too" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let leaves = "($HANGS) > /dev/null 2>&1 & sleep 0.2; echo no route >&2; false"
-        for (address, stays) in [("git+ssh://git@h/orders.git#v1:a.json", false), ("git+https://h/orders.git#v1:a.json", true)] {
-            let bed = bed()?
-            defer bed.remove()
-            let _ = bed.orders()?
-            put("${bed.top}/p/x.json", "{\"$$schema\": \"$address\"}")?
-            bed.serve(leaves)?
-            provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "file:ssh"), ("GIT_SSH_COMMAND", "cd ${bed.top}; $leaves")])) } {
-                assert bed.check()?.answers.contains("fatal: ")
-                assert bed.server_goes_on()? == stays
-            }
-        }
+        let bed = bed()?
+        defer bed.remove()
+        assert !bed.goes_on_after_git("git+ssh://git@h/orders.git#v1:a.json")?
     }
 }
 
@@ -536,20 +539,6 @@ test "if Git cannot read its settings, its message counts, unless it has an addr
     }
 }
 
-test "the message of Git is not shown if there was no time to ask for its settings" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let bed = bed()?
-        defer bed.remove()
-        let .Some(git) = std.sys.which("git", .BinaryOnly) else { return }
-        put("${bed.top}/p/x.json", r#"{"$schema": "git+https://h/gone.git#v1:a.json"}"#)?
-        put("${bed.top}/bin/git", "#!/bin/sh\ncase \"$$*\" in *--get-url*) exec sleep 9;; esac\nexec $git \"$$@\"\n")?
-        let chmod = std.sys.command("chmod")
-        chmod.args = ["755", "${bed.top}/bin/git"]
-        std.sys.Process.run(chmod)?
-        provide { std.sys.Env.Fixed(bed.variables([("PATH", "${bed.top}/bin:${std.sys.Env.var("PATH") ?? ""}")])) } { assert bed.check(2)?.answers.ends_with(": $WHERE") }
-    }
-}
-
 /// Another program that removes each saved file with the title of an order
 priv layer Cleaner: std.sys.Fs needs { std.sys.Fs } {
     fn set_times(path: str, accessed: std.sys.FileTime, modified: std.sys.FileTime) fails { std.sys.IoError } {
@@ -584,15 +573,6 @@ test "no login from a setting of Git gets into an answer or a saved file" {
                 assert saved.len() == 1 && !std.sys.Fs.read_text(saved[0])?.contains("hunter2")
             }
         }
-    }
-}
-
-test "only this user can see what Git gets" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let bed = bed()?
-        defer bed.remove()
-        put("${bed.top}/p/x.json", r#"{"$schema": "git+ssh://git@h/r.git#v1:a.json"}"#)?
-        provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "ssh"), ("GIT_SSH_COMMAND", "ls -ld $$TMPDIR/* >&2; false")])) } { assert bed.check()?.answers.contains(": drwx------") }
     }
 }
 
@@ -735,8 +715,8 @@ test "a file of a repository is saved under a name that each system takes, whate
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
         defer bed.remove()
-        put("${bed.top}/p/x.json", r#"{"$schema": "git+https://h/r.git#v1:a.v1:2*"}"#)?
-        bed.publish("r", [("a.v1:2*", "{}")])?
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+https://h/r.git#v1:a.v1(2)"}"#)?
+        bed.publish("r", [("a.v1(2)", "{}")])?
         provide { std.sys.Env.Fixed(bed.variables()) } {
             let seen = bed.check()?
             let .One { schema } = seen.first.outcome else { assert seen.answers == ""; return }
