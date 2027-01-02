@@ -208,7 +208,8 @@ def company(
     """Make a CA that each program trusts that starts after this."""
     ca = trustme.CA()
     ca.cert_pem.write_to_path(tmp_path / "ca.pem")
-    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "ca.pem"))
+    # OpenSSL itself does not find a file with this name there
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
     return ca
 
 
@@ -351,6 +352,7 @@ NOT_WHOLE_CHUNK = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}
             0,
             "the connection ended before the whole file had arrived",
         ),
+        (write(b""), 0, "Remote end closed connection without response"),
         (echo, 0, "the server sent an answer that is not valid HTTP"),
         (
             give(Content_Encoding="gzip"),
@@ -445,7 +447,10 @@ def test_answer_when_a_server_keeps_sending_a_little_then_ends_after_the_limit(
     server.acts["/head"] = drip(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a")
     server.acts["/body"] = drip(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n", b"a")
     server.acts["/silent"] = drip(b"", b"")
-    addresses = [f"{server.url}/{name}" for name in ("head", "body", "silent")]
+    addresses = [
+        f"{server.url}/{['head', 'body', 'silent'][number % 3]}?{number}"
+        for number in range(MOST_CONNECTIONS)
+    ]
     helper = start_helper()
     start = time.monotonic()
 
@@ -454,6 +459,7 @@ def test_answer_when_a_server_keeps_sending_a_little_then_ends_after_the_limit(
     assert SECONDS <= time.monotonic() - start < SECONDS + 5
     for address in addresses:
         assert answers[address] == (address, 0, b"the server took too long")
+    assert helper.get(f"{server.url}/next")[f"{server.url}/next"].body == FILE
 
 
 def test_address_when_it_has_other_letters_then_asks_with_escapes(
@@ -477,18 +483,38 @@ def test_login_when_the_address_has_one_then_only_its_host_gets_it(
 ) -> None:
     other = start_server()
     server.acts["/start"] = give(status=302, Location="next/step?a=1")
-    server.acts["/next/step"] = give(status=307, Location=f"{other.url}/end")
+    server.acts["/next/step"] = give(status=308, Location=f"{server.url}/last")
+    server.acts["/last"] = give(status=307, Location=f"{other.url}/end")
 
     address = f"http://user:a%40b@{server.place}/start"
     answer = start_helper().get(address)[address]
 
     assert answer == (address, 200, FILE)
-    assert server.paths() == ["/start", "/next/step?a=1"]
+    assert server.paths() == ["/start", "/next/step?a=1", "/last"]
     assert [headers["Authorization"] for _, headers in server.requests] == [
         basic("user:a@b")
-    ] * 2
+    ] * 3
     assert other.paths() == ["/end"]
     assert other.requests[0][1]["Authorization"] is None
+
+
+def test_login_when_the_host_redirects_to_its_address_with_tls_then_still_gets_it(
+    company: trustme.CA,
+    start_server: Callable[..., Server],
+    start_helper: Callable[[], Helper],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The proxy answers for the host without TLS, because that is on port 80."""
+    proxy = start_server()
+    host = proxy.behind = start_server(company.issue_cert("host.example"))
+    proxy.acts["/app.json"] = give(status=301, Location="https://host.example/app.json")
+    monkeypatch.setenv("all_proxy", proxy.url)
+
+    address = "http://user:secret@host.example/app.json"
+    answer = start_helper().get(address)[address]
+
+    assert answer == (address, 200, FILE)
+    assert host.requests[0][1]["Authorization"] == basic("user:secret")
 
 
 def test_connection_when_the_host_keeps_it_then_serves_the_next_address(
@@ -516,6 +542,24 @@ def test_connection_when_the_host_has_closed_it_then_asks_on_a_new_one(
     helper.get(f"{server.url}/first")
     with server.changed:
         assert server.changed.wait_for(lambda: server.closed, PATIENCE)
+
+    answers = helper.get(f"{server.url}/second")
+
+    assert answers[f"{server.url}/second"].body == FILE
+
+
+def test_connection_when_the_host_closes_it_at_the_next_address_then_asks_again(
+    server: Server, start_helper: Callable[[], Helper]
+) -> None:
+    """A host can close a connection while the next request is on its way."""
+
+    def close_then_give(visit: Visit) -> None:
+        act = give() if server.opened > 1 else write(b"")
+        act(visit)
+
+    server.acts["/second"] = close_then_give
+    helper = start_helper()
+    helper.get(f"{server.url}/first")
 
     answers = helper.get(f"{server.url}/second")
 

@@ -33,6 +33,7 @@ dependencies = [
     "attrs>=26.1.0",
     "certifi>=2026.11.20",
     "fastmcp>=4.2.11,<5",
+    "httpcore2>=2.18.4",
     "httpx>=0.28.1",
     "json-strong-typing>=0.4.3",
     "jsonschema>=4.26.0",

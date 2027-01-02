@@ -13,7 +13,7 @@ from mcp_json_yaml_toml.certificates import (
     RefusedError,
     UntrustedError,
     open_with_trust,
-    trusting_contexts,
+    trusting_context,
 )
 
 if TYPE_CHECKING:
@@ -56,7 +56,7 @@ def open_download(
                 raise RefusedError(error.request.url.host, refusal) from error
 
         try:
-            answer = open_with_trust(open_with, trusting_contexts())
+            answer = open_with_trust(open_with, trusting_context)
         except UntrustedError as error:
             raise UntrustedCertificateError(str(error)) from error
         yield answer

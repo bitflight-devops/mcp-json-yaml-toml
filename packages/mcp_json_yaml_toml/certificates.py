@@ -12,11 +12,8 @@ from typing import TYPE_CHECKING, TypeVar
 
 import certifi
 
-if sys.platform == "darwin":
-    import truststore
-
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable
 
 Opened = TypeVar("Opened")
 
@@ -37,6 +34,15 @@ SYSTEM_FILES = (
 if sys.platform == "win32":
     # There, /etc is a folder that every user of the computer can create
     SYSTEM_FILES = ()
+
+# The ways to check a certificate, in the order to try them. One is enough
+WAYS = [ssl.SSLContext]
+if sys.platform == "darwin":
+    import truststore
+
+    # Only macOS can tell what its keychains trust. It is asked last, because it
+    # refuses certificates that Python accepts, such as one for five years
+    WAYS.append(truststore.SSLContext)
 
 # First in the numbers of OpenSSL, then in those of macOS. No other way to check the
 # certificate, and no further CA, changes that it is for another host
@@ -60,21 +66,22 @@ class UntrustedError(Exception):
 
 
 def open_with_trust(
-    open_with: Callable[[ssl.SSLContext], Opened], contexts: Iterable[ssl.SSLContext]
+    open_with: Callable[[ssl.SSLContext], Opened],
+    context_for: Callable[[type[ssl.SSLContext]], ssl.SSLContext],
 ) -> Opened:
     """Open a connection with the first way to check certificates that refuses none.
 
     Args:
         open_with: Opens the connection, or raises RefusedError.
-        contexts: What trusting_contexts gives.
+        context_for: Gives the trusting_context for one of WAYS.
 
     Raises:
         UntrustedError: If every way refuses a certificate.
     """
     outside_its_dates = False
-    for context in contexts:
+    for way in WAYS:
         try:
-            return open_with(context)
+            return open_with(context_for(way))
         except RefusedError as refused:
             refusal = refused.refusal
             problem = (
@@ -105,25 +112,9 @@ def open_with_trust(
     raise untrusted
 
 
-def trusting_contexts() -> Iterator[ssl.SSLContext]:
-    """Trust the operating system, SSL_CERT_FILE, SSL_CERT_DIR, and certifi together.
-
-    Yields:
-        Each way to check a certificate. One is enough.
-    """
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    add_certificates(context)
-    yield context
-    if sys.platform == "darwin":
-        # Only macOS can tell what its keychains trust. It is asked last, because it
-        # refuses certificates that Python accepts, such as one for five years
-        context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        add_certificates(context)
-        yield context
-
-
-def add_certificates(context: ssl.SSLContext) -> None:
-    """Add every certificate that can be read, whichever source it is in."""
+def trusting_context(way: type[ssl.SSLContext]) -> ssl.SSLContext:
+    """Trust the operating system, SSL_CERT_FILE, SSL_CERT_DIR, and certifi together."""
+    context = way(ssl.PROTOCOL_TLS_CLIENT)
     # A file can hold only the CA that signs, and not the root above it
     context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     context.set_default_verify_paths()
@@ -151,6 +142,7 @@ def add_certificates(context: ssl.SSLContext) -> None:
             if file.is_file():
                 context.load_verify_locations(file)
     context.load_verify_locations(certifi.where())
+    return context
 
 
 def files_of_folders() -> list[Path]:
