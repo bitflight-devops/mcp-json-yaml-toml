@@ -23,8 +23,6 @@ priv enum Mode {
 pub struct Run {
     /// What was found in all values so far
     pub found: Found
-    /// The same for the walks around one for a form or a name
-    priv aside: Vec<Found>
     priv mode: Mode
     priv depth: u64
     /// Steps that may still be taken for a value, and for all of this walk through the file
@@ -69,8 +67,8 @@ pub struct Run {
 }
 
 /// Nodes that can be inside each other, for the parts of a value or for the value itself. On Windows, a program has
-/// 1 MB for its calls. On Linux, the worst schema found, `anyOf` in `anyOf`, needs 520 KB for its sentence and
-/// 460 KB for the check. Compiled for Windows, the functions of the check take about a fifth more. Files of SchemaStore need 25 nodes
+/// 1 MB for its calls. On Linux, the worst schema found, `anyOf` in `anyOf`, needs 570 KB for its sentence and
+/// 470 KB for the check. Compiled for Windows, the functions of the check take about a fifth more. Files of SchemaStore need 25 nodes
 priv const MOST_DEPTH: u64 = 200
 /// Steps for one value. A step is a node that is put to a value, or other work that takes about as long. Forms inside
 /// forms can need any number, and no file of SchemaStore needs more than 105,000. It is a count and no time, so that
@@ -102,7 +100,7 @@ priv const PERHAPS: u32 = 0x8000_0000
 priv const NONE: u32 = jyt.rules.NONE
 
 pub fn Run.new(s: jyt.rules.Schema) -> Run {
-    let r = Run { found: nothing(MOST_KEPT, 0), aside: [], mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, spent: 0, to_say: MOST_TO_SAY, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), given: .None, chosen: .None, forms: [], listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
+    let r = Run { found: nothing(MOST_KEPT, 0), mode: .Ask, depth: 0, left: 0, all: MOST_IN_FILE, spent: 0, to_say: MOST_TO_SAY, track: 0, marks: [], scope: [], open: [], here: 0, circles: 0, dates: 0, known: Map.new(), known_simple: false, shared: 0, look: blank(0, 0), given: .None, chosen: .None, forms: [], listed: 0, engines: [], sets: jyt.pattern.Sets.new(), values: Map.new() }
     for _ in s.patterns { r.engines.push(.None) }
     r
 }
@@ -160,7 +158,7 @@ priv fn work(mut r: Run, steps: u64) { r.left -= std.num.min(steps, r.left) }
 
 priv fn worse(mut worst: Answer, a: Answer) { if a is .Breaks || (a is .Unsure && worst is .Fits) { worst = a } }
 
-/// The only way to the answer `Breaks`
+/// A broken rule. It is noted as far as the walk asks for it
 priv fn fault(mut r: Run, c: Case, at: u64, place: jyt.rules.Place, move broken: Broken) -> Answer {
     match r.mode {
         .Ask | .Doubt => {},
@@ -174,7 +172,7 @@ priv fn fault(mut r: Run, c: Case, at: u64, place: jyt.rules.Place, move broken:
     .Breaks
 }
 
-/// The only way to the answer `Unsure`
+/// A rule that is not decided. It is noted if the walk asks for the reasons
 priv fn doubt(mut r: Run, t: jyt.tape.Tape, at: u64, place: jyt.rules.Place, move why: jyt.rules.Why) -> Answer {
     if r.mode is .Doubt | .Tell { work(mut r, FAULT); add_doubt(mut r.found, t, Doubt { at, place, why: move why }) }
     .Unsure
@@ -211,24 +209,24 @@ priv fn walk(mut r: Run, c: Case, mode: Mode, n: u32, at: u64) -> Answer {
 @inline
 priv fn drop_known(mut r: Run) { if r.shared == 0 && r.known.len() > FEW { r.known = Map.new() } }
 
-/// Check a part of a value.
+/// Walk through a part of a value, or through the value once more. The rules around it get no marks, and it may meet
+/// nodes again that wait for an answer.
 @inline
-priv fn inside(mut r: Run, c: Case, n: u32, at: u64) -> Answer {
+priv fn anew(mut r: Run, c: Case, mode: Mode, n: u32, at: u64) -> Answer {
     let track = std.mem.replace(mut r.track, 0)
     let here = std.mem.replace(mut r.here, r.open.len())
-    // How close a value is to a form depends on which of its parts fit, and not on what is wrong in them
-    let answer = if r.mode is .Weigh { walk(mut r, c, .Ask, n, at) } else { node(mut r, c, n, at) }
-    if r.mode is .Weigh { describe(mut r.look, at, answer) }
+    let answer = walk(mut r, c, mode, n, at)
     r.track = track
     r.here = here
     answer
 }
 
+/// Check a part of a value.
 @inline
-priv fn ask_inside(mut r: Run, c: Case, n: u32, at: u64) -> Answer {
-    let before = std.mem.replace(mut r.mode, .Ask)
-    let answer = inside(mut r, c, n, at)
-    r.mode = before
+priv fn inside(mut r: Run, c: Case, n: u32, at: u64) -> Answer {
+    // How close a value is to a form depends on which of its parts fit, and not on what is wrong in them
+    let answer = anew(mut r, c, if r.mode is .Weigh { .Ask } else { r.mode }, n, at)
+    if r.mode is .Weigh { describe(mut r.look, at, answer) }
     answer
 }
 
@@ -330,13 +328,7 @@ priv fn odd_step(mut r: Run, c: Case, node: jyt.rules.Node, rule: jyt.rules.Rule
 priv fn has_format(s: jyt.rules.Schema, node: jyt.rules.Node, date: [u8]) -> bool {
     let format = if date[2] == ':' { "time" } else if date.len == 10 { "date" } else { "date-time" }
     let own = s.tape_of(node.place)
-    let row = node.place.row.to_u64()
-    let i = row + 1
-    while i < own.after(row) {
-        if std.bytes.eq(own.key(i), "format") { return std.bytes.eq(own.value(i), format) }
-        i = own.after(i)
-    }
-    false
+    own.find(node.place.row.to_u64(), ["format"]) is .Some(row) && std.bytes.eq(own.value(row), format)
 }
 
 @inline(never)
@@ -359,7 +351,7 @@ priv fn strict(mut r: Run, c: Case, n: u32, at: u64) -> Answer {
 @inline(never)
 priv fn strict_inside(mut r: Run, c: Case, n: u32, at: u64) -> Answer {
     let dates = r.dates
-    let answer = ask_inside(mut r, c, n, at)
+    let answer = anew(mut r, c, .Ask, n, at)
     if answer is .Fits && dates != r.dates { .Unsure } else { answer }
 }
 
@@ -461,14 +453,14 @@ priv fn members(mut r: Run, c: Case, place: jyt.rules.Place, m: jyt.rules.Member
             let (pattern, n, row) = c.schema.by_pattern[k.to_u64()]
             let found = finds(mut r, c.schema, pattern, c.tape.key(i)) catch { problem => {
                 perhaps = true
-                if !(ask_inside(mut r, c, n, i) is .Fits) { worse(mut worst, doubt(mut r, c.tape, i, .{ file: place.file, row }, .Pattern { pattern: c.schema.patterns[pattern.to_u64()].clone(), problem })) }
+                if !(anew(mut r, c, .Ask, n, i) is .Fits) { worse(mut worst, doubt(mut r, c.tape, i, .{ file: place.file, row }, .Pattern { pattern: c.schema.patterns[pattern.to_u64()].clone(), problem })) }
                 false
             } }
             if found { named = true; worse(mut worst, inside(mut r, c, n, i)) }
         }
         if !named && has_others {
             let rule = jyt.rules.Place { file: place.file, row: m.others_row }
-            if perhaps { if !(ask_inside(mut r, c, m.others, i) is .Fits) { worse(mut worst, doubt(mut r, c.tape, i, rule, .Unseen)) } }
+            if perhaps { if !(anew(mut r, c, .Ask, m.others, i) is .Fits) { worse(mut worst, doubt(mut r, c.tape, i, rule, .Unseen)) } }
             else if forbids { worst = fault(mut r, c, i, rule, .Unknown { names: row_or_none(m.names_row), patterns: row_or_none(m.patterns_row) }) }
             else if !c.schema.allows_all(m.others) { worse(mut worst, inside(mut r, c, m.others, i)) }
         }
@@ -543,7 +535,7 @@ priv fn names(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> A
         let name = jyt.tape.Tape.new()
         name.simple(.String, "", c.tape.key(i), 0)
         let own = Case { schema: c.schema, tape: name }
-        let answer = ask_inside(mut r, own, n, 0)
+        let answer = anew(mut r, own, .Ask, n, 0)
         if answer is .Breaks {
             let faults: Vec<Fault> = []
             if r.mode is .Tell { faults = apart(mut r, own, .Tell, n, 0).faults; put_at(mut faults, i) }
@@ -570,28 +562,25 @@ priv fn names(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> A
 /// What a walk finds, apart from what was found before
 @inline(never)
 priv fn apart(mut r: Run, c: Case, mode: Mode, n: u32, at: u64) -> Part {
-    set_aside(mut r, at)
-    let chosen = std.mem.replace(mut r.chosen, .None)
-    let (track, here) = (std.mem.replace(mut r.track, 0), std.mem.replace(mut r.here, r.open.len()))
-    let depends = std.mem.replace(mut r.look.depends, false)
+    let before = set_aside(mut r, at)
+    let chosen = std.mem.take(mut r.chosen)
+    let depends = std.mem.take(mut r.look.depends)
     r.listed += 1
-    let _ = walk(mut r, c, mode, n, at)
+    let _ = anew(mut r, c, mode, n, at)
     r.listed -= 1
     r.look.depends = depends
-    r.track = track
-    r.here = here
     r.chosen = chosen
-    take_part(mut r)
+    take_part(mut r, move before)
 }
 
-/// Keep what was found so far elsewhere. It is large, and stays out of the frames of calls inside each other.
+/// Make room for what is found in the value at `at`. What was found before is large, and stays out of the frames of
+/// calls inside each other.
 @inline(never)
-priv fn set_aside(mut r: Run, at: u64) { r.aside.push(std.mem.replace(mut r.found, nothing(MOST_IN_FORM, at))) }
+priv fn set_aside(mut r: Run, at: u64) -> Box<Found> { Box.new(std.mem.replace(mut r.found, nothing(MOST_IN_FORM, at))) }
 
 @inline(never)
-priv fn take_part(mut r: Run) -> Part {
-    std.mem.swap(mut r.found, mut r.aside[r.aside.len() - 1])
-    let Found { faults, doubts, more_faults, .. } = r.aside.pop() ?? nothing(0, 0)
+priv fn take_part(mut r: Run, move before: Box<Found>) -> Part {
+    let Found { faults, doubts, more_faults, .. } = std.mem.replace(mut r.found, std.Box.into_inner(move before))
     Part { faults, doubts, more_faults }
 }
 
@@ -622,7 +611,7 @@ priv fn contains(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, least: u32
     while i < c.tape.after(at) {
         if is_out(mut r, c.tape, at, place, mut out) { return out }
         let before = r.dates
-        let answer = ask_inside(mut r, c, n, i)
+        let answer = anew(mut r, c, .Ask, n, i)
         if answer is .Unsure { perhaps += 1 } else if answer is .Fits { if r.dates == before { sure += 1 } else { dates += 1 } }
         if marks && r.track > 0 && !(answer is .Breaks) { r.marks.push(if answer is .Fits { i.to_u32() } else { i.to_u32() | PERHAPS }) }
         i = c.tape.after(i)
@@ -633,7 +622,7 @@ priv fn contains(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, least: u32
     if r.mode is .Ask | .Weigh { return .Unsure }
     i = at + 1
     while i < c.tape.after(at) && r.left > 0 {
-        if strict_inside(mut r, c, n, i) is .Unsure { let _ = explain(mut r, c, n, i) }
+        if strict_inside(mut r, c, n, i) is .Unsure { explain(mut r, c, n, i) }
         i = c.tape.after(i)
     }
     undecided(mut r, c.tape, at, place)
@@ -641,13 +630,7 @@ priv fn contains(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, least: u32
 
 /// Say why a schema cannot be decided for a value, and nothing of what it breaks.
 @inline(never)
-priv fn explain(mut r: Run, c: Case, n: u32, at: u64) -> Answer {
-    let (track, here) = (std.mem.replace(mut r.track, 0), std.mem.replace(mut r.here, r.open.len()))
-    let answer = walk(mut r, c, .Doubt, n, at)
-    r.track = track
-    r.here = here
-    answer
-}
+priv fn explain(mut r: Run, c: Case, n: u32, at: u64) { let _ = anew(mut r, c, .Doubt, n, at) }
 
 @inline(never)
 priv fn not(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> Answer {
@@ -659,7 +642,7 @@ priv fn not(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> Ans
         .Breaks => .Fits,
         .Unsure => {
             if r.mode is .Ask | .Weigh { return .Unsure }
-            let _ = explain(mut r, c, n, at)
+            explain(mut r, c, n, at)
             undecided(mut r, c.tape, at, place)
         },
     }
@@ -700,9 +683,9 @@ priv fn branch(mut r: Run, c: Case, place: jyt.rules.Place, condition: u32, then
         return answer
     }
     if r.mode is .Ask | .Weigh { return .Unsure }
-    let _ = explain(mut r, c, condition, at)
-    if one is .Unsure { let _ = explain(mut r, c, then, at) }
-    if two is .Unsure { let _ = explain(mut r, c, other, at) }
+    explain(mut r, c, condition, at)
+    if one is .Unsure { explain(mut r, c, then, at) }
+    if two is .Unsure { explain(mut r, c, other, at) }
     undecided(mut r, c.tape, at, place)
 }
 
@@ -736,7 +719,7 @@ priv fn others(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64, mar
             if forbids && c.tape.rows[at].type is .Object { worst = fault(mut r, c, i, place, .Unknown { names: .None, patterns: .None }) }
             else { worse(mut worst, inside(mut r, c, n, i)) }
             if r.track > 0 { r.marks.push(i.to_u32()) }
-        } else if (!met || seen[k] & PERHAPS != 0) && !(ask_inside(mut r, c, n, i) is .Fits) { worse(mut worst, doubt(mut r, c.tape, i, place, .Unseen)) }
+        } else if (!met || seen[k] & PERHAPS != 0) && !(anew(mut r, c, .Ask, n, i) is .Fits) { worse(mut worst, doubt(mut r, c.tape, i, place, .Unseen)) }
         if worst is .Breaks && r.mode is .Ask { break }
         i = c.tape.after(i)
     }

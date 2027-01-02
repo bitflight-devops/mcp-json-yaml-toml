@@ -184,8 +184,7 @@ priv fn Describe.kind_of(mut d: Describe, tape: jyt.tape.Tape, node: u32, at: u6
     loop {
         let p = d.nodes[place.to_u64()].place
         if p == NONE || d.plan.places[p.to_u64()].by.is_empty() { return place }
-        let found = tape.find(at, d.plan.places[p.to_u64()].by)
-        if found is .None && tape.rows[at].next == jyt.tape.OPEN { d.unsure += 1 }
+        if tape.rows[at].next == jyt.tape.OPEN && tape.find(at, d.plan.places[p.to_u64()].by) is .None { d.unsure += 1 }
         let text = jyt.plan.value_of(tape, at, d.plan.places[p.to_u64()].by)
         if jyt.plan.names_none(text) { d.nodes[place.to_u64()].long_kinds += 1; return NONE }
         let kind = d.nodes[place.to_u64()].kinds.lookup_str(text) ?? NONE

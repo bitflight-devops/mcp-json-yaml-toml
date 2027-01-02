@@ -2,9 +2,13 @@
 ///
 /// It tries one way through a pattern after the other. Two ways that come to the same place in the pattern and in
 /// the text end alike, so the second one is not tried, and no pattern takes long for that. Only if a pattern names an
-/// earlier part, it matters what that was, and the tries can be many. The package `regex` has two engines, and says
-/// here only which characters are in a set: neither tells how many steps it takes, and the one that knows earlier
-/// parts finds no match if such a part was left out, where ECMAScript takes it for an empty text.
+/// earlier part, it matters what that was, and the tries can be many.
+///
+/// The package `regex` has two engines, and says here only which characters are in a set. One knows no earlier parts,
+/// and few of the ways to look ahead or behind. The other one knows both. It has the same limit for each search, which
+/// seven patterns of SchemaStore reach with a long text, and it does not tell how many steps a search took, so a check
+/// could not count them. And it finds no match if an earlier part was left out, where ECMAScript takes it for an empty
+/// text.
 namespace jyt.pattern
 
 /// Why nobody can say whether a pattern is found in a text

@@ -172,19 +172,20 @@ pub fn Tape.hash(t: Tape, at: u64) -> u64 {
     mix(h, 11)
 }
 
-/// The value at the end of a path of names, or nothing.
+/// The value at the end of a path of names, or nothing. Of a name that an object has twice, the last one counts, as for
+/// the programs that read the file.
 pub fn Tape.find(t: Tape, at: u64, path: Vec<str>) -> Option<u64> {
     let place = at
     for name in path {
         if !(t.rows[place].type is .Object) { return .None }
+        let last: Option<u64> = .None
         let child = place + 1
         let end = t.after(place)
-        loop {
-            if child >= end || t.rows[child].type is .Leave { return .None }
-            if std.bytes.eq(t.key(child), name) { break }
+        while child < end && !(t.rows[child].type is .Leave) {
+            if std.bytes.eq(t.key(child), name) { last = .Some(child) }
             child = t.after(child)
         }
-        place = child
+        place = last?
     }
     .Some(place)
 }
