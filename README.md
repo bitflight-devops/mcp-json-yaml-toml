@@ -144,7 +144,7 @@ PATH="$HOME/.blood/bin:$PATH" scripts/build_core.sh
 
 ### Run the benchmarks
 
-The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) measures `benchmarks/test_internals.py` and `benchmarks/test_start.py` on each pull request and reports changes in performance.
+The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) measures them on each pull request and reports changes in performance.
 
 ```bash
 # Run the benchmarks once, as tests
@@ -154,7 +154,7 @@ uv run pytest benchmarks/ --no-cov -n 0
 uv run pytest benchmarks/ --codspeed --no-cov -n 0
 ```
 
-`benchmarks/test_tools.py` calls the tools, and the tools start `jyt-core`. CI runs these benchmarks once, as tests, and does not measure them. Before and after you change `jyt-core`, or how the server starts it, measure them yourself. `benchmarks/test_internals.py` measures the steps in Python.
+`benchmarks/test_tools.py` measures the tools with the work of `jyt-core`, `benchmarks/test_start.py` the start of the program, and `benchmarks/test_internals.py` the steps in Python. CodSpeed counts instructions in a simulated processor, so its values are good for comparing commits. On your computer, the same command measures real time.
 
 ### Check your changes
 

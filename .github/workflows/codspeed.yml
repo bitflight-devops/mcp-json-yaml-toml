@@ -39,12 +39,40 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      # The benchmarks of the tools need jyt-core, which this job does not build
       - name: Run benchmarks
         uses: CodSpeedHQ/action@v5.8.3
         with:
           mode: simulation
           run: uv run pytest benchmarks/test_internals.py --codspeed --no-cov -n 0
+
+  tools:
+    name: Benchmarks of the tools
+    runs-on: ubuntu-24.04
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Build jyt-core
+        uses: ./.github/actions/build-wheel
+
+      - name: Run benchmarks
+        uses: CodSpeedHQ/action@v5.8.3
+        env:
+          # jyt-core does most of the work. Without this setting, its time is missing
+          CODSPEED_SIMULATION_TRACK_SUBPROCESS: "true"
+        with:
+          mode: simulation
+          run: uv run pytest benchmarks/test_tools.py --codspeed --no-cov -n 0
 
   start:
     name: Start of the program (${{ matrix.program }})

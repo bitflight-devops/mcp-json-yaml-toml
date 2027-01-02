@@ -1,8 +1,4 @@
-"""Benchmarks of the steps in Python.
-
-CI measures these, and not the benchmarks of the tools in ``test_tools.py``, which need
-``jyt-core``.
-"""
+"""Benchmarks of the steps in Python, without ``jyt-core``."""
 
 from __future__ import annotations
 
