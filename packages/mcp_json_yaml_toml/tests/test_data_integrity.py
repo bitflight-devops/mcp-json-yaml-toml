@@ -152,7 +152,9 @@ def test_data_when_key_has_special_characters_then_outlines_exactly_that_key(
 
     response = data(str(source), key_path=f"{key_path}.x")
 
-    assert response["result"].endswith(".x  number, 1x: 9\n")
+    # yq reads * as a wildcard, so a step behind such a key carries a ?
+    mark = "?" if "*" in name else ""
+    assert response["result"].endswith(f".x{mark}  number, 1x: 9\n")
 
 
 TAGGED_YAML = (
