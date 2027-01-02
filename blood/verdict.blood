@@ -124,7 +124,7 @@ priv fn repeated(t: jyt.tape.Tape) -> Vec<u64> {
         let i = at + 1
         while i < t.after(at) { keys.push((std.hash.xxh64(t.key(i), 0), i)); i = t.after(i) }
         if keys.len() > FEW { keys.sort() }
-        for k in 1..std.num.max(keys.len(), 1) {
+        for k in 1..keys.len() {
             let same = if keys.len() > FEW { keys[k].0 == keys[k - 1].0 } else { keys[0..k].any({ (e: (u64, u64)) -> bool => e.0 == keys[k].0 }) }
             if same { out.push(keys[k].1) }
         }
@@ -169,7 +169,7 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
     }
     let number: u64 = 0
     loop {
-        let more = s.next(if s.format is .Document && !seen.large { s.size + 1 } else { jyt.source.PIECE }) catch { jyt.source.Fault { text, id } => { seen.schema_named = s.schema_named.clone(); fail jyt.source.Fault { text, id } } }
+        let more = s.next(if s.format is .Document && !seen.large { s.size + 1 } else { jyt.source.PIECE }) catch { why => { seen.schema_named = s.schema_named.clone(); fail why } }
         if !more { break }
         let part: jyt.words.Part = if seen.lines { .Line } else if s.documents() > 1 { .Document(number) } else if document is .Some(n) { .Only(n) } else { .File }
         number += 1

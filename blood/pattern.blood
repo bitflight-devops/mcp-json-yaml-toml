@@ -96,7 +96,7 @@ priv fn hex(text: [u8], mut p: Parser, count: u64) -> u32 fails { Problem } {
     if p.at + count > text.len { fail .Refused("") }
     let value: u32 = 0
     for c in text[p.at..p.at + count] {
-        let digit: u8 = if c >= '0' && c <= '9' { c - '0' } else if c | 32 >= 'a' && c | 32 <= 'f' { (c | 32) - 'a' + 10 } else { fail .Refused("") }
+        let .Some(digit) = std.enc.hex_nibble(c) else { fail .Refused("") }
         value = value * 16 + digit.to_u32()
     }
     p.at += count
@@ -116,7 +116,7 @@ priv fn plus(a: u32, b: u32) -> u32 { std.num.min(a.to_u64() + b.to_u64(), WITHO
 
 priv fn times(a: u32, b: u32) -> u32 { std.num.min(a.to_u64() * b.to_u64(), WITHOUT_END.to_u64()).to_u32() }
 
-priv fn starts(text: [u8], at: u64, with: str) -> bool { at + with.len() <= text.len && std.bytes.eq(text[at..at + with.len()], with) }
+priv fn starts(text: [u8], at: u64, with: str) -> bool { std.bytes.starts_with(text[at..], with) }
 
 /// Whether a part in round brackets, which is open before this place, has a number, and whether it has a name too
 priv fn counts(text: [u8], at: u64) -> (bool, bool) {

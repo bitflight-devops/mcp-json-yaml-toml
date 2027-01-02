@@ -74,7 +74,7 @@ priv fn take(mut m: Map<u64, u32>, key: u64) -> bool {
 /// Whether a finding is one to tell. `id` says what it is, `item` what the item holds that it is in, or 0 if
 /// that is too much to compare, and `place` where it is.
 pub fn Since.tells(mut s: Since, id: u64, item: u64, place: u64) -> bool {
-    if s.stage is .Alone || s.full { return s.stage is .Alone | .New }
+    if s.full { return s.stage is .New }
     let by_item = jyt.tape.mix(jyt.tape.mix(id, 0), item)
     let by_place = jyt.tape.mix(jyt.tape.mix(id, 1), place)
     match s.stage {

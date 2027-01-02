@@ -226,7 +226,7 @@ pub fn Schema.member(s: Schema, of: u32, name: [u8]) -> Option<Member> {
     if e == NONE { .None } else { .Some(s.named[e.to_u64()]) }
 }
 
-/// Add a name. `name` is a view of the same bytes as `place`.
+/// Add a name, or the rules or the bit of one that is there. The answer is false for a name that `required` has twice.
 priv fn add_member(mut s: Schema, of: u32, place: Place, node: u32, bit: u64) -> bool {
     if (s.named.len() + 1) * 2 > s.table.len() {
         let size = s.table.len() * 2
