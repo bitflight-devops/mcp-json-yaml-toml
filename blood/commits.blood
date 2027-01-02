@@ -30,10 +30,9 @@ pub fn Commits.look(c: Commits, version: jyt.place.Version) -> Option<Result<jyt
 pub fn Commits.file(c: Commits, commit: jyt.commit.Commit, path: str) -> Option<Result<str, str>> needs { std.sys.Fs, std.sys.Clock } {
     if commit.at(path).no_file() is .Some(why) { return .Some(.Err(why)) }
     let id = commit.content(path)?
-    let exact = jyt.place.version_of(commit.top)
-    let file = c.content(exact, id, path)
+    let file = c.content(commit.version, id, path)
     if holds(file, id) { return .Some(.Ok(file)) }
-    .Some(.Err(jyt.saved.failure(c.list(exact))?))
+    .Some(.Err(jyt.saved.failure(c.list(commit.version))?))
 }
 
 /// What Git has to get: the commit where `version` leads, or only more files of the `known` one, which it led to
@@ -47,7 +46,7 @@ pub fn Commits.get(c: Commits, ask: Ask, asked: std.time.Timestamp, until: std.t
     let sooner = std.time.add(c.began, std.time.seconds(PATIENCE)) ?? until
     let end = if saved is .Some(_) && std.time.between(sooner, until).ns > 0 { sooner } else { until }
     try { .Ok(c.fetched(ask, saved, end)?) } catch { jyt.git.Failed { why } => {
-        jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(jyt.place.version_of(commit.top)) } else { c.tip(ask.version) }, why, asked)
+        jyt.saved.remember_failure(if ask.known is .Some(commit) { c.list(commit.version) } else { c.tip(ask.version) }, why, asked)
         if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) }
     } }
 }
@@ -57,14 +56,13 @@ priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, 
     wanted.append_cloned(ask.paths)
     let files: Map<str, Vec<str>> = Map.new()
     let got = c.git.get(ask.version, ask.known, { commit =>
-        let exact = jyt.place.version_of(commit.top)
-        let paths = [jyt.place.Shared { version: exact.clone(), path: path.clone() }.address() for path in wanted]
+        let paths = [jyt.place.Shared { version: commit.version.clone(), path: path.clone() }.address() for path in wanted]
         // Whoever needs the address of one schema in a `.schemas` needs all of them, and a side file can extend another
         // catalog of its repository
         if ask.known is .None { paths.append_move(commit.paths() { _, name => jyt.beside.is_in_schemas(name) }) }
         for path in paths {
             let .Some(id) = commit.content(path) else { continue }
-            let file = c.content(exact, id, path)
+            let file = c.content(commit.version, id, path)
             if !holds(file, id) { files.push_entry(id, file) }
         }
         files.keys()
@@ -73,17 +71,16 @@ priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, 
     let commit = got.commit
     if ask.known is .Some(_) { return commit }
     // A commit counts from here on, when all of it is there
-    let exact = jyt.place.version_of(commit.top)
-    save(c.list(exact), with_sum(commit.list.view_of()))?
-    save(c.tip(ask.version), std.bytes.of_str(exact.name))?
-    if saved is .Some(before) && before.top != commit.top { c.forget(jyt.place.version_of(before.top)) }
+    save(c.list(commit.version), with_sum(commit.list.view_of()))?
+    save(c.tip(ask.version), std.bytes.of_str(commit.version.name))?
+    if saved is .Some(before) && before.version != commit.version { c.forget(before.version) }
     commit
 }
 
 /// The files that were read in a commit, as in `Ask`. Somebody will read them in the next one, maybe without a network
 priv fn Commits.used(c: Commits, commit: jyt.commit.Commit) -> Vec<str> needs { std.sys.Fs } {
     let there: Set<str> = Set.new()
-    for f in std.sys.Fs.list(c.repository(jyt.place.version_of(commit.top))) catch { std.sys.IoError { .. } => { return [] } } { there.insert(f.name.split(".")[0].clone()) }
+    for f in std.sys.Fs.list(c.repository(commit.version)) catch { std.sys.IoError { .. } => { return [] } } { there.insert(f.name.split(".")[0].clone()) }
     [jyt.place.from_top(path) for path in commit.paths() { id, _ => there.contains(id) }]
 }
 

@@ -1,10 +1,10 @@
 /// The files of a commit in another Git repository.
 namespace jyt.commit
 
-/// All paths here are whole ones, which start with `top`.
+/// All paths here are whole ones, which start with the address of the commit.
 pub struct Commit {
-    /// Where its paths start, as in `jyt.place.commit_of`
-    pub top: str
+    /// Its name is the ID of the commit
+    pub version: jyt.place.Version
     /// What `git diff-tree --root -r -z` says: the ID of the commit, and for each file
     /// `:000000 <mode> <zeros> <ID of the content> A` and its path, each with a NUL at its end. It is searched and
     /// not split, because a commit can have 100,000 files. The bytes of the whole paths give the order
@@ -28,7 +28,7 @@ pub fn read(repository: str, move list: std.bytes.Bytes) -> Option<Commit> {
         last = next
         at = next.end + 1
     }
-    .Some(Commit { top: jyt.place.Version { repository: repository.clone(), name: id }.top(), list: move list })
+    .Some(Commit { version: .{ repository: repository.clone(), name: id }, list: move list })
 }
 
 pub fn Commit.at(c: Commit, path: str) -> jyt.disk.Thing {
@@ -60,7 +60,8 @@ pub fn Commit.names(c: Commit, folder: str) -> Vec<str> {
 /// The paths that `keep` wants, by the ID of what is there and the name from the top of the repository
 pub fn Commit.paths(c: Commit, keep: (str, str) -> bool) -> Vec<str> {
     let out: Vec<str> = []
-    c.each("") { entry, name => if keep(c.id(entry), name) { out.push(jyt.place.under(c.top, name)) } }
+    let top = c.version.top()
+    c.each("") { entry, name => if keep(c.id(entry), name) { out.push(jyt.place.under(top, name)) } }
     out
 }
 
@@ -119,4 +120,4 @@ priv fn Commit.first(c: Commit, start: str) -> Option<Entry> {
     if std.bytes.starts_with(list[entry.start..entry.end], start) { .Some(entry) } else { .None }
 }
 
-priv fn Commit.name(c: Commit, path: str) -> str { jyt.place.decoded(path[c.top.len()..path.len()].clone()) }
+priv fn Commit.name(c: Commit, path: str) -> str { jyt.place.decoded(jyt.place.from_top(path)) }

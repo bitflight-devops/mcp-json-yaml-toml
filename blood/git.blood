@@ -35,7 +35,7 @@ pub fn installed() -> Git needs { std.sys.Env, std.sys.Fs } {
 /// contents that `wants` names by their IDs.
 pub fn Git.get(g: Git, version: jyt.place.Version, known: Option<jyt.commit.Commit>, wants: (jyt.commit.Commit) -> Vec<str>, until: std.time.Timestamp) -> Got needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Failed } {
     // The IDs of a repository have one of two forms. Only its server knows which, unless there is one already
-    let id = if known is .Some(commit) { jyt.place.version_of(commit.top).name } else if version.is_id() { version.name.clone() } else { "" }
+    let id = if known is .Some(commit) { commit.version.name.clone() } else if version.is_id() { version.name.clone() } else { "" }
     let long = id.len() == 64
     match try g.get_with(long, version, known, wants, until) {
         .Ok(got) => got,

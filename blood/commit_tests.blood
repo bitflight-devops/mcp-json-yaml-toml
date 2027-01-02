@@ -20,13 +20,13 @@ priv struct Other {
 /// One that ends with `@` is a link, and one that ends with a slash is a submodule
 priv const FILES: [str; 10] = [".schemas/catalog.json", ".schemas/config.json", ".schemas/own.json", "c/x.json", "more/.schemas/catalog.json@", "only/.schemas/config.json", "parts/a #1.json", "parts/link.json@", "parts/order.json", "parts/sub/"]
 
-priv fn commit(top: str) -> Result<jyt.commit.Commit, str> {
+priv fn commit(id: str) -> Result<jyt.commit.Commit, str> {
     let list = "$ID\0"
     for f in FILES {
         let (mode, path) = if f.ends_with("@") { ("120000", f[0..f.len() - 1].clone()) } else if f.ends_with("/") { ("160000", f[0..f.len() - 1].clone()) } else { ("100644", f.clone()) }
         list.push(":000000 $mode 0000000000000000000000000000000000000000 $ID A\0$path\0")
     }
-    .Ok(.{ top: top.clone(), list: std.bytes.Bytes.from_vec(std.bytes.of_str(list)) })
+    .Ok(.{ version: at(id), list: std.bytes.Bytes.from_vec(std.bytes.of_str(list)) })
 }
 
 priv fn entry(url: str, pattern: str) -> jyt.catalog.Entry { .{ url: url.clone(), name: "", description: "", patterns: [pattern.clone()] } }
@@ -44,8 +44,8 @@ priv fn give_shared(mut f: Facts, which: u64, other: Other) {
         2 => f.give_folder("/home/me", .{ has_catalog: true }),
         3 => f.give_catalog("/p/.schemas/catalog.json", .Holds(.{ folder: "/p/.schemas", entries: [entry("git+https://h/r.git#v2:parts/order.json", "d/own.json"), entry("git+https://h/r.git#v1:parts/order.json", "d/own.json"), entry("git+https://h/unfit.git#v1:a.json", "*/own.json")] })),
         4 => f.give_side("/p/.schemas/config.json", .Holds(.{ folder: "/p/.schemas", extends: [extended(at("v1"), "**"), extended(at("v2"), "**"), extended(NEVER, "other/**")] })),
-        5 => f.give_tip(at("v1"), if other.v1_is_lost { .Err("the server did not answer") } else { commit(TOP) }),
-        6 => f.give_tip(at("v2"), commit(TOP)),
+        5 => f.give_tip(at("v1"), if other.v1_is_lost { .Err("the server did not answer") } else { commit(ID) }),
+        6 => f.give_tip(at("v2"), commit(ID)),
         7 => f.give_catalog("$TOP.schemas/catalog.json", .Holds(.{ folder: "$TOP.schemas", entries: [entry(url, pattern) for (url, pattern) in other.entries] })),
         8 => f.give_side("$TOP.schemas/config.json", .Holds(.{ folder: "$TOP.schemas", ..other.side.clone() })),
         9 => f.give_beside("$TOP.schemas", match other.beside { .Ok(files) => .Ok(.{ shared: false, files: files.clone() }), .Err(why) => .Err(why.clone()) }),
@@ -151,7 +151,7 @@ test "what a path in a commit leads to" {
         ("git+https://h/r.git#$ID:parts/order.json", "${TOP}parts/order.json in /cache/order of ${TOP}parts/order.json, follows "),
     ] {
         let known = known_of(.{ entries: [(url.clone(), "**")] })
-        known.give_tip(at(ID), commit(TOP))
+        known.give_tip(at(ID), commit(ID))
         assert answer("path", known)?.replace(", by $TOP.schemas/catalog.json", "") == expected
     }
 }
@@ -286,7 +286,7 @@ test "what two shared catalogs have is asked for together, one kind of file afte
                         .Side(p) => known.give_side(p, .Holds(.{ folder, extends: if p.starts_with("/p/") { [extended(at("v1"), "**"), extended(at("v2"), "**")] } else { [] } })),
                         .Beside(p) => known.give_beside(p, .Ok(.{ shared: false, files: [] })),
                         .Text(p) => known.give_text(p, .Err("the web does not have it")),
-                        .Tip(version) => known.give_tip(version, commit("git+https://h/r.git#$ID${version.name}:")),
+                        .Tip(version) => known.give_tip(version, commit("$ID${version.name}")),
                     }
                 }
                 if !far.is_empty() { asked.push(std.text.join(far, " ")) }
@@ -325,7 +325,7 @@ test "each file, folder, and submodule is found wherever it stands in the list" 
     for most in 0..=ORDERED.len() {
         let .Some(commit) = jyt.commit.read("https://h/r.git", list_of([p.clone() for p in ORDERED[0..most]])) else { assert false; return }
         for i in 0..ORDERED.len() {
-            let path = jyt.place.under(commit.top, ORDERED[i])
+            let path = jyt.place.under(commit.version.top(), ORDERED[i])
             let is_sub = ORDERED[i].contains("sub")
             assert commit.content(path) == (if i < most && !is_sub { .Some(id_of(i)) } else { .None })
             assert commit.at(path) is .Closed(_) == (i < most && is_sub)
@@ -334,7 +334,7 @@ test "each file, folder, and submodule is found wherever it stands in the list" 
         }
         for (folder, first) in [("d", "d/a"), ("d/e", "d/e/f"), ("d/e/g", "d/e/g/h")] {
             let is_there = ORDERED[0..most].any({ p => p == first })
-            assert commit.at("${commit.top}$folder") is .Folder == is_there && commit.at("${commit.top}$folder") is .Absent == !is_there
+            assert commit.at("${commit.version.top()}$folder") is .Folder == is_there && commit.at("${commit.version.top()}$folder") is .Absent == !is_there
         }
     }
 }
@@ -342,7 +342,7 @@ test "each file, folder, and submodule is found wherever it stands in the list" 
 test "the names in a folder are those of its files and submodules, and of nothing below or beside it" {
     let .Some(commit) = jyt.commit.read("https://h/r.git", list_of(ORDERED)) else { assert false; return }
     for (folder, expected) in [("d", "a e-f e0"), ("d/e", "f"), ("d/e/g", "h"), ("d/e/f", ""), ("gone", ""), ("", std.text.join([p.clone() for p in ORDERED if !p.contains("/")], " "))] {
-        assert std.text.join(commit.names(jyt.place.under(commit.top, folder)), " ") == expected
+        assert std.text.join(commit.names(jyt.place.under(commit.version.top(), folder)), " ") == expected
     }
 }
 

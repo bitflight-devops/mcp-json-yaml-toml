@@ -86,7 +86,7 @@ pub fn Supply.take(mut s: Supply, came: Came) -> Vec<jyt.choice.Fact> needs { st
         .Git { facts, result } => {
             for fact in facts {
                 if fact is .Tip(version) { s.lead(version, result) } else if fact is .Catalog(path) | .Side(path) | .Beside(path) | .Text(path) {
-                    if result is .Err(why) && jyt.place.commit_of(path) is .Some(top) { s.failed.insert(jyt.place.version_of(top), why.clone()) }
+                    if result is .Err(why) && jyt.place.commit_of(path) is .Some(exact) { s.failed.insert(exact, why.clone()) }
                     s.give_shared(fact, path, true)
                 }
             }
@@ -104,17 +104,13 @@ priv fn Supply.give_tip(mut s: Supply, version: jyt.place.Version, files: Vec<st
 }
 
 priv fn Supply.lead(mut s: Supply, version: jyt.place.Version, commit: Result<jyt.commit.Commit, str>) {
-    if commit is .Ok(c) {
-        let exact = jyt.place.version_of(c.top)
-        if !s.led.contains(exact) { s.led.insert(exact, version.clone()) }
-    }
+    if commit is .Ok(c) && !s.led.contains(c.version) { s.led.insert(c.version.clone(), version.clone()) }
     s.known.give_tip(version, commit.clone())
 }
 
 priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, tried: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let .Some(commits) = s.commits else { return true }
     let .Some(commit) = s.known.commit(path) else { return true }
-    let exact = jyt.place.version_of(commit.top)
     let names: Vec<str> = []
     let paths: Vec<str> = [path.clone()]
     if fact is .Beside(_) {
@@ -123,13 +119,13 @@ priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, trie
     }
     let files: Vec<Result<str, str>> = []
     let missing: Vec<str> = []
-    let lost: Option<str> = s.failed.lookup(exact)
+    let lost: Option<str> = s.failed.lookup(commit.version)
     if lost is .None && tried { lost = .Some("somebody has removed the saved file") }
     for p in paths {
         if commits.file(commit, p) is .Some(file) { files.push(file) } else if lost is .Some(why) { files.push(.Err(why.clone())) } else { missing.push(jyt.place.from_top(p)) }
     }
     if !missing.is_empty() {
-        s.order(fact, s.led.get(exact) ?? exact, .Some(commit.to_owned()), missing)
+        s.order(fact, s.led.get(commit.version) ?? commit.version.clone(), .Some(commit.to_owned()), missing)
         return false
     }
     match fact {

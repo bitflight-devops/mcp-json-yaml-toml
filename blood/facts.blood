@@ -82,9 +82,8 @@ pub fn Facts.give_text(mut f: Facts, address: str, move file: Result<str, str>) 
 pub fn Facts.give_tip(mut f: Facts, version: jyt.place.Version, move commit: Result<jyt.commit.Commit, str>) {
     match move commit {
         .Ok(c) => {
-            let exact = jyt.place.version_of(c.top)
-            f.tips.insert(version.clone(), .Ok(exact.clone()))
-            f.commits.insert(exact, move c)
+            f.tips.insert(version.clone(), .Ok(c.version.clone()))
+            f.commits.insert(c.version.clone(), move c)
         },
         .Err(why) => f.tips.insert(version.clone(), .Err(why)),
     }
@@ -116,7 +115,7 @@ pub fn Facts.tip(f: Facts, shared: jyt.place.Shared) -> Result<str, str> fails {
 }
 
 /// The commit that has a path, or nothing for a path on this disk
-pub fn Facts.commit(f: Facts, path: str) -> Option<view jyt.commit.Commit> from { f } { f.commits.get_view(jyt.place.version_of(jyt.place.commit_of(path)?)) }
+pub fn Facts.commit(f: Facts, path: str) -> Option<view jyt.commit.Commit> from { f } { f.commits.get_view(jyt.place.commit_of(path)?) }
 
 pub fn Facts.at(f: Facts, path: str) -> There fails { Wants } {
     if f.commit(path) is .Some(commit) { return There { real: path.clone(), thing: commit.at(path) } }

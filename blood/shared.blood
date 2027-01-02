@@ -67,14 +67,12 @@ pub fn Version.is_id(v: Version) -> bool { (v.name.len() == 40 || v.name.len() =
 /// The tag or branch, as the address has it, or `HEAD`. Empty for the ID of a commit.
 pub fn Version.follows(v: Version) -> str { if v.is_id() { "" } else { escaped(v.name) } }
 
-/// The exact version of the commit whose paths start like this, which is its ID
-pub fn version_of(top: str) -> Version {
+/// The exact version of the commit that has a path, or nothing for a path on this disk
+pub fn commit_of(path: str) -> Option<Version> {
+    let (top, _) = cut(path)?
     let (repository, name) = halves(top[4..top.len() - 1].clone(), "#")
-    Version { repository, name: decoded(name) }
+    .Some(Version { repository, name: decoded(name) })
 }
-
-/// The start of a path in a commit, up to its colon, or nothing for a path on this disk
-pub fn commit_of(path: str) -> Option<str> { .Some(cut(path)?.0) }
 
 /// A path in a commit without that start, as in `Shared`
 pub fn from_top(path: str) -> str { if cut(path) is .Some((_, rest)) { rest } else { path.clone() } }
