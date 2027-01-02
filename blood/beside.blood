@@ -33,6 +33,14 @@ priv fn counts(folder: str, name: str) -> bool {
     stem_of(name) is .Some(_) && !(jyt.side.of(catalog) is .Some(side) && (path == catalog || path == side))
 }
 
+/// Whether a file is right in a folder `.schemas` and can be a schema, a catalog, or a side file. `path` starts at the top
+/// of its repository
+pub fn is_in_schemas(path: str) -> bool {
+    if !path.contains(".schemas/") || stem_of(path) is .None { return false }
+    let parts = path.split("/")
+    parts[parts.len() - 2] == ".schemas"
+}
+
 pub fn read(folder: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.Users } {
     let found = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return .Err("the folder $folder cannot be listed") } }
     let files: Vec<Own> = []

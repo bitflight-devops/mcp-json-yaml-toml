@@ -59,7 +59,9 @@ priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, 
     let got = c.git.get(ask.version, ask.known, { commit =>
         let exact = jyt.place.version_of(commit.top)
         let paths = [jyt.place.Shared { version: exact.clone(), path: path.clone() }.address() for path in wanted]
-        if ask.known is .None { paths.append_move(shared(commit)) }
+        // Whoever needs the address of one schema in a `.schemas` needs all of them, and a side file can extend another
+        // catalog of its repository
+        if ask.known is .None { paths.append_move(commit.paths() { _, name => jyt.beside.is_in_schemas(name) }) }
         for path in paths {
             let .Some(id) = commit.content(path) else { continue }
             let file = c.content(exact, id, path)
@@ -76,16 +78,6 @@ priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, 
     save(c.tip(ask.version), std.bytes.of_str(exact.name))?
     if saved is .Some(before) && before.top != commit.top { c.forget(jyt.place.version_of(before.top)) }
     commit
-}
-
-/// The files in each `.schemas`. Whoever needs the address of one schema there needs all of them, and a side file can
-/// lead to another catalog of its repository
-priv fn shared(commit: jyt.commit.Commit) -> Vec<str> {
-    commit.paths() { _, name =>
-        if !name.contains(".schemas/") || jyt.beside.stem_of(name) is .None { return false }
-        let parts = name.split("/")
-        parts[parts.len() - 2] == ".schemas"
-    }
 }
 
 /// The files that were read in a commit, as in `Ask`. Somebody will read them in the next one, maybe without a network
