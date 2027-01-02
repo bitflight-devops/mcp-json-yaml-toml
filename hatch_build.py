@@ -14,8 +14,9 @@ import atexit
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryFile, mkdtemp
 from typing import Any
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -57,46 +58,78 @@ def find_built(root: Path) -> list[Path]:
     return list((root / "packages" / BINARIES).glob("jyt-core*"))
 
 
+def ask_git(root: Path, *question: str, limit: int | None = None) -> bytes:
+    """Ask Git about the repository of the source.
+
+    Raises:
+        OSError: If there is no Git or no repository, or no answer in the seconds of the limit.
+    """
+    # After the limit, a process that Git started can go on. uv and pip wait until nothing holds
+    # their pipe, and Python on Windows waits for its own, so that process gets files
+    with TemporaryFile() as answer, TemporaryFile() as error:
+        try:
+            subprocess.run(
+                # Without --git-dir, Git could answer for the repository that a commit hook runs in
+                [shutil.which("git") or "git", f"--git-dir={root / '.git'}", *question],
+                # Nobody expects a build to ask for a login
+                env={"GIT_ASKPASS": ""} | os.environ | {"GIT_TERMINAL_PROMPT": "0"},
+                stdout=answer,
+                stderr=error,
+                timeout=limit,
+                check=True,
+            )
+        except subprocess.SubprocessError as failure:
+            error.seek(0)
+            raise OSError(error.read().decode(errors="replace") or failure) from failure
+        answer.seek(0)
+        return answer.read()
+
+
+def fetch_program(root: Path, remote: str, commit: str) -> list[Path]:
+    """Get the program that a repository keeps for this commit and this system."""
+    # At 50 kbit/s, the list took 13 seconds, and the program 3 and a half minutes
+    kept = ask_git(root, "ls-remote", remote, f"refs/jyt-core/{commit}/*", limit=30)
+    for ref in kept.decode().split()[1::2]:
+        if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
+            ask_git(root, "fetch", "--quiet", remote, ref, limit=600)
+            *_, blob, name = ask_git(root, "ls-tree", "FETCH_HEAD").decode().split()
+            folder = mkdtemp()
+            atexit.register(shutil.rmtree, folder)
+            program = Path(folder, name)
+            program.write_bytes(ask_git(root, "cat-file", "blob", blob))
+            program.chmod(0o755)
+            return [program]
+    return []
+
+
 def find_kept(root: Path) -> list[Path]:
     """Get the program that the release of this commit keeps for this system.
 
     Raises:
-        CalledProcessError: If nothing answers. The runner then builds the hook again next time. It
-            would keep a package without the program, which checks no file.
+        SystemExit: If nothing answers. The runner then builds the hook again next time. It would
+            keep a package without the program, which checks no file.
     """
-    git, repository = shutil.which("git"), root / ".git"
-    if not git or not repository.exists():
+    try:
+        head = ask_git(root, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
+    except OSError:
         return []
-
-    def ask(*question: str, check: bool = True) -> bytes:
-        # Without --git-dir, Git could answer for the repository that a commit hook runs in
-        answer = subprocess.run(
-            [git, f"--git-dir={repository}", *question],
-            # Nobody expects a build to ask for a login
-            env={"GIT_ASKPASS": ""} | os.environ | {"GIT_TERMINAL_PROMPT": "0"},
-            stdout=subprocess.PIPE,
-            check=check,
-        )
-        return answer.stdout
-
+    commit, branch = head.decode().split()
     # A runner checks out a commit. On a branch, a person works on the source
-    if ask("symbolic-ref", "--quiet", "HEAD", check=False):
+    if branch != "HEAD":
         return []
-    commit = ask("rev-parse", "HEAD").decode().strip()
     # A company can have a copy of the repository, and block GitHub
     for remote in ("origin", PROJECT):
-        question = ("ls-remote", remote, f"refs/jyt-core/{commit}/*")
-        kept = ask(*question, check=remote == PROJECT).decode()
-        for ref in kept.split()[1::2]:
-            if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
-                ask("fetch", "--quiet", remote, ref)
-                folder = mkdtemp()
-                atexit.register(shutil.rmtree, folder)
-                *_, blob, name = ask("ls-tree", "FETCH_HEAD").decode().split()
-                program = Path(folder, name)
-                program.write_bytes(ask("cat-file", "blob", blob))
-                program.chmod(0o755)
-                return [program]
+        try:
+            if programs := fetch_program(root, remote, commit):
+                return programs
+        except OSError as error:
+            print(error, file=sys.stderr)
+            if remote == PROJECT:
+                msg = (
+                    f"The build could not ask {PROJECT} for the jyt-core of this commit. On a "
+                    "branch, such as after `git switch --create try`, it goes on without an answer."
+                )
+                raise SystemExit(msg) from error
     return []
 
 

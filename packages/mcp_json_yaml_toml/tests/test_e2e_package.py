@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -19,6 +20,11 @@ pytestmark = pytest.mark.e2e
 CHECKOUT = Path(__file__).parents[3]
 PROJECT = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 IN_PACKAGE = "mcp_json_yaml_toml/binaries"
+
+UV = shutil.which("uv") or "uv"
+
+# Git usually names the version, and some folders have none
+VERSION = {"SETUPTOOLS_SCM_PRETEND_VERSION": "7.9.0"}
 
 # How a program starts, by the system in the name of its wheel
 STARTS = {
@@ -133,7 +139,7 @@ def build(project: Path, source: Path, **env: str) -> subprocess.CompletedProces
     and a setting such as ``exclude-newer`` hides it while it is new.
     """
     settings = ("--offline", "--python", sys.executable, "--out-dir", source / "built")
-    return run(project, "uv", "build", "--wheel", source, *settings, **env)
+    return run(project, UV, "build", "--wheel", source, *settings, **env)
 
 
 def built_program(project: Path, source: Path, **env: str) -> bytes | None:
@@ -308,6 +314,26 @@ def test_package_when_a_copy_needs_a_login_then_asks_nobody_for_it(
     assert not (tmp_path / "asked").exists()
 
 
+def test_package_when_a_copy_never_answers_then_has_the_program_of_the_project(
+    project: Path, system: str
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+    # The computer takes the connection, and nobody answers until the socket closes
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        end = threading.Timer(120, silent.close)
+        end.start()
+        copy = f"http://127.0.0.1:{silent.getsockname()[1]}/copy"
+        git(source, "remote", "set-url", "origin", copy)
+
+        program = built_program(project, source, no_proxy="127.0.0.1")
+        waited_for_an_answer = not end.is_alive()
+        end.cancel()
+
+    assert program == STARTS[system]
+    assert not waited_for_an_answer
+
+
 def test_package_when_a_fork_has_a_release_of_the_same_number_then_has_no_program(
     project: Path, tmp_path: Path
 ) -> None:
@@ -328,8 +354,30 @@ def test_package_when_only_a_folder_around_it_has_git_then_has_no_program(
     source = around / "copy"
     shutil.copytree(around, source, ignore=shutil.ignore_patterns(".git", "copy"))
 
-    version = {"SETUPTOOLS_SCM_PRETEND_VERSION": "7.9.0"}
-    assert built_program(project, source, **version) is None
+    assert built_program(project, source, **VERSION) is None
+
+
+def test_package_when_the_computer_has_no_git_then_has_no_program(
+    project: Path, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+    (tmp_path / "empty").mkdir()
+
+    path = {"PATH": str(tmp_path / "empty")}
+    assert built_program(project, source, **VERSION, **path) is None
+
+
+def test_package_when_its_repository_is_somewhere_else_then_has_no_program(
+    project: Path,
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+    # A container gets a linked worktree or a submodule like this
+    (source / ".git").rename(project.with_name("moved"))
+    (source / ".git").write_text("gitdir: /not/in/this/container\n")
+
+    assert built_program(project, source, **VERSION) is None
 
 
 def test_package_when_nothing_answers_for_a_release_then_the_build_says_why(
@@ -341,7 +389,8 @@ def test_package_when_nothing_answers_for_a_release_then_the_build_says_why(
     result = build(project, source)
 
     assert result.returncode != 0
-    assert project.as_posix() in result.stderr
+    assert f"'{project.as_posix()}' does not appear to be a git" in result.stderr
+    assert "`git switch --create " in result.stderr
 
 
 def test_package_when_a_person_builds_their_branch_then_needs_no_answer(
