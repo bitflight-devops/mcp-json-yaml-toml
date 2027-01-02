@@ -219,6 +219,13 @@ test "a date in TOML is the text that a format for dates asks for" {
     assert checked("/a.toml", "v = [${"03:04:05, ".repeat(40)}]\n", twice)?.verdict == .Some("not checked")
 }
 
+test "a table of TOML inside a list may come after another table, and is checked" {
+    let schema = "{\"properties\": {\"a\": {\"items\": {\"properties\": {\"b\": {\"items\": {\"properties\": {\"n\": {\"type\": \"string\"}, \"day\": {\"type\": \"string\"}}}}}}}}}"
+    let a = checked("/a.toml", "[[a]]\nk = 1\n[other]\n[[a.b]]\nn = 2\nday = 2024-01-02\n", schema)?
+    assert a.faults == ["Line 5: .a[0].b[0].n is 2, and the schema takes a string."]
+    assert a.undecided.len() == 1 && a.undecided[0].starts_with("Line 6: .a[0].b[0].day was not fully checked")
+}
+
 test "a file named .json with a value on each line cannot be read by every program" {
     for (text, verdict) in [("{\"name\": \"a\"}\n\n{\"name\": \"b\"}\n", "not checked"), ("\n{\"name\": \"a\"}\n  {\"name\": 1}\n", "invalid")] {
         let a = checked("/a.json", text, PERSON)?
