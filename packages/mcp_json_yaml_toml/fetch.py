@@ -1,11 +1,11 @@
-"""Downloads for the program in Blood, which starts this with ``python -I -m``.
+"""Downloads for ``Web.Helper`` in ``blood/web_helper.blood``, started with ``python -I -m``.
 
 It gets an address on each line, and answers in any order with a line
 ``LENGTH STATUS ADDRESS`` and that many bytes. With a status from 200 to 299 they are the
 file. With any other they say in words why there is none, and the status is 0 if no server
 gave one. The program ends when its input does.
 
-To import httpx takes longer than httpx2, and a check waits for that.
+To import httpx takes longer than httpx2, and a caller waits for that.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 from http.cookiejar import CookieJar
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import httpx2
 
@@ -83,11 +83,12 @@ class Downloads:
             problem = f"the proxy answered HTTP {str(error)[:3]}"
         except httpx2.DecodingError:
             problem = "the server sent a compressed file that cannot be read"
-        except httpx2.RemoteProtocolError as error:
+        except httpx2.ProtocolError as error:
             problem = str(error)
             if not problem.startswith(QUOTES_NOTHING):
                 problem = "the server sent an answer that is not valid HTTP"
-        except (httpx2.RequestError, UntrustedError) as error:
+        except (httpx2.NetworkError, httpx2.TooManyRedirects, UntrustedError) as error:
+            # Words of the system or of certificates.py, which name no more than a host
             problem = str(error)
         except Exception:
             logging.getLogger(__name__).exception("A fault in fetch.py")
@@ -167,15 +168,13 @@ def read(answer: httpx2.Response, end: float) -> bytes:
     return b"".join(pieces)
 
 
-class Job:
+class Job(NamedTuple):
     """An address that a worker took on, and that gets one answer."""
 
-    def __init__(self, address: str) -> None:
-        """Start its time."""
-        self.address = address
-        self.end = time.monotonic() + SECONDS
-        # Whoever gets it gives the answer
-        self.right_to_answer = threading.Lock()
+    address: str
+    end: float
+    # Whoever gets it gives the answer
+    right_to_answer: threading.Lock
 
 
 def main() -> None:
@@ -200,7 +199,8 @@ def main() -> None:
     def work() -> None:
         in_time = True
         while in_time:
-            job = Job(waiting.get())
+            address = waiting.get()
+            job = Job(address, time.monotonic() + SECONDS, threading.Lock())
             running.put(job)
             in_time = answer(job, *downloads.fetch(job.address, job.end))
 
