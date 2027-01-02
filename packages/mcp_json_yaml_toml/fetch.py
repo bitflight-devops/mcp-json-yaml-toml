@@ -84,9 +84,7 @@ class Downloads:
         except httpx2.DecodingError:
             problem = "the server sent a compressed file that cannot be read"
         except httpx2.ProtocolError as error:
-            problem = str(error)
-            if not problem.startswith(QUOTES_NOTHING):
-                problem = "the server sent an answer that is not valid HTTP"
+            problem = reason_without_quotes(error)
         except (httpx2.NetworkError, httpx2.TooManyRedirects, UntrustedError) as error:
             # Words of the system or of certificates.py, which name no more than a host
             problem = str(error)
@@ -101,6 +99,16 @@ class Downloads:
             if way not in self.clients:
                 self.clients[way] = make_client(trusting_context(way))
             return self.clients[way]
+
+
+def reason_without_quotes(error: httpx2.ProtocolError) -> str:
+    """Say what was wrong with a request or an answer, without a part of either."""
+    if isinstance(error, httpx2.LocalProtocolError):
+        return "the program that downloads made a request that cannot be sent"
+    reason = str(error)
+    if reason.startswith(QUOTES_NOTHING):
+        return reason
+    return "the server sent an answer that cannot be used"
 
 
 def make_client(context: ssl.SSLContext) -> httpx2.Client:

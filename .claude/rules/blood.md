@@ -4,7 +4,9 @@ paths:
   - "hatch_build.py"
   - "scripts/*.sh"
   - "packages/mcp_json_yaml_toml/backends/core.py"
+  - "packages/mcp_json_yaml_toml/certificates.py"
   - "packages/mcp_json_yaml_toml/fetch.py"
+  - "packages/mcp_json_yaml_toml/tests/test_fetch.py"
   - "packages/mcp_json_yaml_toml/tests/test_outline.py"
 ---
 

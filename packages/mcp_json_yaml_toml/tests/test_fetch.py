@@ -424,10 +424,10 @@ CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
         (
             write_and_stay(CHUNKED + b"no number\r\n"),
             0,
-            "the server sent an answer that is not valid HTTP",
+            "the server sent an answer that cannot be used",
         ),
         (write(b""), 0, "Server disconnected without sending a response."),
-        (echo, 0, "the server sent an answer that is not valid HTTP"),
+        (echo, 0, "the server sent an answer that cannot be used"),
         (
             give(Content_Encoding="gzip"),
             0,
@@ -447,6 +447,16 @@ CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
             give(status=302, Location="file:///etc/passwd"),
             0,
             "the web address, or one that it redirects to, is not valid",
+        ),
+        (
+            give(status=302, Location="http://host.example:port/"),
+            0,
+            "the server sent an answer that cannot be used",
+        ),
+        (
+            give(status=302, Location="mailto:somebody"),
+            0,
+            "the server sent an answer that cannot be used",
         ),
     ],
 )
@@ -488,6 +498,23 @@ def test_answer_when_the_address_is_not_valid_then_says_so(
         0,
         b"the web address, or one that it redirects to, is not valid",
     )
+
+
+def test_answer_when_the_request_cannot_be_sent_then_does_not_blame_the_server(
+    server: Server, start_helper: Callable[[], Helper], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A proxy gets the whole address, and httpx2 leaves the space in this one."""
+    monkeypatch.setenv("http_proxy", server.url)
+    address = "http://user:secret@[::1% ]/app.json"
+
+    answer = start_helper().get(address)[address]
+
+    assert answer == (
+        address,
+        0,
+        b"the program that downloads made a request that cannot be sent",
+    )
+    assert not server.requests
 
 
 @pytest.mark.e2e

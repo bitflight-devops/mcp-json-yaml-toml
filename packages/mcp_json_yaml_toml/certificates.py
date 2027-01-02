@@ -17,8 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 Opened = TypeVar("Opened")
-# What checks certificates: a context, or a client that has one
-Checking = TypeVar("Checking")
+ContextOrClient = TypeVar("ContextOrClient")
 
 # Where OpenSSL looks if no variable names another folder
 SYSTEM_FOLDER = ssl.get_default_verify_paths().openssl_capath
@@ -69,14 +68,14 @@ class UntrustedError(Exception):
 
 
 def open_with_trust(
-    open_with: Callable[[Checking], Opened],
-    checking: Callable[[type[ssl.SSLContext]], Checking],
+    open_with: Callable[[ContextOrClient], Opened],
+    context_or_client_for: Callable[[type[ssl.SSLContext]], ContextOrClient],
 ) -> Opened:
     """Open a connection with the first way to check certificates that refuses none.
 
     Args:
         open_with: Opens the connection, or raises RefusedError.
-        checking: Gives what checks certificates in one of WAYS, with its trusting_context.
+        context_or_client_for: Gives one that uses the trusting_context of a way.
 
     Raises:
         UntrustedError: If every way refuses a certificate.
@@ -84,7 +83,7 @@ def open_with_trust(
     outside_its_dates = False
     for way in WAYS:
         try:
-            return open_with(checking(way))
+            return open_with(context_or_client_for(way))
         except RefusedError as refused:
             refusal = refused.refusal
             problem = (
