@@ -80,8 +80,8 @@ ON_THIS_COMPUTER = (
 COULD_NOT_KEEP = "this computer could not fetch or keep it"
 TOOK_TOO_LONG = (
     "the Git server took too long. For a first copy, validate and the command check wait "
-    "30 seconds, and a check after an edit 8. For a minute, only a check that waits longer "
-    "tries again"
+    "30 seconds, and a check after an edit 8. For a minute, or until data_schema "
+    'action="refresh", only a check that waits longer tries again'
 )
 
 # A release arrives within this time. A refresh takes about a second
@@ -98,6 +98,7 @@ QUICK_FETCH_SECONDS = 8.0
 
 # A server that does not answer costs seconds, so each lookup must not try again
 RETRY_SECONDS = 60
+ASKS_AGAIN = '(data_schema asks again after a minute, or after action="refresh")'
 
 # A question about what is on this computer can follow a request that took all of the time
 LOCAL_SECONDS = 1.0
@@ -606,7 +607,8 @@ class GitFiles:
     def unless_failed(self, name: str, get: Callable[[], T], deadline: float) -> T:
         """Fetch something, or raise the same problem again if that failed just now."""
         now = time.monotonic()
-        failure = self.failures.get(name)
+        failures = self.failures
+        failure = failures.get(name)
         if (
             failure
             and now - failure.at < RETRY_SECONDS
@@ -616,12 +618,12 @@ class GitFiles:
         try:
             return get()
         except OutOfTimeError as e:
-            self.failures[name] = Failure(time.monotonic(), str(e), 2 * e.seconds)
+            failures[name] = Failure(time.monotonic(), str(e), 2 * e.seconds)
             raise
         except (OSError, UnusableSchemaError) as e:
             why = f"{COULD_NOT_KEEP}: {e}" if isinstance(e, OSError) else e
-            problem = f"{why} (a running server tries again a minute after a failure)"
-            self.failures[name] = Failure(time.monotonic(), problem, math.inf)
+            problem = f"{why} {ASKS_AGAIN}"
+            failures[name] = Failure(time.monotonic(), problem, math.inf)
             raise UnusableSchemaError(problem) from e
 
 
@@ -1297,6 +1299,7 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 
 __all__ = [
+    "ASKS_AGAIN",
     "FETCH_SECONDS",
     "IS_A_LINK",
     "NOT_IN_COMMIT",

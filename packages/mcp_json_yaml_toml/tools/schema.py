@@ -100,8 +100,9 @@ def handle_schema_add_catalog(
     except ValueError as e:
         raise InputError(str(e)) from e
     message = "Custom catalog added"
+    failed = schema_manager.failed_catalog_requests
     catalog = schema_manager.load_catalog(saved_uri)
-    _, error = schema_manager.failed_catalog_requests.get(saved_uri, (0.0, None))
+    _, error = failed.get(saved_uri, (0.0, None))
     if catalog is None:
         message += ", but it could not be loaded"
     elif error:

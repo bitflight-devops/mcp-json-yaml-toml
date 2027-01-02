@@ -36,6 +36,7 @@ from mcp_json_yaml_toml.schemas.config_file import (
     retry_while_in_use,
 )
 from mcp_json_yaml_toml.schemas.git_files import (
+    ASKS_AGAIN,
     FETCH_SECONDS,
     NOT_IN_COMMIT,
     PREFIX,
@@ -431,10 +432,11 @@ class SchemaManager:
             The catalog, or None if it is unavailable and no copy is cached. Then
             ``catalog_problems`` says why.
         """
-        raw_catalog = self.get_raw_catalog(uri)
+        failed = self.failed_catalog_requests
+        raw_catalog = self.get_raw_catalog(uri, failed)
         catalog = None if raw_catalog is None else parse_catalog(raw_catalog)
         if catalog is None:
-            _, error = self.failed_catalog_requests.get(uri, (0.0, None))
+            _, error = failed.get(uri, (0.0, None))
             self.catalog_problems[uri] = (
                 download_problem(error) if error else NOT_A_CATALOG
             )
@@ -751,8 +753,14 @@ class SchemaManager:
         with change_config(self.config_path) as config:
             return config.file_associations.pop(file_str, None) is not None
 
-    def get_raw_catalog(self, uri: str) -> Schema | None:
+    def get_raw_catalog(
+        self, uri: str, failed: dict[str, tuple[float, Exception]]
+    ) -> Schema | None:
         """Get a catalog, using the cache if it was downloaded before.
+
+        Args:
+            uri: URL, file URL, or file path of the catalog.
+            failed: The requests that failed. A new failure is added.
 
         Returns:
             Parsed catalog dict if available, None if fetch fails and no cache exists.
@@ -769,13 +777,13 @@ class SchemaManager:
             else:
                 return cached
 
-        failed_at, _ = self.failed_catalog_requests.get(uri, (-math.inf, None))
+        failed_at, _ = failed.get(uri, (-math.inf, None))
         if time.monotonic() - failed_at > RETRY_SECONDS:
             there = identity(catalog_path)
             try:
                 catalog = download_catalog(uri)
             except DOWNLOAD_ERRORS as e:
-                self.failed_catalog_requests[uri] = (time.monotonic(), e)
+                failed[uri] = (time.monotonic(), e)
             else:
                 self.write_cache(catalog_path, uri, catalog, there)
                 return catalog
@@ -861,9 +869,7 @@ class SchemaManager:
                     return read_saved(cache_path)
                 except (OSError, ValueError):
                     pass
-            raise UnusableSchemaError(
-                f"{download_problem(e)} (the next try is a minute after a failed one)"
-            ) from e
+            raise UnusableSchemaError(f"{download_problem(e)} {ASKS_AGAIN}") from e
         return schema
 
     def scan_for_schema_dirs(

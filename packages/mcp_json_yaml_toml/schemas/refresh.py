@@ -119,6 +119,10 @@ def refresh_saved(manager: SchemaManager, seconds: float = math.inf) -> list[Ans
     Returns:
         An answer for each address, sorted by it.
     """
+    # New ones, because a check that asked before this notes its failure in the old ones
+    manager.failed_catalog_requests = {}
+    manager.failed_downloads = {}
+    manager.git_files.failures = {}
     started, end = time.time(), time.monotonic() + seconds
     saved = [
         *saved_downloads(manager.cache_dir),
@@ -143,10 +147,6 @@ def refresh_saved(manager: SchemaManager, seconds: float = math.inf) -> list[Ans
             answers.append(future.result())
         else:
             answers.append(one.not_fetched(TOO_SLOW))
-    # Last, because a check that asked before a release can hear of its failure while this runs
-    manager.failed_catalog_requests.clear()
-    manager.failed_downloads.clear()
-    manager.git_files.failures.clear()
     return sorted(answers, key=lambda answer: answer.address)
 
 
