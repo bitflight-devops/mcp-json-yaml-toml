@@ -129,24 +129,35 @@ def test_server_module_when_it_is_run_as_a_program_then_takes_the_same_commands(
     assert "broken.json: Line 1 cannot be read" in result.stdout
 
 
-def shown_configuration(page: str) -> str:
-    """Get the configuration of a commit hook that a page shows, for this checkout.
+def replace_line(text: str, line: str, replacement: str) -> str:
+    replaced, count = re.subn(rf"(?m){line}$", lambda _: replacement, text)
+    assert count == 1, f"{line} is there {count} times"
+    return replaced
 
-    The runner would get the package from PyPI, which has other code.
+
+def commit_hook(folder: Path) -> str:
+    """Make a repository with the hook of this checkout, and return its address.
+
+    The runner would build the package and download all its dependencies, so the hook runs
+    the server that is there.
     """
-    blocks = MarkdownIt().parse((CHECKOUT / page).read_text("utf-8"))
-    [shown] = [b.content for b in blocks if b.type == "fence" and "hooks:" in b.content]
+    hook = (CHECKOUT / ".pre-commit-hooks.yaml").read_text("utf-8")
     [server, *start] = server_command()
     # prek reads a backslash in the entry as the start of an escape
     command = shlex.join([Path(server).as_posix(), *start, "check", "--"])
-    for line, replacement in (
-        (r"entry: mcp-json-yaml-toml check --\n", f"entry: {json.dumps(command)}\n"),
-        (r"language: python\n", "language: system\n"),
-        (r" +additional_dependencies: \[\"mcp-json-yaml-toml==\S+\"\]\n", ""),
+    entry = f"entry: {json.dumps(command)}"
+    hook = replace_line(hook, "entry: mcp-json-yaml-toml check --", entry)
+    hook = replace_line(hook, "language: python", "language: system")
+    folder.mkdir()
+    (folder / ".pre-commit-hooks.yaml").write_text(hook, "utf-8")
+    for command in (
+        "git init -q",
+        "git add -A",
+        "git -c user.name=t -c user.email=t@example.org commit -qm x",
+        "git tag v7.9.0",
     ):
-        shown, count = re.subn(line, replacement, shown)
-        assert count == 1, f"{page} has no line {line}"
-    return shown
+        run(folder, *command.split())
+    return folder.as_uri()
 
 
 @pytest.mark.parametrize(
@@ -170,7 +181,12 @@ def test_commit_hook_when_files_break_a_schema_then_only_a_chosen_one_stops_the_
         (folder / "catalog.json").write_text(
             json.dumps({"schemas": [entry]}), encoding="utf-8"
         )
-    (project / ".pre-commit-config.yaml").write_text(shown_configuration(page), "utf-8")
+    blocks = MarkdownIt().parse((CHECKOUT / page).read_text("utf-8"))
+    [shown] = [b.content for b in blocks if b.type == "fence" and "hooks:" in b.content]
+    repository = "repo: https://github.com/bitflight-devops/mcp-json-yaml-toml"
+    shown = replace_line(shown, repository, f"repo: {commit_hook(tmp_path / 'hook')}")
+    shown = replace_line(shown, "rev: .+", "rev: v7.9.0")
+    (project / ".pre-commit-config.yaml").write_text(shown, "utf-8")
     (project / "notes.txt").touch()
     run(project, "git", "init", "-q")
 
