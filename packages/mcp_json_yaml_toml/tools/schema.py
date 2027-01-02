@@ -474,3 +474,11 @@ def setup_jyt() -> str:
 def setup_schemas() -> str:
     """Give each data file of this project its schema, once or as a refresh."""
     return skill_text("setup-schemas")
+
+
+@prompt
+def convert_to_schema(file_path: str) -> str:
+    """Write a schema for a data file, and connect it so that the file is checked."""
+    return f"""Write a JSON Schema for the data file at '{file_path}', as the guide in step 2 of this playbook shows. Then connect it to your project, or to the projects that share it, with steps 4 and 5.
+
+{skill_text("setup-schemas")}"""

@@ -467,15 +467,16 @@ If a TOML file has an integer that needs more than 64 bits, `data` refuses the f
 
 ## Prompts and skills
 
-Two prompts set up a project. In both, the agent recommends, asks you, and writes only what you choose:
+Two prompts set up a project. In both, the agent recommends, asks you, and writes only what you choose. A third one is for a single file without a schema:
 
-| Prompt          | What it sets up                                                                                                                                                | When to run it                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `setup_jyt`     | Schemas, files to leave out, the [check before a commit](commit-hook.md), the [check in CI](ci-check.md), and the [check after each edit](after-edit-check.md) | Once for each project                                     |
-| `setup_schemas` | Only the schemas: the agent looks for one for each data file that has none, and writes the schema associations                                                 | After you add data files, or when a schema no longer fits |
+| Prompt              | What it sets up                                                                                                                                                | When to run it                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `setup_jyt`         | Schemas, files to leave out, the [check before a commit](commit-hook.md), the [check in CI](ci-check.md), and the [check after each edit](after-edit-check.md) | Once for each project                                     |
+| `setup_schemas`     | Only the schemas: the agent looks for one for each data file that has none, and writes the schema associations                                                 | After you add data files, or when a schema no longer fits |
+| `convert_to_schema` | A schema that the agent writes for the file in `file_path`, connected so that `validate` checks the file with it                                               | When no schema exists, such as for a format of your own   |
 
-Each prompt gives the agent the text of a skill. `setup_jyt` gives both. Clients can read the skills as resources, such as `skill://setup-jyt/SKILL.md` and `skill://setup-schemas/SKILL.md`. The resource `_manifest` in the same place lists the files of a skill, with the size and hash of each.
+Each prompt gives the agent the text of a skill. `setup_jyt` gives both skills, and `convert_to_schema` gives `setup-schemas`. Clients can read the skills as resources, such as `skill://setup-jyt/SKILL.md` and `skill://setup-schemas/SKILL.md`. The resource `_manifest` in the same place lists the files of a skill, with the size and hash of each.
 
 Clients that support the Skills extension of MCP can also find them with `skills/list`.
 
-Three more prompts take a `file_path`: `explain_config`, `suggest_improvements`, and `convert_to_schema`, which asks for a JSON schema that fits the file.
+Two more prompts take a `file_path`: `explain_config` and `suggest_improvements`.

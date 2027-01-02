@@ -41,15 +41,3 @@ def suggest_improvements(file_path: str) -> str:
     3. Readability and structure (e.g., comments, organization).
     4. Redundant or deprecated keys.
     """
-
-
-@prompt
-def convert_to_schema(file_path: str) -> str:
-    """Generate a prompt to create a JSON schema from a data file."""
-    return f"""Please generate a JSON schema based on the data file at '{file_path}'.
-
-    1. Infer types for all fields.
-    2. Mark fields as required or optional based on common patterns.
-    3. Add descriptions for fields where the purpose is clear.
-    4. Use standard JSON Schema Draft 7 or later.
-    """

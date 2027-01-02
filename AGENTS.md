@@ -10,6 +10,7 @@
 
 - Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs.
 - Agents edit files with their own tools, and this server checks the result. It has no tool for edits.
+- A schema, public or the project's own, checks a data file in place of tests that an agent would write for it. An agent knows how to write a schema, so the server tells it only how to connect one.
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
 - One repository can use schemas that a department shares next to schemas of its own.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
