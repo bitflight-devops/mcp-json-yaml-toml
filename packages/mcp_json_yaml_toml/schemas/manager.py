@@ -10,6 +10,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -49,7 +50,6 @@ from mcp_json_yaml_toml.schemas.git_files import (
 from mcp_json_yaml_toml.schemas.ide_cache import IDESchemaProvider
 from mcp_json_yaml_toml.schemas.loading import (
     NAMES_A_PART,
-    extract_schema_url_from_content,
     is_url,
     local_path,
     match_in_any_folder,
@@ -422,6 +422,8 @@ class SchemaManager:
         self.ide_provider = IDESchemaProvider()
         self.git_files = GitFiles(self.cache_dir / "git")
         self.session_cache: tempfile.TemporaryDirectory[str] | None = None
+        # Linked schemas are fetched side by side, and a second folder removes the first
+        self.session_cache_lock = threading.Lock()
         self.failed_catalog_requests: dict[str, tuple[float, Exception]] = {}
         self.failed_downloads: dict[str, tuple[float, Exception]] = {}
         # Why each catalog that the last lookup needed was unavailable, by its URL
@@ -530,12 +532,12 @@ class SchemaManager:
     def find_schemas(
         self,
         file_path: Path,
+        schema_named: str | None,
         schema_url: str | None = None,
         git_deadline: float | None = None,
         *,
         looks_for_catalogs: bool = False,
         for_everyone: bool = False,
-        name_in: Callable[[Path], str | None] = extract_schema_url_from_content,
     ) -> FoundSchemas:
         """Find the schemas that a file could have.
 
@@ -544,6 +546,7 @@ class SchemaManager:
 
         Args:
             file_path: File to find schemas for.
+            schema_named: The schema that the file names itself, as it stands there.
             schema_url: Schema chosen for this call.
             git_deadline: When ``time.monotonic`` reaches this, no Git repository is
                 asked any more. Without it, this search has FETCH_SECONDS.
@@ -552,8 +555,6 @@ class SchemaManager:
             for_everyone: Whether to leave out what is outside the project, and the copies
                 that only this computer has, so that somebody else with the same files gets
                 the same schema.
-            name_in: What tells which schema the file names itself. A caller that has
-                read the file can answer without a second reading.
 
         Returns:
             The schemas that fit best. The URL of one in a Git repository has the full
@@ -563,7 +564,7 @@ class SchemaManager:
             git_deadline = time.monotonic() + FETCH_SECONDS
         git_lookup = GitLookup(self.git_files, git_deadline)
         catalogs = Catalogs(file_path, git_lookup, for_everyone=for_everyone)
-        step = decide(self.steps(file_path, schema_url, catalogs, name_in))
+        step = decide(self.steps(file_path, schema_named, schema_url, catalogs))
         located = [catalogs.locate(schema) for schema in step.chosen()]
         schemas = each_once(git_lookup.at_commits(located))
         if len(schemas) == 1:
@@ -605,7 +606,7 @@ class SchemaManager:
         copies = find_copies(
             schema.url,
             for_everyone=for_everyone,
-            # A damaged one is of no use, and fetch_schema skips it
+            # One that holds no schema is of no use
             is_downloaded=is_cache_valid(download) and address_in(download) is not None,
         )
         left_out = None
@@ -629,11 +630,14 @@ class SchemaManager:
     def steps(
         self,
         file_path: Path,
+        schema_named: str | None,
         schema_url: str | None,
         catalogs: Catalogs,
-        name_in: Callable[[Path], str | None] = extract_schema_url_from_content,
     ) -> Iterator[Step]:
         """Search for the schemas of a file, starting with what counts first.
+
+        The schemas that the file itself and the call name are as ``find_schemas`` gets
+        them.
 
         Yields:
             What each place names, before the next place is read.
@@ -652,12 +656,11 @@ class SchemaManager:
             url = SIDE_FILE_SCHEMA.as_uri()
             yield named_step(SchemaInfo("The side file", url, "server", implied=False))
             return
-        in_file = name_in(file_path)
-        if turns_schema_off(in_file):
+        if turns_schema_off(schema_named):
             why = "The file turns its schema off with $schema=none"
             yield Step(stop=Stop("content", why))
-        elif in_file:
-            url = resolve_reference(in_file, file_path)
+        elif schema_named:
+            url = resolve_reference(schema_named, file_path)
             yield named_step(
                 SchemaInfo(
                     "In-file $schema",
@@ -803,55 +806,22 @@ class SchemaManager:
             logger.debug("Failed to write schema cache %s: %s", path, e)
 
     def fetch_schema_to_cache(self, url: str) -> Path:
-        """Fetch a schema and return the cache path.
+        """Get the saved copy of a schema, after a download if there is no new one.
 
-        Ensures the schema is cached locally and returns the path to the cache file.
-
-        Returns:
-            Path to the cached schema file.
-
-        Raises:
-            UnusableSchemaError: If the fetch fails and no cache exists.
-        """
-        cache_path = download_path(self.cache_dir, url)
-        schema = self.fetch_schema(url)
-
-        # A failed fetch may still leave a stale copy to use
-        if cache_path.exists():
-            return cache_path
-
-        # The cache cannot be written, but the schema must still be applied
-        if self.session_cache is None:
-            self.session_cache = tempfile.TemporaryDirectory(prefix="mcp-schemas-")
-        session_path = Path(self.session_cache.name) / cache_path.name
-        session_path.write_bytes(dump_json(schema).encode())
-        return session_path
-
-    def fetch_schema(self, url: str) -> Schema:
-        """Fetch a schema from a URL, using cache if available.
+        Nobody reads a copy here. It was read before it was saved, and a check of one
+        file can need thousands.
 
         A local copy does not count here. For a schema that another one links to, it can
         belong to another project, and nothing would tell the user.
 
-        Args:
-            url: Address of the schema.
-
-        Returns:
-            Parsed schema dict.
-
         Raises:
-            UnusableSchemaError: If the fetch fails and no cache exists.
+            UnusableSchemaError: If the download fails and there is no copy.
         """
         if not is_url(url):
             raise UnusableSchemaError("it is not a URL, and there is no such file")
         cache_path = download_path(self.cache_dir, url)
         if is_cache_valid(cache_path):
-            try:
-                cached = read_saved(cache_path)
-            except (OSError, ValueError):
-                pass
-            else:
-                return cached
+            return cache_path
 
         there = identity(cache_path)
         try:
@@ -859,12 +829,18 @@ class SchemaManager:
             self.write_cache(cache_path, url, schema, there)
         except DOWNLOAD_ERRORS as e:
             if cache_path.exists():
-                try:
-                    return read_saved(cache_path)
-                except (OSError, ValueError):
-                    pass
+                return cache_path
             raise UnusableSchemaError(f"{download_problem(e)} {ASKS_AGAIN}") from e
-        return schema
+        if cache_path.exists():
+            return cache_path
+
+        # The cache cannot be written, but the schema must still be applied
+        with self.session_cache_lock:
+            if self.session_cache is None:
+                self.session_cache = tempfile.TemporaryDirectory(prefix="mcp-schemas-")
+        session_path = Path(self.session_cache.name) / cache_path.name
+        session_path.write_bytes(dump_json(schema).encode())
+        return session_path
 
     def scan_for_schema_dirs(
         self, search_paths: list[Path], max_depth: int = 5

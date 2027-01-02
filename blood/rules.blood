@@ -1,0 +1,253 @@
+/// A schema, prepared once. Every place that holds a schema becomes a node, and every rule in it a step.
+///
+/// A step points at rows of the schema's own table, so names, lists, and values are never copied.
+namespace jyt.rules
+
+pub const NONE: u32 = 0xffff_ffff
+
+/// A place in one of the files of a schema
+@derive(Copy, std.Eq)
+pub struct Place { pub file: u32, pub row: u32 }
+
+/// The types of JSON Schema. A set of them has a bit for each, in this order
+pub const TYPES: [str; 7] = ["null", "boolean", "object", "array", "number", "string", "integer"]
+pub const NULL: u8 = 1
+pub const BOOLEAN: u8 = 2
+pub const OBJECT: u8 = 4
+pub const LIST: u8 = 8
+pub const NUMBER: u8 = 16
+pub const STRING: u8 = 32
+pub const INTEGER: u8 = 64
+/// Beside `INTEGER`: 1.0 and 1e2 are none, because they have a point or an exponent
+pub const AS_WRITTEN: u8 = 128
+
+/// What a rule of a schema takes
+@derive(Copy, std.Eq)
+pub enum Wanted { Schema, Schemas, Object, Type, List, Number, Count, Text, Boolean, Itself }
+
+/// Why nobody can say whether a rule is kept
+pub enum Why {
+    /// The schema says that it has this version of JSON Schema, which is not known here. If its schema could not be used,
+    /// the one who gives the documents says why
+    Version { name: str, why: Option<str> },
+    /// The schema needs this vocabulary, which is not known here
+    Vocabulary(str),
+    /// Something else stands at the rule than it takes
+    Wants(Wanted),
+    /// The rule links to this address, and the one who gives the documents says why it is not there
+    Missing { address: str, why: str },
+    /// The rule links to this place in a schema that is there, and the place is not
+    Nowhere(str),
+    /// The schema leads to itself without end, and never looks at a part of the value
+    Endless,
+    /// The pattern cannot be looked for in this text
+    Pattern { pattern: str, problem: jyt.pattern.Problem },
+    /// The value is a date in TOML, which is a text or nothing that JSON knows
+    Date,
+    /// The value has this tag in YAML, and only the program that the file is for knows what it becomes
+    Tag(str),
+    /// The value has a key in YAML that is a list or an object, and only the program that the file is for knows its name
+    Key,
+    /// The number cannot be worked with, such as `.nan`
+    Number,
+    /// The value has to be equal to the one at this row of the schema, which is such a date, tag, or number itself
+    Unlike(u32),
+    /// The schema divides by zero, or by a number with too many digits
+    Divisor,
+    /// Too many levels of the schema and the value are inside each other
+    Deep,
+    /// The value needs too many steps
+    Long,
+    /// Whether another rule looks at this name or item depends on something that cannot be decided
+    Unseen,
+}
+
+/// A rule. A number in it is a node, if nothing else is said, or `NONE`.
+@derive(Copy)
+pub enum Rule {
+    Never,
+    /// In `whys`
+    Undecided(u32),
+    /// A set of types
+    Type(u8),
+    Const, Enum,
+    /// In `numbers`
+    Minimum(u32), Above(u32), Maximum(u32), Below(u32), Multiple(u32),
+    /// The count itself
+    MinLength(u32), MaxLength(u32), MinItems(u32), MaxItems(u32), MinMembers(u32), MaxMembers(u32),
+    /// In `patterns`
+    Pattern(u32),
+    Unique,
+    /// In `members`
+    Members(u32),
+    /// The names that a name needs beside it. The step stands at the entry of that name
+    Needs,
+    When(u32),
+    Names(u32),
+    /// A part of `lists` for the first items, and the node for the others
+    Items { from: u32, until: u32, rest: u32 },
+    /// `marks` says that the items that fit count as looked at
+    Contains { node: u32, least: u32, most: u32, marks: bool },
+    Link(u32),
+    /// Where the link leads to if no schema around it has the name, which is a number here
+    Dynamic { node: u32, name: u32 },
+    /// Parts of `lists`
+    All { from: u32, until: u32 }, Any { from: u32, until: u32 }, One { from: u32, until: u32 },
+    Not(u32),
+    If { condition: u32, then: u32, other: u32 },
+    NoMoreItems(u32), NoMoreMembers(u32),
+}
+
+/// `row` is where the rule stands in the schema.
+@derive(Copy)
+pub struct Step { pub rule: Rule, pub row: u32 }
+
+@derive(Copy)
+pub struct Node {
+    /// Its steps, in the order in which a value is checked
+    pub from: u32, pub until: u32
+    pub place: Place
+    /// The node that it leads to if it is nothing but a link, and else itself
+    pub to: u32
+    /// The schema with an address of its own that it is in
+    pub base: u32
+    pub dialect: u32
+    /// Whether a link leads here, so that a value can come here in several ways
+    pub linked: bool
+    /// Whether a rule needs to know what the others looked at
+    pub tracks: bool
+    /// Whether a part of a value can be asked for by more than one of its rules
+    pub shares: bool
+}
+
+/// The rules for the names of an object.
+@derive(Copy)
+pub struct Members {
+    pub of: u32
+    /// Where its names start in `named`
+    first: u32
+    /// A part of `by_pattern`
+    pub patterns: u32, pub until: u32
+    /// The node for all other names
+    pub others: u32, pub others_row: u32
+    /// The list of the names that have to be there
+    pub required: u32
+    /// A bit for each of them. `many` says that some have none
+    pub bits: u64, pub many: bool
+    /// The objects with the names and the patterns
+    pub names_row: u32, pub patterns_row: u32
+}
+
+/// A name in the schema. `bit` is there if the object has to have it.
+@derive(Copy)
+pub struct Member { hash: u64, of: u32, place: Place, pub node: u32, pub bit: u64 }
+
+/// A file of the schema, or a schema that comes with this program
+pub struct File { pub address: str, pub tape: jyt.tape.Tape }
+
+pub struct Schema {
+    pub files: Vec<File>
+    pub nodes: Vec<Node>
+    pub steps: Vec<Step>
+    pub lists: Vec<u32>
+    pub members: Vec<Members>
+    /// Patterns for names, with the node and the row of each
+    pub by_pattern: Vec<(u32, u32, u32)>
+    pub patterns: Vec<str>
+    pub numbers: Vec<jyt.number.Number>
+    pub whys: Vec<Why>
+    /// Whether what a link leads to depends on the schemas around it
+    pub by_scope: bool
+    named: Vec<Member>
+    /// A hash table of `named`
+    table: Vec<u32>
+    /// The node of a name, by the name and the schema that has it
+    scopes: Map<u64, u32>
+}
+
+/// The file that a place is in
+@inline
+pub fn Schema.tape_of(s: Schema, p: Place) -> view jyt.tape.Tape from { s } { s.files[p.file.to_u64()].tape }
+
+/// The node itself, or the one that it leads to if it is nothing but a link
+@inline
+pub fn Schema.node_of(s: Schema, n: u32) -> Node { s.nodes[s.nodes[n.to_u64()].to.to_u64()] }
+
+/// Whether nothing fits a node.
+@inline
+pub fn Schema.forbids(s: Schema, n: u32) -> bool {
+    let node = s.node_of(n)
+    node.from < node.until && s.steps[node.from.to_u64()].rule is .Never
+}
+
+/// Whether everything fits a node.
+@inline
+pub fn Schema.allows_all(s: Schema, n: u32) -> bool {
+    let node = s.node_of(n)
+    node.from == node.until
+}
+
+/// The rules of a node
+pub fn Schema.steps_of(s: Schema, n: u32) -> [Step] from { s } {
+    let node = s.node_of(n)
+    s.steps[node.from.to_u64()..node.until.to_u64()]
+}
+
+/// The node that a link by scope leads to: the one of the first schema around it that has the name.
+pub fn Schema.in_scope(s: Schema, scope: Vec<u32>, name: u32, otherwise: u32) -> u32 {
+    for base in scope { if s.scopes.lookup((name.to_u64() << 32) | base.to_u64()) is .Some(node) { return node } }
+    otherwise
+}
+
+priv fn hash(of: u32, name: [u8]) -> u64 { std.hash.xxh64(name, of.to_u64()) }
+
+/// The name as it stands in the schema: as a key, or as a text in `required`
+priv fn name_of(s: Schema, m: Member) -> [u8] from { s } {
+    if m.node == NONE { s.tape_of(m.place).value(m.place.row.to_u64()) } else { s.tape_of(m.place).key(m.place.row.to_u64()) }
+}
+
+/// Where a name is in `named`, or the free place for it in the table
+priv fn seek(s: Schema, h: u64, of: u32, name: [u8]) -> (u32, u64) {
+    let mask = s.table.len() - 1
+    let i = h & mask
+    loop {
+        let e = s.table[i]
+        if e == NONE { return (NONE, i) }
+        let m = s.named[e.to_u64()]
+        if m.hash == h && m.of == of && std.bytes.eq(name_of(s, m), name) { return (e, i) }
+        i = (i + 1) & mask
+    }
+}
+
+/// The entry of a name, or nothing if the schema does not name it
+@inline
+pub fn Schema.member(s: Schema, of: u32, name: [u8]) -> Option<Member> {
+    let (e, _) = seek(s, hash(of, name), of, name)
+    if e == NONE { .None } else { .Some(s.named[e.to_u64()]) }
+}
+
+/// Add a name, or the rules or the bit of one that is there. The answer is false for a name that `required` has twice.
+priv fn add_member(mut s: Schema, of: u32, place: Place, node: u32, bit: u64) -> bool {
+    if (s.named.len() + 1) * 2 > s.table.len() {
+        let size = s.table.len() * 2
+        s.table = Vec.filled(size, NONE)
+        for e in 0..s.named.len() {
+            let i = s.named[e].hash & (size - 1)
+            while s.table[i] != NONE { i = (i + 1) & (size - 1) }
+            s.table[i] = e.to_u32()
+        }
+    }
+    let m = Member { hash: 0, of, place, node, bit }
+    m.hash = hash(of, name_of(s, m))
+    let (e, free) = seek(s, m.hash, of, name_of(s, m))
+    if e != NONE {
+        // A name that is there twice has the last one's rules, as in a file
+        if node != NONE { s.named[e.to_u64()].node = node; s.named[e.to_u64()].place = place; return true }
+        if s.named[e.to_u64()].bit > 0 { return false }
+        s.named[e.to_u64()].bit = bit
+        return true
+    }
+    s.table[free] = s.named.len().to_u32()
+    s.named.push(m)
+    true
+}

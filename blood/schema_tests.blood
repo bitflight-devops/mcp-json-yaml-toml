@@ -81,7 +81,7 @@ test "a file without a schema is not the fault of the key path" {
     for (name, text, why) in [
         ("a.json", "[1]", "It is not a schema: "), ("a.json", "\"object\"", "It is not a schema: "), ("a.json", "", "The schema is empty."),
         ("a.json", "{\"a\":\n x", "Line 2 cannot be read: "), ("a.json", "{}\n{}", "Line 2 cannot be read: "), ("a.jsonl", "{}\n{}\n", "Line 2 cannot be read: "),
-        ("a.yaml", "# nothing\n", "The schema is empty."), ("a.yaml", "a: 1\n---\na: 2\n", "It is not a schema: it has several documents."), ("a.toml", "a = \n", "Line 1 cannot be read: "),
+        ("a.yaml", "# nothing\n", "The schema has only comments."), ("a.yaml", "\n", "The schema is empty."), ("a.yaml", "a: 1\n---\na: 2\n", "It is not a schema: it has several documents."), ("a.toml", "a = \n", "Line 1 cannot be read: "),
     ] { assert seen(name, text, ".a")?.starts_with("unusable: $why") }
     provide { std.sys.MemFs } {
         let why = try { show(jyt.outline.Ask { file: "none.json" })?.value } catch { Unusable { text } => text, jyt.outline.Refused { text, .. } => "refused: $text" }

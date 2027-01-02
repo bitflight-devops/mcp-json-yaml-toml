@@ -10,11 +10,20 @@ from pathlib import Path
 
 from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES, find_program
 
-__all__ = ["EDIT_CHECK_ATTRIBUTE", "attribute_line", "read_attribute", "run_git"]
+__all__ = [
+    "EDIT_CHECK_ATTRIBUTE",
+    "attribute_line",
+    "committed_content",
+    "read_attribute",
+    "way_to_ignore",
+]
 
 EDIT_CHECK_ATTRIBUTE = "check-data"
 
 GIT_SECONDS = 5
+
+# How the mode of a file starts that is no link, in what git ls-tree prints
+REGULAR_FILE = b"100"
 
 # The settings of a repository can name programs: one that watches its files, and one
 # that fetches missing objects. A folder in it can pass for another repository with such
@@ -95,3 +104,44 @@ def attribute_line(path: Path, attribute: str) -> str | None:
         # Joined to the last line, the attribute goes to all files that this one names
         place += " (start with a line break, because that file does not end with one)"
     return f"`{pattern} {attribute}` to {place}"
+
+
+def way_to_ignore(path: Path) -> str:
+    """Name the line in ``.gitattributes`` that turns the check off for a file."""
+    path = path.resolve()
+    # A line at the top can lose against one that is there, such as in a subfolder
+    if read_attribute(path, EDIT_CHECK_ATTRIBUTE) != "unspecified":
+        return ""
+    line = attribute_line(path, f"-{EDIT_CHECK_ATTRIBUTE}")
+    return f" Adding {line} turns this check off for the file." if line else ""
+
+
+def read_git(folder: Path, *args: str) -> bytes | None:
+    """Run a Git command that only reads, and return what it prints, or None."""
+    try:
+        return run_git(folder, *args)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def committed_content(path: Path, before: float) -> bytes | None:
+    """Read the version of a file in the last commit from before a time.
+
+    Another hook can commit the edit before this check reads it, so the last commit can
+    be too new.
+
+    Returns:
+        None if there is no such version, or if Git cannot read it.
+    """
+    folder = path.parent
+    printed = read_git(folder, "rev-list", "-1", f"--min-age={int(before)}", "HEAD")
+    commit = printed.decode().strip() if printed else ""
+    if path.is_symlink():
+        entry = read_git(folder, "ls-tree", commit, "--", path.name) if commit else None
+        if not entry or not entry.startswith(REGULAR_FILE):
+            # Of a link, a commit has only the path that it leads to
+            return committed_content(path.resolve(), before)
+    # Without a commit, Git would read the file that is staged
+    if not commit:
+        return None
+    return read_git(folder, "cat-file", "blob", f"{commit}:./{path.name}")

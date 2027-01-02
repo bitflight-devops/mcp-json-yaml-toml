@@ -7,61 +7,19 @@ import json
 import re
 import subprocess
 import sys
-from contextlib import nullcontext
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import tomlkit
 from fastmcp.exceptions import ToolError
 
-from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
-from mcp_json_yaml_toml.backends.yq import MAX_ALIAS_CHECK_BYTES, execute_yq
 from mcp_json_yaml_toml.json_utils import dump_json
 from mcp_json_yaml_toml.server import data, data_schema
 
 if TYPE_CHECKING:
-    from contextlib import AbstractContextManager
     from pathlib import Path
 
-LONGER_THAN_ONE_ARGUMENT = "v" * 200_000
 TOO_DEEP = 1_000_000
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("name", "content", "expression", "unrelated"),
-    [
-        ("source.json", '{"env": "ok"}', ".env", '{"token": "unrelated"}'),
-        ("source.yaml", "env: ok\n", ".env", "token: unrelated\n"),
-        ("source.yaml", "env: ok\n", "[.env] | .[0]", "token: unrelated\n"),
-        ("source.toml", 'env = "ok"\n', ".env", 'token = "unrelated"\n'),
-        # yq cannot read a TOML date, so the server passes this file through stdin
-        ("source.toml", 'env = "ok"\nd = 2020-01-02\n', ".env", "token: unrelated\n"),
-    ],
-)
-def test_execute_yq_when_a_file_has_the_name_of_the_expression_then_ignores_it(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-    content: str,
-    expression: str,
-    unrelated: str,
-) -> None:
-    """A query reads only the file that the caller names."""
-    source = tmp_path / name
-    source.write_text(content, encoding="utf-8")
-    working_directory = tmp_path / "working"
-    working_directory.mkdir()
-    (working_directory / expression).write_text(unrelated, encoding="utf-8")
-    monkeypatch.chdir(working_directory)
-
-    result = execute_yq(
-        expression,
-        input_file=source,
-        input_format=FormatType(source.suffix.removeprefix(".")),
-    )
-
-    assert result.data == "ok"
 
 
 @pytest.mark.integration
@@ -83,11 +41,6 @@ def write_document(folder: Path, suffix: str, document: dict[str, object]) -> Pa
     source = folder / f"source.{suffix}"
     source.write_text(WRITERS[suffix](document), encoding="utf-8")
     return source
-
-
-def fails_if(is_error: bool) -> AbstractContextManager[object]:
-    """Expect a tool error, or none."""
-    return pytest.raises(ToolError) if is_error else nullcontext()
 
 
 @pytest.mark.parametrize("key_path", ["a | keys", "a.b, n", "*", "n[0", "a..b", "a."])
@@ -190,34 +143,16 @@ def test_validate_and_select_document_when_yaml_has_custom_tags_then_reads_the_f
 
     assert validation["parses"] is True
     assert validation["schema_check"] == "not checked"
-    assert "1 value with a tag was not checked" in validation["schema_message"]
+    assert "has the tag !If" in validation["schema_message"]
     assert selected["result"] == '.args[1]  string, 1x: "part"\n'
 
 
-@pytest.mark.integration
-def test_execute_yq_when_the_file_is_over_the_limit_then_the_aliases_are_not_checked(
-    tmp_path: Path,
-) -> None:
-    """The check can take 15 times as long as the query, so a large file is skipped."""
-    broken = "a: &x\n  self: *x\nok: 9\n"
-    small = tmp_path / "small.yaml"
-    small.write_text(broken, encoding="utf-8")
-    large = tmp_path / "large.yaml"
-    filler = "".join(f"key_{n}: value\n" for n in range(MAX_ALIAS_CHECK_BYTES // 10))
-    large.write_text(broken + filler, encoding="utf-8")
-
-    assert large.stat().st_size > MAX_ALIAS_CHECK_BYTES
-    with pytest.raises(YQExecutionError, match="refers to a value that contains it"):
-        execute_yq(".ok", input_file=small)
-    assert execute_yq(".ok", input_file=large).data == 9
-
-
-ALIAS_BOMB_NAMES = "abcdefg"
+ALIAS_BOMB_NAMES = "abcdefghijkl"
 MEMORY_LIMIT = 1 << 30
 
 
 def alias_bomb() -> str:
-    """Write YAML of 254 bytes whose aliases stand for 9 ** 7 values."""
+    """Write a few hundred bytes of YAML whose aliases stand for 9 ** 12 values."""
     first = ALIAS_BOMB_NAMES[0]
     lines: list[str] = [f"{first}: &{first} [" + ",".join(['"x"'] * 9) + "]"]
     lines += [
@@ -228,13 +163,10 @@ def alias_bomb() -> str:
 
 
 @pytest.mark.e2e
-def test_validate_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
+def test_validate_when_aliases_multiply_then_refuses_before_they_fill_the_memory(
     tmp_path: Path,
 ) -> None:
-    """yq needs gigabytes for such a file, and dies under a limit of one gigabyte.
-
-    The limit is set only on Linux. Elsewhere, the answer alone shows the refusal.
-    """
+    """The limit is set only on Linux. Elsewhere, the answer alone shows the refusal."""
     source = tmp_path / "bomb.yaml"
     source.write_text(alias_bomb(), encoding="utf-8")
     limit = (
@@ -255,7 +187,39 @@ def test_validate_when_aliases_multiply_then_refuses_before_yq_fills_the_memory(
         timeout=300,
     )
 
-    assert "The aliases expand to too many values" in done.stdout, done.stderr
+    assert "its aliases stand for more than" in done.stdout, done.stderr
+
+
+ID = 1100000000000000001
+OTHER_ID = 1100000000000000003
+ABOVE_64_BIT = 123456789012345678901234567890
+
+
+@pytest.mark.parametrize(
+    ("rule", "right", "wrong"),
+    [
+        ({"enum": [ID, OTHER_ID]}, ID, ID + 1),
+        ({"const": ID}, ID, ID - 1),
+        ({"minimum": ID}, ID, ID - 1),
+        ({"const": ABOVE_64_BIT}, ABOVE_64_BIT, ABOVE_64_BIT + 1),
+    ],
+)
+def test_validate_when_schema_names_a_long_id_then_only_that_id_is_valid(
+    tmp_path: Path, rule: dict[str, Any], right: int, wrong: int
+) -> None:
+    """Integers above 2^53 in a file and in its schema stay exact."""
+    schema = tmp_path / "s.json"
+    schema.write_text(json.dumps({"properties": {"id": rule}}), encoding="utf-8")
+
+    def check(value: int) -> Any:
+        path = tmp_path / "a.json"
+        path.write_text(f'{{"id": {value}}}', encoding="utf-8")
+        return data_schema("validate", str(path), schema_path=str(schema))
+
+    assert check(right)["schema_check"] == "valid"
+    response = check(wrong)
+    assert response["schema_check"] == "invalid"
+    assert str(right) in response["schema_message"]
 
 
 def test_dump_json_when_data_is_too_deep_then_raises_value_error() -> None:

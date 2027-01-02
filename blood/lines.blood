@@ -224,12 +224,13 @@ priv fn mark(mut d: jyt.describe.Describe, at: u32, given: Option<[u64; 6]>) {
     // Beside a list, `[]` also gives the named fields of the objects, which are counted at their names
     let fields = !below.is_empty()
     below.push((.Items, d.nodes[node].items))
+    let twice = !d.odd.twice().is_empty()
     for (step, to) in below {
         if to == jyt.describe.NONE { continue }
         let part = to.to_u64()
         d.nodes[part].path = jyt.path.below(path, step, needs(step, given))
         let others = match step { .Items => fields, .Kind { text, .. } => d.nodes[node].more_kinds > 0 || kinds.any({ (kind: str) -> bool => jyt.path.alike(text, kind) }), _ => false }
-        mark(mut d, to, if others { .None } else { behind(step, given, d.nodes[part].types, d.nodes[part].seen < objects || d.repeated_count > 0) })
+        mark(mut d, to, if others { .None } else { behind(step, given, d.nodes[part].types, d.nodes[part].seen < objects || twice) })
     }
 }
 

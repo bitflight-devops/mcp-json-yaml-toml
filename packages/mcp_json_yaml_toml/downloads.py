@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import threading
+import time
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import httpx
@@ -17,7 +20,13 @@ from mcp_json_yaml_toml.certificates import (
 
 if TYPE_CHECKING:
     import ssl
-    from collections.abc import Generator, Mapping
+    from collections.abc import Generator
+
+# How long the certificates count that were read last. Reading them takes a tenth of a
+# second, and a schema can link to hundreds of others
+KEEP_SECONDS = 60
+# Downloads start side by side, and all of them use the same trust
+trust_lock = threading.Lock()
 
 
 class UntrustedCertificateError(httpx.ConnectError):
@@ -25,9 +34,7 @@ class UntrustedCertificateError(httpx.ConnectError):
 
 
 @contextlib.contextmanager
-def open_download(
-    url: str, *, timeout: float, headers: Mapping[str, str] | None = None
-) -> Generator[httpx.Response]:
+def open_download(url: str, *, timeout: float) -> Generator[httpx.Response]:
     """Request a URL and follow its redirects.
 
     Yields:
@@ -51,7 +58,7 @@ def open_download(
                     for addresses, proxy in proxies_with_tls().items()
                 },
             )
-            request = stack.enter_context(client).stream("GET", url, headers=headers)
+            request = stack.enter_context(client).stream("GET", url)
             try:
                 return stack.enter_context(request)
             except httpx.ConnectError as error:
@@ -59,8 +66,16 @@ def open_download(
                     raise RefusedError(error.request.url.host, refusal) from error
                 raise
 
+        with trust_lock:
+            trust = shared_trust(int(time.monotonic() // KEEP_SECONDS))
         try:
-            answer = Trust().open(open_with)
+            answer = trust.open(open_with)
         except UntrustedError as error:
             raise UntrustedCertificateError(str(error)) from error
         yield answer
+
+
+@lru_cache(maxsize=1)
+def shared_trust(period: int) -> Trust:
+    """Keep what this computer trusts for a period of time."""
+    return Trust()

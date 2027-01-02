@@ -87,18 +87,26 @@ def several_schemas_message(path: Path, schemas: list[SchemaInfo]) -> str:
     )
 
 
-def no_schema_message(path: Path, found: FoundSchemas) -> str:
+def no_schema_message(
+    path: Path, found: FoundSchemas, *, is_unread: bool = False
+) -> str:
     """Say why a file has no schema.
 
     Args:
         path: The file.
         found: What the search for its schema found.
+        is_unread: Whether the file is too large to read, so that it can name a schema.
     """
     stop = found.stop
     if stop and stop.source == "content":
         return f"{stop.why}, so its keys and values were not checked"
     if found.unavailable:
         why = f"The file was not checked, and {missed_schema(found.unavailable)}"
+    elif is_unread:
+        why = (
+            "The file was not read, so it is not known whether it names a schema. "
+            "No other schema was found"
+        )
     elif stop:
         why = "No schema is assigned to this file, so its keys and values were not checked"
     else:

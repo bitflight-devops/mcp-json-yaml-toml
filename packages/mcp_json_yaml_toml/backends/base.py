@@ -1,72 +1,17 @@
-"""Base types for query execution backends.
-
-Defines the shared type foundation used across the MCP server:
-- FormatType enum for supported file formats
-- YQResult model for execution results
-- Error class hierarchy for execution failures
-"""
+"""The formats of the data files."""
 
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
-
-from pydantic import BaseModel, Field
-
-
-class YQError(Exception):
-    """Base exception for yq execution errors."""
-
-
-class YQBinaryNotFoundError(YQError):
-    """Raised when the platform-specific yq binary cannot be found."""
-
-
-class YQExecutionError(YQError):
-    """Raised when yq execution fails.
-
-    Attributes:
-        message: Human-readable error description.
-        stderr: Raw stderr output from yq.
-        returncode: Process exit code.
-    """
-
-    def __init__(self, message: str, stderr: str, returncode: int) -> None:
-        """Initialize execution error with details.
-
-        Args:
-            message: Human-readable error description.
-            stderr: Raw stderr output from yq.
-            returncode: Process exit code.
-        """
-        super().__init__(message)
-        self.stderr = stderr
-        self.returncode = returncode
-
-
-class YQResult(BaseModel):
-    """Result of a yq execution."""
-
-    stdout: str = Field(description="Standard output from yq command")
-    stderr: str = Field(default="", description="Standard error from yq command")
-    returncode: int = Field(default=0, description="Exit code from yq process")
-    data: Any = Field(default=None, description="Parsed output data (if JSON output)")
 
 
 class FormatType(StrEnum):
-    """Supported file format types for yq operations."""
+    """Supported file format types."""
 
     JSON = "json"
     JSONL = "jsonl"
     YAML = "yaml"
     TOML = "toml"
-    XML = "xml"
 
 
-__all__ = [
-    "FormatType",
-    "YQBinaryNotFoundError",
-    "YQError",
-    "YQExecutionError",
-    "YQResult",
-]
+__all__ = ["FormatType"]

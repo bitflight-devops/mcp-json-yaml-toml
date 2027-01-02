@@ -1,44 +1,97 @@
 /// `jyt-core outline FILE` writes the outline of a file as JSON:
-/// `{"text": ..., "page": 1, "pages": 1, "notes": [...], "names": ...}`, where `names` is the schema that
-/// the file names itself, or null. If there is no outline, it says why on standard error and ends with 1.
+/// `{"text": ..., "page": 1, "pages": 1, "notes": [...], "schema_named": ...}`, where `schema_named` is the
+/// schema that the file names itself, or null. If there is no outline, it says why on standard error and
+/// ends with 1.
 ///
 /// `jyt-core schema FILE` writes a schema, or the part at the key path: `{"value": ...}` if it is short,
-/// or else `{"title": ..., "description": ...}` with the same names as an outline. It ends with 3 if the
+/// or else `{"title": ..., "description": ...}` with the same fields as an outline. It ends with 3 if the
 /// file holds no schema.
+///
+/// `jyt-core check FILE` writes what is wrong with a file as JSON, with the fields of `jyt.verdict.Answer`. With
+/// `--schema`, it also says whether the file fits its schema, and with `--before` only what an older version of
+/// the file did not have. It ends with 0 whatever it found, and with 1 if the file cannot be opened or its
+/// extension is not known.
 namespace jyt
 
 priv const USAGE: str = "usage: jyt-core outline FILE [--key KEY_PATH] [--page N] [--document N] [--by FIELD]
-       jyt-core schema FILE [--key KEY_PATH] [--page N]"
+       jyt-core schema FILE [--key KEY_PATH] [--page N]
+       jyt-core check FILE [--schema FILE [--address URL] [--links]] [--before FILE] [--document N]
+--links reads the linked schemas from standard input: {\"URL\": {\"file\": \"PATH\"}, \"URL\": {\"missing\": \"WHY\"}}"
 
 @derive(std.Json)
-priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str>, names: Option<str> }
+priv struct Written { text: str, page: u64, pages: u64, notes: Vec<str>, schema_named: Option<str> }
 
 @derive(std.Json)
 priv struct LongSchema { title: str, description: str, text: str, page: u64, pages: u64, notes: Vec<str> }
 
-/// What the arguments behind the command ask for, or nothing if they are not clear.
-priv fn asked(args: Vec<str>) -> Option<jyt.outline.Ask> {
-    if args.len() < 2 || args.len() % 2 != 0 || !(args[0] == "outline" || args[0] == "schema") { return .None }
-    let ask = jyt.outline.Ask { file: args[1].clone() }
+/// The value of each option that stands behind the command and its file, or nothing if that is no call in `USAGE`.
+/// `--links` has no value
+priv fn options(args: Vec<str>) -> Option<Map<str, str>> {
+    if args.len() < 2 { return .None }
+    let takes = match args[0] {
+        "outline" => ["--key", "--page", "--document", "--by"].to_vec(),
+        "schema" => ["--key", "--page"].to_vec(),
+        "check" => ["--schema", "--address", "--links", "--before", "--document"].to_vec(),
+        _ => { return .None },
+    }
+    let out: Map<str, str> = Map.new()
     let i: u64 = 2
     while i < args.len() {
-        let value = args[i + 1].clone()
-        if args[0] == "schema" && args[i] != "--key" && args[i] != "--page" { return .None }
-        match args[i] {
-            "--key" => { ask.key_path = move value },
-            "--by" => { ask.by = move value },
-            "--page" => { ask.page = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } } },
-            "--document" => { ask.document = .Some(std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }) },
-            _ => { return .None },
-        }
-        i += 2
+        let name = args[i].clone()
+        if !takes.contains(name) { return .None }
+        i += 1
+        if name == "--links" { out.insert(move name, ""); continue }
+        if i == args.len() { return .None }
+        out.insert(move name, args[i].clone())
+        i += 1
     }
+    .Some(move out)
+}
+
+/// The number behind an option, if the option is there. Nothing if it is no number
+priv fn number(given: Map<str, str>, name: str) -> Option<Option<u64>> {
+    let .Some(text) = given.lookup(name) else { return .Some(.None) }
+    .Some(.Some(std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }))
+}
+
+/// What the arguments behind the command ask for, or nothing if they are not clear.
+priv fn asked(args: Vec<str>) -> Option<jyt.outline.Ask> {
+    let given = options(args)?
+    .Some(jyt.outline.Ask { file: args[1].clone(), key_path: given.lookup("--key") ?? "", page: number(given, "--page")? ?? 1, document: number(given, "--document")?, by: given.lookup("--by") ?? "" })
+}
+
+/// The same for a check. Only `--links` reads standard input, so that the program never waits for it otherwise.
+priv fn check_asked(args: Vec<str>) -> Option<jyt.verdict.Ask> needs { std.sys.Stdio } {
+    let given = options(args)?
+    let ask = jyt.verdict.Ask { file: args[1].clone(), schema: given.lookup("--schema"), address: given.lookup("--address") ?? "", before: given.lookup("--before"), document: number(given, "--document")? }
+    if ask.schema is .None && (given.contains("--links") || !ask.address.is_empty()) { return .None }
+    if given.contains("--links") { read_links(mut ask)? }
     .Some(move ask)
+}
+
+/// Add the linked schemas that are on standard input. A schema can link to thousands, and their addresses
+/// alone are too long for the arguments of a program.
+priv fn read_links(mut ask: jyt.verdict.Ask) -> Option<()> needs { std.sys.Stdio } {
+    let text = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { return .None } }
+    let t = jyt.json.read(text.view_of()) catch { jyt.json.Broken { .. } => { return .None } }
+    if t.rows.is_empty() || !(t.rows[0].type is .Object) { return .None }
+    let at: u64 = 1
+    while at < t.rows.len() {
+        // One name, and a text behind it
+        if !(t.rows[at].type is .Object) || t.after(at) != at + 2 || !(t.rows[at + 1].type is .String) { return .None }
+        let address = std.text.from_utf8_lossy(t.key(at))
+        let value = std.json.key_str(t.value(at + 1)) catch { std.json.Bad { .. } => { return .None } }
+        if std.bytes.eq(t.key(at + 1), "file") { ask.linked.push((address, value)) }
+        else if std.bytes.eq(t.key(at + 1), "missing") { ask.missing.push((address, value)) }
+        else { return .None }
+        at = t.after(at)
+    }
+    .Some(())
 }
 
 priv fn outline(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.outline.Refused } {
     let a = jyt.outline.outline(ask)?
-    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone(), names: a.names.clone() })
+    std.json.encode(Written { text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone(), schema_named: a.schema_named.clone() })
 }
 
 priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.schema.Unusable, jyt.outline.Refused } {
@@ -47,17 +100,39 @@ priv fn schema(ask: jyt.outline.Ask) -> str needs { std.sys.Fs } fails { jyt.sch
     std.json.encode(LongSchema { title: s.title.clone(), description: s.description.clone(), text: a.text.clone(), page: a.page, pages: a.pages, notes: a.notes.clone() })
 }
 
+/// On Linux, the name of a file can have bytes that are not text. An argument that is `str` has U+FFFD in
+/// their place, and this opens the file that was meant.
+priv layer Named(move names: Map<str, std.path.OsPath>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if names.get_view(path) is .Some(name) { std.sys.Fs.open_mode_os(name, how, 0)? } else { std.sys.Fs.open(path, how)? }
+    }
+    ..
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let args = std.os.args()
-        let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
-        try {
-            std.sys.Stdio.write_out(if args[0] == "schema" { schema(ask)? } else { outline(ask)? })?
-            0
-        } catch {
-            jyt.outline.Refused { text } => { std.sys.Stdio.eprintln(text); 1 }
-            jyt.schema.Unusable { text } => { std.sys.Stdio.eprintln(text); 3 }
-            _ => ?
+        let names: Map<str, std.path.OsPath> = Map.new()
+        for bytes in std.os.args_bytes() {
+            let name = std.path.OsPath.from_bytes(bytes)
+            if !name.is_valid_utf8() { names.insert(name.to_str_lossy(), move name) }
         }
+        provide { Named(move names) } { command(std.os.args())? }
+    }
+}
+
+/// Do what the arguments ask for. The answer is the number that the program ends with.
+priv fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if !args.is_empty() && args[0] == "check" {
+        let .Some(ask) = check_asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+        return try { std.sys.Stdio.write_out(std.json.encode(jyt.verdict.check(ask)?))?; 0 } catch { jyt.verdict.Refused { text } => { std.sys.Stdio.eprintln(text); 1 }, _ => ? }
+    }
+    let .Some(ask) = asked(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+    try {
+        std.sys.Stdio.write_out(if args[0] == "schema" { schema(ask)? } else { outline(ask)? })?
+        0
+    } catch {
+        jyt.outline.Refused { text } => { std.sys.Stdio.eprintln(text); 1 }
+        jyt.schema.Unusable { text } => { std.sys.Stdio.eprintln(text); 3 }
+        _ => ?
     }
 }

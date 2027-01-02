@@ -25,7 +25,6 @@ import pytest
 from fastmcp.exceptions import ToolError
 from pydantic_core import to_jsonable_python
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.schemas import SchemaManager, git_files
 from mcp_json_yaml_toml.schemas.git_files import (
@@ -39,6 +38,7 @@ from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.schemas.own_files import read_address
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import server_command
+from mcp_json_yaml_toml.tests.search import breaks, find_schemas
 from mcp_json_yaml_toml.tests.test_change_check import commit, git, patch
 from mcp_json_yaml_toml.tests.test_e2e_check import run
 from mcp_json_yaml_toml.tests.test_schema_choice import write
@@ -253,9 +253,10 @@ def test_file_when_its_schema_is_two_repositories_away_then_each_check_names_the
         "follows": "v1",
     }
     assert exit_code == 1
-    for text in (hook_report(shop), capsys.readouterr().out):
-        assert f"breaks its schema ({url}): $.id: 7 is not of type 'string'" in text
-    assert passed_on["schema_message"] == "$.id: 7 is not of type 'string'"
+    printed = capsys.readouterr().out
+    for text in (printed, hook_report(shop)):
+        assert f"breaks its schema ({url}): {breaks('string')}" in text
+    assert passed_on["schema_message"] == breaks("string")
 
 
 def in_the_call(shop: Path, url: str) -> dict[str, Any]:
@@ -291,7 +292,7 @@ def test_schema_when_a_git_address_names_it_anywhere_then_the_url_has_the_commit
 
     assert result["schema_info"]["url"] == f"git+{HOST}/orders.git#{commit}:{path}"
     assert result["schema_info"]["follows"] == "main"
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
 
 
 @pytest.mark.parametrize(
@@ -332,7 +333,7 @@ def test_schema_when_the_catalog_beside_it_names_it_then_its_name_makes_no_catal
     host.publish("orders", {**files, "contracts/catalog.json": id_is("string")})
     extend(shop, f"git+{HOST}/orders.git")
 
-    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_schema_when_a_shared_catalog_names_a_web_address_then_it_is_downloaded(
@@ -346,7 +347,7 @@ def test_schema_when_a_shared_catalog_names_a_web_address_then_it_is_downloaded(
         side_effect=lambda _: httpx.Response(200, text=id_is("string")),
     )
 
-    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_schema_when_it_is_written_in_yaml_then_it_is_read_as_yaml(
@@ -356,7 +357,7 @@ def test_schema_when_it_is_written_in_yaml_then_it_is_read_as_yaml(
 
     result = in_the_call(shop, f"git+{HOST}/orders.git#main:order.yaml")
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
 
 
 def test_file_when_the_project_has_a_schema_for_it_then_no_repository_is_asked(
@@ -367,7 +368,7 @@ def test_file_when_the_project_has_a_schema_for_it_then_no_repository_is_asked(
     associate(shop, entry("Own", "own.json", "**"))
     extend(shop, f"git+{HOST}/orders.git")
 
-    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert validate(shop)["schema_message"] == breaks("boolean")
     assert not host.was_asked_for("orders")
 
 
@@ -385,7 +386,7 @@ def test_file_when_an_outer_folder_has_a_schema_for_it_then_the_nearer_catalog_c
 
     assert unreadable["schema_check"] == "not checked"
     assert f"git+{HOST}/orders.git#HEAD:" in unreadable["schema_message"]
-    assert readable["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert readable["schema_message"] == breaks("string")
 
 
 def test_file_when_repositories_name_each_other_then_the_search_ends(
@@ -395,7 +396,7 @@ def test_file_when_repositories_name_each_other_then_the_search_ends(
     host.publish("product", {SIDE_FILE: extends(f"git+{HOST}/orders.git")})
     extend(shop, f"git+{HOST}/product.git")
 
-    assert manager.find_schemas(shop / "data/orders/a.json").schemas == []
+    assert find_schemas(manager, shop / "data/orders/a.json").schemas == []
 
 
 def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named(
@@ -411,7 +412,7 @@ def test_file_when_two_versions_fit_then_the_nearer_one_counts_or_both_are_named
 
     both = validate(shop)
 
-    assert nearer["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert nearer["schema_message"] == breaks("string")
     assert both["schema_check"] == "not checked"
     for text in (both["schema_message"], hook_report(shop)):
         assert "2 schemas fit this file equally" in text
@@ -479,9 +480,9 @@ def test_file_when_a_tag_moves_then_the_new_commit_counts_after_an_hour(
 
     assert before == first
     assert asked_before == asked
-    assert after["schema_message"] == "$.id: 7 is not of type 'null'"
+    assert after["schema_message"] == breaks("null")
     refund = validate(shop, "data/refunds/a.json")
-    assert refund["schema_message"] == "$.id: 7 is not of type 'array'"
+    assert refund["schema_message"] == breaks("array")
 
 
 def test_file_when_an_address_has_a_full_commit_id_then_it_is_never_refreshed(
@@ -495,7 +496,7 @@ def test_file_when_an_address_has_a_full_commit_id_then_it_is_never_refreshed(
     wait(100 * HOUR)
 
     assert validate(shop) == first
-    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert first["schema_message"] == breaks("string")
 
 
 UNUSABLE = {
@@ -806,7 +807,7 @@ def test_repository_when_it_is_reached_by_ssh_then_the_users_ssh_command_is_used
 
     refused = validate(shop)
 
-    assert found["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert found["schema_message"] == breaks("string")
     assert (
         "Permission denied (publickey).; fatal: Could not" in refused["schema_message"]
     )
@@ -887,14 +888,14 @@ def test_refresh_when_the_first_of_two_repositories_fails_then_the_second_one_is
     within_a_minute = validate(shop)
     wait(61)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'null'"
+    assert result["schema_message"] == breaks("null")
     assert f"product.git#{old}:" in result["schema_info"]["extended_by"]
     assert f"orders.git#{new}:" in result["schema_info"]["url"]
     assert within_a_minute == result
     assert validate(shop)["schemas_found"] == 0
 
 
-def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown_key(
+def test_hook_when_a_schema_is_implied_then_names_what_implies_it_and_an_unknown_key(
     shop: Path, manager: SchemaManager
 ) -> None:
     place = write(shop / SIDE_FILE, '{"future": true}')
@@ -902,11 +903,11 @@ def test_hook_when_a_schema_is_implied_then_what_implies_it_is_before_an_unknown
     write(manager.catalog_path, catalog(entry("Public", public, "a.json")))
     path = shop / "data/orders/a.json"
 
-    first, *_, unknown_key, errors = hook_report(shop).splitlines()
+    told = hook_report(shop)
 
-    assert first.startswith(f"The file {path} associated schema Public is implied by")
-    assert unknown_key == f"{NO_EFFECT}{place}: $.future."
-    assert errors.startswith(f"{path} breaks its implied schema: ")
+    assert told.startswith(f"{path}: breaks its implied schema: {breaks('string')}\n")
+    assert f"The file {path} associated schema Public is implied by" in told
+    assert f"{NO_EFFECT}{place}: $.future." in told
 
 
 def test_refresh_when_it_fails_and_the_saved_commit_lacks_the_file_then_says_which_it_is(
@@ -948,7 +949,7 @@ def test_association_when_the_owner_moves_a_tag_then_only_one_with_its_name_foll
 
     result = validate(shop)
 
-    assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
+    assert result["schema_message"] == breaks(wanted)
 
 
 def test_refresh_when_it_fails_and_two_schemas_fit_then_the_saved_commit_is_named(
@@ -975,11 +976,11 @@ def test_refresh_when_it_fails_and_two_schemas_fit_then_the_saved_commit_is_name
 @pytest.mark.parametrize(
     ("schema", "state"),
     [
-        ("[", "was not checked"),
-        ('{"$ref": "other.json"}', "was not fully checked"),
+        ("[", "The schema cannot be used. "),
+        ('{"$ref": "other.json"}', "The file was not fully checked: "),
         (
             '{"properties": {"id": {"type": "string"}, "by": {"$ref": "other.json"}}}',
-            "is not of type 'string'",
+            ".id is 7, and the schema takes a string.",
         ),
     ],
 )
@@ -1038,8 +1039,7 @@ def test_fetch_when_it_had_little_time_then_the_next_check_tries_again(
 
 
 @pytest.mark.parametrize(
-    ("seconds", "then"),
-    [(6.5, "$.id: 7 is not of type 'string'"), (2, "the Git server took too long")],
+    ("seconds", "then"), [(6.5, breaks("string")), (2, "the Git server took too long")]
 )
 def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_tries_again(
     host: GitHost,
@@ -1106,7 +1106,7 @@ def test_refresh_when_the_server_hangs_then_it_takes_less_time_than_a_first_fetc
     result = validate(shop)
 
     assert time.monotonic() - started < 4
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert f"orders.git#{saved}:" in result["schema_info"]["url"]
 
 
@@ -1153,7 +1153,7 @@ def test_refresh_when_a_download_before_it_was_slow_then_it_has_its_own_time(
     host.publish("orders", {"contracts/order.schema.json": id_is("null")})
     wait(HOUR)
 
-    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'null'"
+    assert validate(shop)["schema_message"] == breaks("null")
 
 
 def test_refresh_when_one_repository_hangs_then_the_next_ones_get_no_time(
@@ -1175,32 +1175,8 @@ def test_refresh_when_one_repository_hangs_then_the_next_ones_get_no_time(
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert f"orders.git#{saved}:" in result["schema_info"]["url"]
-
-
-def test_lines_when_the_schema_came_slowly_then_only_the_tool_has_less_time_for_them(
-    host: GitHost,
-    shop: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """A client of the tool stops to wait, and nobody does that for a command."""
-    host.publish("orders", ORDERS)
-    name_in_entries(shop, f"git+{HOST}/orders.git#main")
-    file = write(shop / "data/orders/all.jsonl", '{"id": "7"}\n' * 3)
-    write(host.settings, f"{SETTINGS}{SLOW_ANSWER}")
-    monkeypatch.setattr("mcp_json_yaml_toml.tools.schema.CALL_SECONDS", 1)
-
-    first = validate(shop, "data/orders/all.jsonl")
-    second = validate(shop, "data/orders/all.jsonl")
-    host.publish("orders", ORDERS | {"README.md": "Another commit"}, "v2")
-    name_in_entries(shop, f"git+{HOST}/orders.git#v2")
-    check_files([file])
-
-    assert "Only the first 1 lines, out of 3," in first["schema_message"]
-    assert second["schema_check"] == "valid"
-    assert "1 file: 1 valid." in capsys.readouterr().out
 
 
 def test_outline_when_the_server_hangs_then_it_comes_soon(
@@ -1235,7 +1211,7 @@ def test_copy_when_the_clock_was_ahead_then_the_server_is_asked_again(
     asked_again = validate(shop)
     host.publish("orders", {"contracts/order.schema.json": id_is("null")})
 
-    assert asked_again["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert asked_again["schema_message"] == breaks("boolean")
     assert validate(shop) == asked_again
 
 
@@ -1258,7 +1234,7 @@ def test_refresh_when_this_computer_cannot_keep_it_then_the_saved_commit_counts(
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert f"orders.git#{saved}:" in result["schema_info"]["url"]
 
 
@@ -1308,7 +1284,7 @@ def test_refresh_when_it_works_then_the_schemas_of_other_files_are_there_too(
 
     result = validate(shop, "data/orders/b.json")
 
-    assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
+    assert result["schema_message"] == breaks(wanted)
     assert new in result["schema_info"]["url"]
 
 
@@ -1342,7 +1318,7 @@ def test_refresh_when_it_ends_before_the_files_are_there_then_the_old_commit_cou
     wait(61)
 
     assert sent.exists()
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert later == result
     assert old in result["schema_info"]["url"]
     assert new in validate(shop)["schema_info"]["url"]
@@ -1383,7 +1359,7 @@ def test_refresh_when_it_ends_before_an_added_file_is_there_then_the_old_commit_
     wait(61)
 
     assert sent.exists()
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert old in result["schema_info"]["file"]
     assert new in validate(shop)["schema_info"]["file"]
 
@@ -1415,7 +1391,7 @@ def test_refresh_when_the_server_is_slow_then_the_next_check_goes_on_with_it(
     third = validate(shop)
 
     for result, wanted in ((first, "string"), (second, then), (third, "null")):
-        assert result["schema_message"] == f"$.id: 7 is not of type '{wanted}'"
+        assert result["schema_message"] == breaks(wanted)
 
 
 def test_refresh_when_the_server_hangs_then_the_old_commit_counts_without_a_catalog(
@@ -1438,7 +1414,7 @@ def test_refresh_when_the_server_hangs_then_the_old_commit_counts_without_a_cata
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert f"orders.git#{orders}:" in result["schema_info"]["url"]
     assert f"product.git#{product}:" in result["schema_info"]["extended_by"]
 
@@ -1474,8 +1450,8 @@ def test_refresh_when_the_time_is_too_short_for_all_files_then_checks_share_them
         messages.append(validate(shop)["schema_message"])
         wait(61)  # Otherwise a stall of the server would fail the checks after it too
 
-    assert messages[0] == "$.id: 7 is not of type 'string'"
-    assert messages[-1] == "$.id: 7 is not of type 'null'"
+    assert messages[0] == breaks("string")
+    assert messages[-1] == breaks("null")
 
 
 def test_refresh_when_a_fetch_of_files_takes_all_of_the_time_then_they_are_kept(
@@ -1487,7 +1463,7 @@ def test_refresh_when_a_fetch_of_files_takes_all_of_the_time_then_they_are_kept(
     def run_slowly(*args: Any, **options: Any) -> subprocess.CompletedProcess[bytes]:
         done = run_git(*args, **options)
         if "fetch" in args and options["objects"]:
-            wait(100)
+            wait(40)
         return done
 
     host.publish("orders", TWO_SCHEMAS)
@@ -1502,7 +1478,7 @@ def test_refresh_when_a_fetch_of_files_takes_all_of_the_time_then_they_are_kept(
 
     result = validate(shop, "data/orders/b.json")
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'array'"
+    assert result["schema_message"] == breaks("array")
 
 
 def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
@@ -1520,14 +1496,14 @@ def test_refresh_when_an_unfinished_one_lost_a_part_then_it_starts_again(
     write(host.settings, f'{SETTINGS}packObjectsHook = "sleep 1.2;"')
     with monkeypatch.context() as patch:
         patch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", 2)
-        assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+        assert validate(shop)["schema_message"] == breaks("string")
     write(host.settings, SETTINGS)
     [damaged] = manager.git_files.cache.glob(f"*/{new}.git/HEAD")
     damaged.unlink()
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert result["schema_message"] == breaks("boolean")
 
 
 def test_cache_when_the_power_is_cut_then_no_file_in_it_is_empty(
@@ -1568,7 +1544,7 @@ def test_cache_when_files_are_fetched_later_then_the_folder_that_others_read_has
 
     result = validate(shop, "data/orders/b.json")
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'array'"
+    assert result["schema_message"] == breaks("array")
     # On Windows, Git fails if it has to write a pack that another Git is reading
     packs = manager.git_files.cache.glob("*/*.git/objects/pack/*.pack")
     folders = sorted(pack.parents[2].name for pack in packs)
@@ -1589,7 +1565,7 @@ def test_copy_when_a_part_of_it_is_gone_then_it_is_fetched_again(
 
     result = validate(shop, "data/orders/b.json")
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert result["schema_message"] == breaks("boolean")
 
 
 def test_git_error_when_nothing_answers_then_it_is_the_same_at_each_try(
@@ -1614,15 +1590,17 @@ def test_git_error_when_nothing_answers_then_it_is_the_same_at_each_try(
 def test_hook_when_there_are_many_errors_then_the_note_about_an_unknown_key_is_not_cut(
     host: GitHost, shop: Path
 ) -> None:
-    items = json.dumps({"items": {"type": "string", "description": "x" * 400}})
-    host.publish("orders", {**ORDERS, "contracts/order.schema.json": items})
+    keys = [f"{n}{'x' * 300}" for n in range(30)]
+    texts = {key: {"type": "string"} for key in keys}
+    schema = json.dumps({"properties": texts})
+    host.publish("orders", {**ORDERS, "contracts/order.schema.json": schema})
     content = {"extends": [f"git+{HOST}/orders.git"], "future": True}
     place = write(shop / SIDE_FILE, json.dumps(content))
-    write(shop / "data/orders/a.json", json.dumps([{"id": "x" * 300}] * 30))
+    write(shop / "data/orders/a.json", json.dumps(dict.fromkeys(keys, 1)))
 
     told = hook_report(shop)
 
-    assert "(cut)" in told
+    assert "more faults are not listed.\n" in told
     assert f"{NO_EFFECT}{place}: $.future." in told
 
 
@@ -1666,7 +1644,7 @@ def test_copy_when_a_part_of_it_is_gone_on_a_drive_without_locks_then_it_is_repl
 
     result = validate(shop, "data/orders/b.json")
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert result["schema_message"] == breaks("boolean")
 
 
 @pytest.mark.e2e
@@ -1692,7 +1670,7 @@ def test_copy_when_another_process_replaces_it_then_this_one_waits_and_uses_it(
             replacement.rename(place)
         result = waiting.result()
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert result["schema_message"] == breaks("boolean")
     assert (place / "mark").exists()
 
 
@@ -1724,7 +1702,7 @@ def test_refresh_when_a_later_one_finishes_first_then_its_commit_stays(
 
     messages += [validate(shop)["schema_message"] for _ in range(2)]
 
-    assert messages == ["$.id: 7 is not of type 'null'"] * 3
+    assert messages == [breaks("null")] * 3
 
 
 def test_cache_when_git_fetched_into_it_then_no_cleanup_of_git_runs_there(
@@ -1755,7 +1733,7 @@ def test_file_when_an_address_has_the_id_of_a_tag_then_it_is_fetched_once(
 
     later = validate(shop)
 
-    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert first["schema_message"] == breaks("string")
     assert later == first
 
 
@@ -1774,7 +1752,8 @@ def test_hook_when_many_repositories_have_long_unknown_keys_then_the_error_is_no
 
     assert f"{NO_EFFECT}git+{HOST}/00-" in told
     assert "; and 10 more." in told
-    assert told.endswith("$.id: 7 is not of type 'string'.")
+    assert f"{shop / 'data/orders/a.json'}: breaks its schema (" in told
+    assert breaks("string") in told
 
 
 def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count(
@@ -1791,7 +1770,7 @@ def test_copy_when_a_part_of_it_is_gone_offline_then_the_files_read_before_count
     never_read = validate(shop, "data/orders/b.json")
 
     assert "does not appear to be a git repository" in never_read["schema_message"]
-    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_refresh_when_a_part_of_the_new_commit_is_gone_then_it_is_fetched_again(
@@ -1809,7 +1788,7 @@ def test_refresh_when_a_part_of_the_new_commit_is_gone_then_it_is_fetched_again(
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert result["schema_message"] == breaks("boolean")
 
 
 @pytest.mark.parametrize("protocol", [0, 2])
@@ -1830,7 +1809,7 @@ def test_repository_when_its_ids_have_another_form_than_new_ones_here_then_it_wo
     extend(shop, f"git+{HOST}/orders.git")
     monkeypatch.setenv("GIT_DEFAULT_HASH", own)
 
-    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_catalog_when_it_is_shared_then_it_cannot_lead_to_a_file_on_this_computer(
@@ -2005,7 +1984,7 @@ def test_edit_when_it_changes_several_files_then_their_repositories_share_the_ti
     told = check_changed_files(str(shop), command=patch(*(f"{n}.json" for n in names)))
 
     assert time.monotonic() - started < 4
-    assert told.count("was not checked") == len(names)
+    assert told.count("took too long") == len(names)
 
 
 def test_repositories_when_they_are_at_the_same_distance_then_git_asks_them_together(
@@ -2034,7 +2013,7 @@ def test_cache_when_it_cannot_be_written_then_the_copies_last_for_the_session(
     first = validate(shop)
     asked = host.was_asked_for("orders")
 
-    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert first["schema_message"] == breaks("string")
     assert validate(shop) == first
     assert host.was_asked_for("orders") == asked
 
@@ -2084,7 +2063,7 @@ def test_git_when_a_hook_names_the_users_repository_then_nothing_is_written_to_i
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert before == {
         path: path.read_bytes() for path in own.rglob("*") if path.is_file()
     }
@@ -2127,7 +2106,7 @@ def test_file_when_the_side_file_names_a_path_then_the_catalog_there_counts(
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert result["schema_info"]["named_by"] == str(shop / place)
 
 
@@ -2150,7 +2129,7 @@ def test_file_when_a_shared_side_file_names_a_path_then_it_stays_in_the_commit(
 
     result = validate(shop)
 
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     url = f"git+{HOST}/parts.git#{commit}:my%20lib/order.json"
     assert result["schema_info"]["url"] == url
 
@@ -2235,7 +2214,7 @@ def test_file_when_files_are_in_two_places_then_it_has_to_fit_both(
 @pytest.mark.parametrize(
     ("content", "reason"),
     [
-        ("{extends: []}", "it is not valid JSON: Expecting property name enclosed in"),
+        ("{extends: []}", "it cannot be read as JSON: Expecting property name"),
         (extends(f"git+{HOST}/orders.git", "orders.git#v2"), ADDRESS_FORMS),
     ],
 )
@@ -2251,7 +2230,7 @@ def test_side_file_when_it_is_broken_then_own_entries_count_and_no_other_file_is
     other = validate(shop)
 
     own = validate(shop, "own.json")
-    assert own["schema_message"] == "$.id: 7 is not of type 'boolean'"
+    assert own["schema_message"] == breaks("boolean")
     assert other["schema_check"] == "not checked"
     for text in (other["schema_message"], hook_report(shop)):
         assert (
@@ -2288,7 +2267,7 @@ def test_side_file_when_it_has_an_unknown_key_then_the_rest_counts_and_each_repl
     exit_code = check_files([fine, fine])
 
     keys = "$.extends[1].file, $.future, $.source"
-    assert result["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert result["schema_message"] == breaks("string")
     assert result["unknown_keys"] == {place: keys}
     for text in (shown["message"], hook_report(shop), capsys.readouterr().out):
         assert text.count(f"{NO_EFFECT}{place}: {keys}") == 1
@@ -2304,6 +2283,20 @@ def test_side_file_when_an_unknown_key_holds_a_login_then_it_is_hidden(
     [keys] = validate(shop)["unknown_keys"].values()
 
     assert keys == "$.git+https://...@a.example"
+
+
+def test_side_file_when_it_has_many_mistakes_then_the_hook_names_some_and_counts_the_rest(
+    shop: Path,
+) -> None:
+    content = {f"key{n}": n for n in range(10, 40)}
+    wrong = {"explicitOnly": [{"x" * 900: n} for n in range(30)]}
+    write(shop / SIDE_FILE, json.dumps(content | wrong))
+
+    told = hook_report(shop, SIDE_FILE)
+
+    assert told.count(" is not of type 'string'\n") == 10
+    assert "\n  and 20 more\n" in told
+    assert told.endswith(f"\n  {NO_EFFECT}$.key10; $.key11; $.key12; and 27 more")
 
 
 @pytest.mark.parametrize("version", ["", "#v2", "#v2:"])
@@ -2332,7 +2325,7 @@ def test_entry_when_it_names_a_catalog_then_it_is_used_as_a_schema(
     message = validate(shop)["schema_message"]
 
     assert f"orders.git#{commit}:.schemas/catalog.json, named by " in message
-    assert "it is not a schema, or it has no rules to check a file with" in message
+    assert "It has no rule that a file could break." in message
 
 
 def test_side_files_when_their_repositories_are_slow_then_they_are_read_together(
@@ -2353,7 +2346,7 @@ def test_side_files_when_their_repositories_are_slow_then_they_are_read_together
 def test_side_file_when_a_key_is_unknown_then_the_hook_names_it(shop: Path) -> None:
     write(shop / SIDE_FILE, '{"extend": []}')
 
-    assert "'extend' was unexpected" in hook_report(shop, SIDE_FILE)
+    assert f"{NO_EFFECT}$.extend" in hook_report(shop, SIDE_FILE)
 
 
 @pytest.mark.parametrize(
@@ -2389,10 +2382,8 @@ def test_side_file_when_an_address_has_another_form_then_each_check_says_which_i
         hook_report(shop, SIDE_FILE),
         capsys.readouterr().out,
     ):
-        assert (
-            f"$.extends[1]: {ADDRESS_FORMS}; $.extends[2].catalog: {ADDRESS_FORMS}"
-            in text
-        )
+        assert f"$.extends[1]: {ADDRESS_FORMS}" in text
+        assert f"$.extends[2].catalog: {ADDRESS_FORMS}" in text
         assert SECRET not in text
 
 
@@ -2418,6 +2409,76 @@ def test_side_file_when_it_has_no_list_of_catalogs_then_one_is_shown_and_no_logi
     assert SECRET not in message
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        {SECRET_ADDRESS: []},
+        {"root": SECRET_ADDRESS},
+        {"explicitOnly": [f"{SECRET_ADDRESS}/"]},
+    ],
+)
+def test_side_file_when_a_login_is_where_none_can_be_then_no_check_of_it_repeats_it(
+    shop: Path, capsys: pytest.CaptureFixture[str], content: object
+) -> None:
+    text = json.dumps(content)
+    path = write(shop / SIDE_FILE, f"{text[:-1]}, {text[1:]}")
+
+    check_files([path])
+
+    for said in (
+        json.dumps(validate(shop, SIDE_FILE)),
+        hook_report(shop, SIDE_FILE),
+        capsys.readouterr().out,
+    ):
+        assert "//...@git.example.com/orders.git" in said
+        assert SECRET not in said
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        (
+            '{"extends": []}\n{"root": true}\n',
+            "Line 2 has another JSON value after the first one",
+        ),
+        ('{"extends": [], "since": 1e400}', "Number is too large for a 64-bit float"),
+        (r'{"extends": ["\ud800"]}', "surrogates not allowed"),
+    ],
+)
+def test_side_file_when_the_server_cannot_read_it_then_it_is_broken_and_hides_no_file(
+    shop: Path, capsys: pytest.CaptureFixture[str], content: str, why: str
+) -> None:
+    path = write(shop / SIDE_FILE, content)
+    after = write(shop / "after.json", "{")
+
+    validated = validate(shop, SIDE_FILE)
+    exit_code = check_files([path, after])
+
+    assert not validated["parses"]
+    assert why in validated["parse_error"]
+    assert why in hook_report(shop, SIDE_FILE)
+    of_side_file, of_next, counted = capsys.readouterr().out.splitlines()
+    assert why in of_side_file
+    assert of_next.startswith(f"{after}: Line 1 cannot be read")
+    assert counted == "2 files: 2 cannot be parsed."
+    assert exit_code == 1
+
+
+def test_hook_when_an_edit_brings_another_fault_into_a_side_file_then_reports_it(
+    shop: Path,
+) -> None:
+    told = []
+    for content in ("{}", '{"extends": 5}', '{"root": 5}', '{"root": 5 }'):
+        write(shop / SIDE_FILE, content)
+        told.append(hook_report(shop, SIDE_FILE))
+
+    clean, first, other, same = told
+    assert not clean
+    assert "config.json: breaks its schema (" in first
+    assert "config.json: breaks its schema (" in other
+    assert "config.json: still breaks its schema. The first fault: " in same
+
+
 def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_counts(
     shop: Path,
 ) -> None:
@@ -2429,7 +2490,7 @@ def test_side_file_when_an_entry_fits_every_config_json_then_its_own_schema_coun
 
     validated = validate(shop, SIDE_FILE)
 
-    assert "'extend' was unexpected" in validated["schema_message"]
+    assert validated["schema_message"] == f"{NO_EFFECT}$.extend"
     assert not validated["schema_info"]["implied"]
     shown = to_jsonable_python(data(str(shop / SIDE_FILE), data_type="schema"))
     assert "extends" in shown["schema"]["properties"]
@@ -2506,7 +2567,7 @@ def test_side_file_when_it_has_two_mistakes_then_both_are_named(shop: Path) -> N
 
     assert validated["schema_check"] == "invalid"
     for text in validated["schema_message"], hook_report(shop, SIDE_FILE):
-        assert "'extend' was unexpected" in text
+        assert f"{NO_EFFECT}$.extend" in text
         assert "/lib/.schemas/catalog.json: there is no such file" in text
 
 
@@ -2553,7 +2614,7 @@ def start_check(
     return subprocess.Popen(
         [*before, *(command or server_command()), "check", "data/orders/a.json"],
         cwd=project,
-        env=os.environ | {"YQ_BINARY_PATH": str(get_yq_binary_path())} | folders | env,
+        env=os.environ | folders | env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -2632,7 +2693,7 @@ def test_copy_when_another_process_is_moving_it_into_place_then_the_check_waits(
         assert holder.stdout.readline().strip() == b"held"
         second = validate(shop)
 
-    assert first["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert first["schema_message"] == breaks("string")
     assert second == first
 
 
@@ -2653,7 +2714,7 @@ def test_check_when_many_start_without_a_copy_then_all_get_the_same_answer(
     started = [start_check(shop, home, command=patient) for _ in range(6)]
     printed = [process.communicate(timeout=120)[0] for process in started]
 
-    assert "7 is not of type 'string'" in printed[0]
+    assert breaks("string") in printed[0]
     assert set(printed) == {printed[0]}
 
 
@@ -2678,7 +2739,7 @@ def test_check_when_an_earlier_one_was_killed_while_it_fetched_then_it_works(
 
     printed, _ = start_check(shop, home).communicate(timeout=120)
 
-    assert "7 is not of type 'string'" in printed
+    assert breaks("string") in printed
 
 
 @pytest.mark.e2e
@@ -2692,7 +2753,7 @@ def test_check_when_the_cache_lost_a_part_of_a_commit_then_it_is_fetched_again(
 
     printed, _ = start_check(shop, home).communicate(timeout=120)
 
-    assert "7 is not of type 'string'" in printed
+    assert breaks("string") in printed
     assert printed == first
 
 
@@ -2711,7 +2772,7 @@ def test_check_when_the_files_of_git_have_long_paths_then_it_works(
         printed, _ = start_check(shop, home).communicate(timeout=120)
 
         longest = max(len(str(path)) for path in home.rglob("*"))
-    assert "7 is not of type 'string'" in printed
+    assert breaks("string") in printed
     assert longest > 260
 
 
@@ -3045,7 +3106,7 @@ def test_associate_when_a_repository_was_never_read_then_the_name_works_without_
 
     assert saved["schema_url"] == url
     assert host.was_asked_for("orders") == 0
-    assert validate(shop)["schema_message"] == "$.id: 7 is not of type 'string'"
+    assert validate(shop)["schema_message"] == breaks("string")
 
 
 def test_associate_when_two_catalogs_name_the_same_version_then_it_is_one_schema(

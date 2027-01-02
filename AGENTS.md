@@ -8,7 +8,7 @@
 
 **Design Principles**:
 
-- Files are read on the user's computer, and no API key is needed. The server downloads only yq, schemas, and schema catalogs.
+- Files are read on the user's computer, and no API key is needed. The server downloads only schemas and schema catalogs.
 - Agents edit files with their own tools, and this server checks the result. It has no tool for edits.
 - A schema, public or the project's own, checks a data file in place of tests that an agent would write for it. An agent knows how to write one, and the server shows it how to connect one.
 - One validator serves any agent, and is wired in where a check can be automated, such as a commit hook. It does not have to cover every edge case, because an agent can also run it by hand.
@@ -16,7 +16,7 @@
 - The server names a fault in a schema only if it can decide it exactly, by the standard of JSON Schema or because it cannot check a file with the schema. When it names one, it does not guess what the author meant, and does not say how to write the schema. For that, `docs/schema-choice.md` and the prompt `convert_to_schema` link to a guide.
 - A new operation is a parameter of an existing tool, such as `data` or `data_schema`, before it is a new tool.
 - The server becomes one program in Blood, and the Python package only delivers it, as `uv` does with its Rust program. A part moves as a whole, from reading the file to the answer, and the same pull request deletes its Python code. A finished part is released without waiting for the others. See `docs/research/blood.md`.
-- In the Python that is left, YAML goes through `yq`; do not add a YAML library. TOML goes through `tomli` for a schema file, through `tomlkit` for the data that is checked, and through `tomllib` to find faults there.
+- Only `jyt-core` reads data files. The Python that is left reads JSON alone, such as catalogs and settings; do not add a library for YAML or TOML to it.
 
 ## Ownership
 
@@ -62,7 +62,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Before a merge, run an established review skill, such as `/code-review`, on the current head. Then settle every thread, and wait for each review that still runs.
 - Before you ask for a merge, let an agent that did not write the description try to disprove it. A review of the code does not do that. `docs/agents/audit-description.md` has the instructions for that agent.
 - A question to the maintainer about a merge says for each pull request what its goal is, what it does, why it is ready, what its risk is, and what the audit of its description by `technical-writing` found.
-- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, `.claude/rules/yq-wrapper.md` before you change how the server runs yq, and `.claude/rules/blood.md` before you change `blood/`, the outline, or what a wheel holds.
+- Read `.claude/rules/ci-pipelines.md` before you change `.github/` or check a release, and `.claude/rules/blood.md` before you change `blood/`, the outline, the check of a file, or what a wheel holds.
 
 ## When the maintainer corrects you
 
