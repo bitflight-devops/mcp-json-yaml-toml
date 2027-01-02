@@ -21,6 +21,8 @@ priv struct Look {
     /// The names and items that the form describes: twice their row, and one more if it does not fit
     described: Vec<u64>
     fixed: Vec<Fixed>
+    /// How many forms it stands for, if all those inside it can be meant
+    near: u32 = 1
 }
 
 /// Forms that are listed if a value is equally close to them, and forms inside those
@@ -132,6 +134,7 @@ priv fn weigh(mut r: Run, c: Case, from: u32, until: u32, at: u64) {
     for f in looks[0].fixed { if f.hit { r.look.fixed.push(f) } }
     // The outer form fixes a value if each form that can be meant does, and then to all that they take
     if !rivals.is_empty() { return }
+    r.look.near = near(looks)
     let missed = missed_by_all(looks)
     // A form for another type takes other values than these, and none with names
     if !others.is_empty() { let _ = missed.remove(ITSELF) }
@@ -167,6 +170,8 @@ priv fn look_at(mut r: Run, c: Case, from: u32, until: u32, at: u64) -> (Vec<Loo
     looks.sort_by({ (a: Look, b: Look) -> std.Ordering => closer(a, b) })
     (looks, others, rivals)
 }
+
+priv fn near(looks: Vec<Look>) -> u32 { let n: u32 = 0; for l in looks { n += l.near }; n }
 
 /// Take some forms out, if others stay.
 priv fn leave_out(mut looks: Vec<Look>, out: Vec<bool>) -> Vec<Look> {
@@ -231,11 +236,12 @@ priv fn tell_closest(mut r: Run, c: Case, place: jyt.rules.Place, from: u32, unt
         typed = typed || left.other > 0
         if forms.len() != 1 || (only && !others.is_empty() && forms[0].faults.all({ (f: Fault) -> bool => f.at == at })) {
             if !only { others.clear() }
-            let (rest, hidden, _) = forms_of(mut r, c, from, others, room, at)
-            more += hidden
+            let (rest, hidden, inner) = forms_of(mut r, c, from, others, room, at)
+            of += left.near + inner.near
+            let broken: Broken = .NoForm { more: more + hidden, only, forms: move forms, others: move rest, of }
             // The list has no forms for another type that are inside one of these
-            if only && left.other > 0 && !(chosen is .Some(one) && !one.only) { r.chosen = .Some(.{ of, near: (forms.len() + rest.len()).to_u32() + more, only, typed: .Some(at), level: r.forms.len().to_u32() }) }
-            let answer = fault(mut r, c, at, place, .NoForm { more, only, forms: move forms, others: move rest, of })
+            if only && left.other > 0 && !(chosen is .Some(one) && !one.only) { r.chosen = .Some(.{ of, near: broken.near(), only, typed: .Some(at), level: r.forms.len().to_u32() }) }
+            let answer = fault(mut r, c, at, place, move broken)
             r.chosen = chosen
             return answer
         }
@@ -365,11 +371,12 @@ priv fn needs_name(mut r: Run, c: Case, form: Held, at: u64, row: u64, name: [u8
 }
 
 /// What is wrong with the value in each of these forms, as far as there is room in the list, and how many forms are
-/// left. Of those with the same faults, one is there. Behind that are the forms inside them that are in none of the faults
+/// left. Of those with the same faults, one is there. Behind that is how many forms more there are if the ones inside them
+/// count
 @inline(never)
-priv fn forms_of(mut r: Run, c: Case, from: u32, which: Vec<u32>, room: u64, at: u64) -> (Vec<Form>, u32, Left) {
+priv fn forms_of(mut r: Run, c: Case, from: u32, which: Vec<u32>, room: u64, at: u64) -> (Vec<Form>, u32, Inside) {
     let forms: Vec<Form> = []
-    let out = Left {}
+    let out = Inside { near: 0 }
     // Forms for which the steps ran out
     let hidden: u32 = 0
     for i in 0..which.len() {
@@ -379,11 +386,11 @@ priv fn forms_of(mut r: Run, c: Case, from: u32, which: Vec<u32>, room: u64, at:
         let found = apart(mut r, c, .Tell, form, at)
         r.forms.truncate(r.forms.len() - 1)
         if found.faults.is_empty() { hidden += 1; continue }
-        let most = Left {}
-        for f in found.faults { let left = f.left(at); most = .{ like: std.num.max(most.like, left.like), other: std.num.max(most.other, left.other) } }
-        out = .{ like: out.like + most.like, other: out.other + most.other }
+        let most = Inside {}
+        for f in found.faults { let i = f.inside(at); most = .{ near: std.num.max(most.near, i.near), like: std.num.max(most.like, i.like), other: std.num.max(most.other, i.other) } }
+        out = .{ near: out.near + most.near - 1, like: out.like + most.like, other: out.other + most.other }
         if forms.any({ (k: Form) -> bool => same_faults(k.faults, found.faults) }) { continue }
-        forms.push(Form { index: which[i], more: found.more_faults, faults: move found.faults })
+        forms.push(Form { index: which[i], more: found.more_faults, faults: move found.faults, near: most.near })
     }
     (forms, hidden, out)
 }
@@ -394,7 +401,7 @@ priv fn forms_of(mut r: Run, c: Case, from: u32, which: Vec<u32>, room: u64, at:
 priv fn tell_value(mut r: Run, c: Case, place: jyt.rules.Place, looks: Vec<Look>, from: u32, until: u32, others: Vec<u32>, open: bool, room: u64, at: u64) -> bool {
     let .Some(f) = no_value(r, place, looks, at) else { return false }
     if open {
-        let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: until - from, near: looks.len().to_u32(), only: false, level: r.forms.len().to_u32() }))
+        let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: until - from + near(looks) - looks.len().to_u32(), near: near(looks), only: false, level: r.forms.len().to_u32() }))
         let _ = fault(mut r, c, f.at, place, f.broken.clone())
         r.chosen = chosen
         return true

@@ -43,8 +43,8 @@ pub enum Broken {
 }
 
 /// One of several forms, which count from 0, and what does not fit it. `more` faults are neither kept nor
-/// counted in one that is
-pub struct Form { pub index: u32, pub faults: Vec<Fault>, pub more: u64 }
+/// counted in one that is. It stands for `near` forms: those inside it that its faults tell of, or itself
+pub struct Form { pub index: u32, pub faults: Vec<Fault>, pub more: u64, pub near: u32 = 1 }
 
 /// The `near` forms that a fault belongs to were chosen from `of` forms. `only` says that the value cannot be meant as
 /// any other one. Else they are only the closest ones. `typed` is the row of the value if a form takes another type: a
@@ -86,16 +86,27 @@ pub fn Fault.row(f: Fault) -> u64 {
 /// How the form that the fault belongs to was chosen, if another one could be right too
 pub fn Fault.guessed(f: Fault) -> Option<Chosen> { if f.chosen is .Some(c) && (!c.only || c.typed == .Some(f.row())) { .Some(c) } else { .None } }
 
-/// How many forms for a value are not in what is said of one that they are inside of: those that the value can be meant
-/// as, and those for another type
+/// How many forms for a value are in what is said of one that they are inside of, or 1 if none is inside it, and how many
+/// are not: those that the value can be meant as, and those for another type
 @derive(Copy)
-pub struct Left { like: u32 = 0, other: u32 = 0 }
+pub struct Inside { near: u32 = 1, like: u32 = 0, other: u32 = 0 }
 
-/// The forms for the value at `at` that a fault of it, or of a part of it, leaves out
-pub fn Fault.left(f: Fault, at: u64) -> Left {
-    if f.chosen is .Some(c) && !c.only { return .{ like: c.of - c.near } }
-    if f.chosen is .Some(c) && c.typed == .Some(at) { return .{ other: c.of - c.near } }
-    if f.broken is .NoForm { forms, more, only: false, of, .. } { .{ like: of - forms.len().to_u32() - more } } else { .{} }
+/// The same for what one fault of the value at `at`, or of a part of it, says
+pub fn Fault.inside(f: Fault, at: u64) -> Inside {
+    if f.chosen is .Some(c) && !c.only { return .{ near: c.near, like: c.of - c.near } }
+    if f.chosen is .Some(c) && c.typed == .Some(at) { return .{ near: c.near, other: c.of - c.near } }
+    let .NoForm { only, of, .. } = f.broken else { return .{} }
+    let near = f.broken.near()
+    .{ near: if f.at == at { near } else { 1 }, like: if only { 0 } else { of - near } }
+}
+
+/// How many forms the sentence about a value that fits none is about
+pub fn Broken.near(b: Broken) -> u32 {
+    let .NoForm { forms, others, more, .. } = b else { return 1 }
+    let n = more
+    for g in forms { n += g.near }
+    for g in others { n += g.near }
+    n
 }
 
 /// A rule that cannot be decided for a value
