@@ -100,7 +100,7 @@ Jobs run on push to main and on every pull request, also one that is stacked on 
 | `blood`            | On Linux (x86_64 and ARM), macOS, and Windows: Blood tests, a wheel with `jyt-core`, and `test_outline.py` |
 | `intel-mac`        | On an Intel Mac: end-to-end tests of the wheel that `intel-mac-wheel` built on another Mac                 |
 | `test`             | On Linux: all tests on Python 3.11, then end-to-end tests (`-m e2e`) on 3.15                               |
-| `platform`         | On macOS and Windows: end-to-end tests on Python 3.15 (main push only)                                     |
+| `platform`         | On macOS and Windows: end-to-end tests on Python 3.15 (main push only, or by hand for a branch)            |
 | `coverage-summary` | PR comment with coverage % (PR only)                                                                       |
 | `release`          | Starts `auto-publish.yml` (main push only, after all above pass)                                           |
 
@@ -113,6 +113,8 @@ The action `.github/actions/build-wheel` installs Blood, runs the Blood tests, b
 Blood has no compiler that runs on an Intel Mac, so a Mac with Apple silicon builds that wheel, with the target `x86_64-apple-darwin`.
 
 A pull request skips `platform`, so a fault of the server on macOS or Windows can first show on main. `blood` runs only the tests of `jyt-core` there. GitHub also reports a skipped job as a success. On main, `release` needs `platform`, and GitHub skips a job unless every job it needs succeeded. So a failed or cancelled `platform` blocks the release.
+
+If a change could behave differently on macOS or Windows, run the tests of `platform` for its branch before the merge. Use `gh workflow run platform.yml --ref <branch>`, or **Run workflow** on the page **Platform Tests** under **Actions**. The branch must contain `.github/workflows/platform.yml`. Such a run starts no release.
 
 ## Publishing — `.github/workflows/auto-publish.yml`
 
