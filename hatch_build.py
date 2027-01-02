@@ -25,9 +25,8 @@ from packaging.tags import platform_tags
 PROJECT = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 BINARIES = "mcp_json_yaml_toml/binaries"
 
-# Nobody expects a build to ask for a login. This project has SHA-1 ids, and Git can start a new
-# repository with SHA-256
-SETTINGS = {"GIT_TERMINAL_PROMPT": "0", "GIT_DEFAULT_HASH": "sha1"}
+# Nobody expects a build to ask for a login. The ids of this project are SHA-1
+SETTINGS = {"GIT_DEFAULT_HASH": "sha1", "GIT_TERMINAL_PROMPT": "0"}
 
 # How a program starts, by the system that runs it. Blood builds for macOS 15 and newer
 STARTS = {
@@ -59,15 +58,18 @@ def find_platform(program: Path) -> str:
 
 def ask_git(repository: Path, *question: str, limit: int | None = None) -> bytes:
     """Ask Git about a repository. An OSError says why there is no answer."""
-    # Without --git-dir, Git could answer for the repository that a commit hook runs in
-    command = [shutil.which("git") or "git", f"--git-dir={repository}", *question]
-    env = {"GIT_ASKPASS": ""} | os.environ | SETTINGS
     # After the limit, a process that Git started can go on. uv and pip wait until nothing holds
     # their pipe, and Python on Windows waits for its own, so that process gets files
     with TemporaryFile() as answer, TemporaryFile() as error:
         try:
             subprocess.run(
-                command, env=env, stdout=answer, stderr=error, timeout=limit, check=True
+                # Without --git-dir, Git could answer for the repository that a commit hook runs in
+                [shutil.which("git") or "git", f"--git-dir={repository}", *question],
+                env={"GIT_ASKPASS": ""} | os.environ | SETTINGS,
+                stdout=answer,
+                stderr=error,
+                timeout=limit,
+                check=True,
             )
         except subprocess.SubprocessError as failure:
             error.seek(0)
@@ -76,7 +78,7 @@ def ask_git(repository: Path, *question: str, limit: int | None = None) -> bytes
         return answer.read()
 
 
-def fetch_program(address: str, commit: str) -> list[Path]:
+def fetch_program(address: str, commit: str) -> Path | None:
     """Get the program that a repository keeps for this commit and this system."""
     # Not in the repository of the source. It can be read-only, or a clone that leaves out files
     folder = TemporaryDirectory(ignore_cleanup_errors=True)
@@ -86,45 +88,41 @@ def fetch_program(address: str, commit: str) -> list[Path]:
     ask_git(kept, "remote", "add", "kept", address)
     # Git before 2.28 refuses the filter without this
     ask_git(kept, "config", "extensions.partialClone", "kept")
-    # At 50 kbit/s, the names took 8 seconds, and the program 3 and a half minutes
+    # Only the names. `cat-file` gets the one file. At 50 kbit/s, they took 8 and 210 seconds
     wanted = ("--filter=blob:none", "kept", f"refs/jyt-core/{commit}/*:refs/kept/*")
     ask_git(kept, "fetch", "--quiet", "--no-tags", *wanted, limit=30)
     for ref in ask_git(kept, "for-each-ref", "--format=%(refname)").decode().split():
         if set(platform_tags()) & set(ref.rpartition("/")[2].split(".")):
             name = ask_git(kept, "ls-tree", "--name-only", ref).decode().strip()
-            # Git gets the file now
             content = ask_git(kept, "cat-file", "blob", f"{ref}:{name}", limit=600)
             program = kept / name
             program.write_bytes(content)
             program.chmod(0o755)
-            return [program]
-    return []
+            return program
+    return None
 
 
-def find_kept(source: Path) -> list[Path]:
-    """Get the program that the release of this commit keeps for this system.
-
-    The build stops if nothing has it, and this project on GitHub did not answer. uv, prek, and
-    pre-commit keep what they build, and a package without the program reads no file.
-    """
+def find_kept(source: Path) -> Path | None:
+    """Get the program that the release of this commit keeps for this system."""
     try:
         commit = ask_git(source, "rev-parse", "HEAD").decode().strip()
     except OSError:
-        return []
+        return None
     origin = ask_git(source, "ls-remote", "--get-url", "origin").decode().strip()
     # A company can have a copy of the repository, and block GitHub
     for address in (origin, PROJECT):
         try:
-            if programs := fetch_program(address, commit):
-                return programs
+            if program := fetch_program(address, commit):
+                return program
         except OSError as error:
             print(error, file=sys.stderr)
+            # uv and the runners keep what they build, so they must not get a package without it
             if address == PROJECT:
                 raise SystemExit(
                     f"The build could not get jyt-core for this commit from {PROJECT}. Without it, "
                     "the package reads no file. HATCH_BUILD_NO_HOOKS=true builds that package."
                 ) from error
-    return []
+    return None
 
 
 class CoreHook(BuildHookInterface):
@@ -136,10 +134,7 @@ class CoreHook(BuildHookInterface):
             return
         root = Path(self.root)
         built = (root / "packages" / BINARIES).glob("jyt-core*")
-        programs = list(built) or find_kept(root / ".git")
-        if not programs:
-            return
-        [program] = programs
-        build_data["pure_python"] = False
-        build_data["tag"] = f"py3-none-{find_platform(program)}"
-        build_data["force_include"][str(program)] = f"{BINARIES}/{program.name}"
+        if program := next(built, None) or find_kept(root / ".git"):
+            build_data["pure_python"] = False
+            build_data["tag"] = f"py3-none-{find_platform(program)}"
+            build_data["force_include"][str(program)] = f"{BINARIES}/{program.name}"
