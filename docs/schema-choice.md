@@ -109,6 +109,12 @@ An address leads to a file if the schema in it has the address as its `$id`, or 
 - If several folders above the data file have a catalog, the closest one with the address counts.
 - If a file cannot be read, such as JSON with an error, the server cannot know its address. Then its name counts: with the address `https://schemas.example.com/product.json`, a broken `product.json` makes the data file `not checked`, and `schema_message` names the file to correct. Only the name `schema.json` says nothing, because many schemas have it. In another repository, a symbolic link cannot be read either.
 
+#### Mistakes in a schema
+
+If the server cannot use the schema of a file, such as one with `"type": "objekt"`, the file is `not checked`, and `schema_message` says why. To check a schema itself, call `validate` with the path of the schema file. If its `$schema` key names a draft of JSON Schema, the server checks it against the metaschema of that draft, which is a schema for schemas. A schema can be `valid` there and still be of no use, such as with a `$ref` that leads nowhere. `validate` can say so only when it checks a file that has a value for that `$ref`.
+
+How to write a schema is up to its author. [Getting started step by step](https://json-schema.org/learn/getting-started-step-by-step) of the JSON Schema project shows people and agents how to do it.
+
 ### Schemas in other repositories
 
 `.schemas/config.json` is the side file of the catalog. Its key `extends` names the catalogs of other repositories, the shared catalogs. A schema and the patterns of its files are then written once, and a change reaches every project that names the catalog. The other repository needs no setup of its own, only a `.schemas/catalog.json` like any other project.
