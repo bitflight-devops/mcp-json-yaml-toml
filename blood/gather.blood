@@ -41,7 +41,7 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto:
                 let answers: Vec<jyt.web.Answer> = []
                 match jyt.web.Web.next(turn) {
                     .Some(answer) => answers.push(answer),
-                    .None => if running == 0 || std.time.between(now, until).ns <= 0 { for address in asked.keys_view() { answers.push(.{ address: address.clone(), body: .Err("it took too long") }) } },
+                    .None => if running == 0 { for address in asked.keys_view() { answers.push(.{ address: address.clone(), body: .Err("it took too long") }) } },
                 }
                 for answer in answers { if asked.remove(answer.address) is .Some(since) { facts.push(supply.take_download(answer, since)) } }
             }

@@ -70,7 +70,7 @@ priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, 
     if ask.known is .Some(_) { return commit }
     // A commit counts from here on, when all of it is there
     save(c.list(commit.top), with_sum(commit.list.view_of()))?
-    save(c.tip(ask.version), std.bytes.of_str("${commit.top}\n${ask.version.name}\n"))?
+    save(c.tip(ask.version), std.bytes.of_str(commit.top))?
     if saved is .Some(before) && before.top != commit.top { c.forget(before.top) }
     commit
 }
@@ -102,14 +102,11 @@ priv fn Commits.forget(c: Commits, top: str) needs { std.sys.Fs } {
 priv fn Commits.saved(c: Commits, version: jyt.place.Version) -> Option<jyt.commit.Commit> needs { std.sys.Fs } {
     let top = top_in(c.tip(version))?
     let bytes = std.sys.Fs.read(c.list(top)) catch { std.sys.IoError { .. } => { return .None } }
-    let commit = jyt.commit.read(version.repository, std.bytes.Bytes.from_vec(without_sum(bytes)?))?
-    if commit.top == top { .Some(commit) } else { .None }
+    jyt.commit.read(version.repository, std.bytes.Bytes.from_vec(without_sum(bytes)?))
 }
 
 priv fn top_in(tip: str) -> Option<str> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(tip) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
-    let lines = text.split("\n")
-    if lines.len() == 3 && jyt.place.commit_of(lines[0]) is .Some(_) { .Some(lines[0].clone()) } else { .None }
+    jyt.place.commit_of(std.sys.Fs.read_text(tip) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } })
 }
 
 priv fn save(file: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Clock } fails { jyt.git.Failed } {
