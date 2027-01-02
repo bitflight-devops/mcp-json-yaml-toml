@@ -15,10 +15,10 @@ A GitHub workflow job has two forms. When a job misspells `runs-on`, only one fo
 
 ## The choice
 
-This page describes the check in Python, with its tests and limits. [The program in Blood](blood.md#the-second-part) took over the idea of the closest form. It calls it a guess too, unless only one form can be meant. It differs in these points:
+This page describes the check in Python, with its tests and limits. [The program in Blood](blood.md#the-second-part) took over the idea of the closest form. It calls it a guess too, unless each other form asks for the same, or can never fit this value, whatever changes inside it. It differs in these points:
 
 - It writes sentences of its own.
-- It leaves out a form that fixes a value with `const` or `enum`, if another form fixes the value that the file has for the same key. Of the other forms, the one with the most right fixed values comes first. Then the counts of step 2 decide.
+- It leaves out a form that fixes a value with `const` or `enum`, if another form fixes the value that the file has for the same key. Of the other forms, the one with the most right fixed values comes first. Then the counts of step 2 decide. The fixed value can be the mistake, so the message is still a guess.
 - If each form fixes the value of the same key, and the file has none of these values, it names only that key and the values.
 - If forms are still equal, it names them as alternatives.
 

@@ -655,3 +655,69 @@ test "the print is the same for the same faults, and another for others" {
         assert (a.print == checked(name, other, PERSON)?.print) == same
     }
 }
+
+priv fn says(schema: str, data: str) -> str fails { Refused, std.sys.IoError } {
+    let a = checked("/a.json", data, schema)?
+    let lines = [a.verdict ?? ""].to_vec()
+    lines.append_move(a.faults.clone())
+    std.text.join(lines, "\n")
+}
+
+/// A form for an object whose `k` is `value`, if it has one, with these rules for `n`
+priv fn form(value: str, n: str) -> str { "{\"properties\": {\"k\": {\"const\": \"$value\"}, \"n\": $n}}" }
+
+test "a form that the value could be made to fit makes the sentence one about the closest form" {
+    let whole = r#"{"required": ["port"], "properties": {"port": {"type": "integer"}}}"#
+    for (forms, data, want) in [
+        // With another name, without one, or with another value in it, the value fits the other form
+        ("$whole, {\"required\": [\"url\"]}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        ("${form("a", "{\"type\": \"string\"}")}, ${form("b", "{\"type\": \"null\"}")}", r#"{"k": "a", "n": 1}"#, ".n is 1, and the closest of 2 forms in the schema takes a string."),
+        ("$whole, {\"additionalProperties\": false}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        // Forms that fix no value for a name can be meant beside the ones that do
+        ("{\"properties\": {\"k\": {\"const\": 1}}}, {\"properties\": {\"k\": {\"const\": 2}}}, {\"required\": [\"url\"]}", r#"{"k": 3}"#, ".k is 3, and the 2 closest of 3 forms in the schema take 1 or 2."),
+        // So can one that takes no object now, because of a name that the object has
+        ("$whole, {\"if\": {\"required\": [\"port\"]}, \"then\": false}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        ("$whole, {\"dependentSchemas\": {\"port\": {\"type\": \"null\"}}}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        ("$whole, {\"anyOf\": [{\"type\": \"null\"}, {\"dependentSchemas\": {\"port\": false}}]}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+    ] { assert says("{\"anyOf\": [$forms]}", data)? == "invalid\nLine 1: $want" }
+}
+
+test "a form that no change inside the value can make fit is left out without a word" {
+    let whole = r#"{"required": ["port"], "properties": {"port": {"type": "integer"}}}"#
+    for other in ["false", r#"{"type": "null"}"#, r#"{"enum": [1, 2]}"#, r#"{"if": {"type": "object"}, "then": false}"#, r#"{"anyOf": [{"type": "null"}, false]}"#] {
+        assert says("{\"anyOf\": [$whole, $other]}", r#"{"port": "80"}"#)? == "invalid\nLine 1: .port is \"80\", and the schema takes a whole number."
+    }
+}
+
+test "what each of the forms asks for is no guess" {
+    let string = "{\"type\": \"string\"}"
+    for (one, other, data, want) in [
+        (form("a", string), form("b", string), r#"{"k": "a", "n": 1}"#, "invalid\nLine 1: .n is 1, and the schema takes a string."),
+        // The same rule, and another one about the values that there are
+        (form("a", "{\"enum\": [\"abc\"], \"minLength\": 2}"), form("b", "{\"minLength\": 2}"), r#"{"k": "a", "n": "x"}"#, "invalid\nLine 1: .n is \"x\", and the closest of 2 forms in the schema takes \"abc\"."),
+        // A name that both ask for, and one that only the closest asks for
+        (r#"{"properties": {"k": {"const": "a"}}, "required": ["x", "y"]}"#, r#"{"properties": {"k": {"const": "b"}}, "required": ["y", "z"]}"#, r#"{"k": "a"}"#, "invalid\nThe file does not have \"y\", which the schema requires.\nThe file does not have \"x\", which the closest of 2 forms in the schema requires."),
+        // Names that are not allowed
+        (r#"{"properties": {"k": {"const": "a"}, "x": true}, "additionalProperties": false}"#, r#"{"properties": {"x": true, "k": {"const": "b"}}, "additionalProperties": false}"#, r#"{"k": "a", "n": 1}"#, "invalid\nLine 1: .n is not allowed by the schema, which takes only \"k\" and \"x\"."),
+        (r#"{"properties": {"k": {"const": "a"}, "x": true}, "additionalProperties": false}"#, r#"{"properties": {"y": true, "k": {"const": "b"}}, "additionalProperties": false}"#, r#"{"k": "a", "n": 1}"#, "invalid\nLine 1: .n is not allowed by the closest of 2 forms in the schema, which takes only \"k\" and \"x\"."),
+    ] { assert says("{\"anyOf\": [$one, $other]}", data)? == want }
+    // In draft 4, the limit itself can be allowed or not
+    let limits = "{\"$$schema\": \"http://json-schema.org/draft-04/schema#\", \"anyOf\": [{\"properties\": {\"k\": {\"enum\": [\"a\"]}, \"n\": {\"minimum\": 2}}}, {\"properties\": {\"k\": {\"enum\": [\"b\"]}, \"n\": {\"minimum\": 2, \"exclusiveMinimum\": true}}}]}"
+    assert says(limits, r#"{"k": "a", "n": 1}"#)? == "invalid\nLine 1: .n is 1, and the closest of 2 forms in the schema takes a number of at least 2."
+    // The same link leads to another rule in a schema with its own address
+    let link = r##"{"not": {"$ref": "#/$defs/n"}}"##
+    let schema = "{\"anyOf\": [${form("a", link)}, {\"$$id\": \"http://x.y/b\", \"$$defs\": {\"n\": {\"type\": \"null\"}}, ${form("b", link)[1..]}], \"$$defs\": {\"n\": {\"type\": \"number\"}}}"
+    assert says(schema, r#"{"k": "a", "n": 1}"#)?.contains("the closest of 2 forms in the schema")
+    // A third form that fits less of the value, and does not ask for it
+    assert says("{\"anyOf\": [${form("a", string)}, ${form("b", string)}, {\"properties\": {\"m\": {\"type\": \"null\"}}}]}", r#"{"k": "a", "n": 1, "m": 1}"#)? == "invalid\nLine 1: .n is 1, and the closest of 3 forms in the schema takes a string."
+}
+
+test "what is a guess inside a part that several forms share stays one" {
+    let part = r#"{"anyOf": [{"required": ["port"], "properties": {"port": {"type": "integer"}}}, OTHER]}"#
+    for (one, other, want) in [
+        (r#"{"required": ["url"]}"#, r#"{"required": ["url"]}"#, "the closest of 2 forms in the schema"),
+        // Only one form can be meant, in each of the forms around it or in the closest one
+        (r#"{"type": "null"}"#, r#"{"type": "null"}"#, "the schema"),
+        (r#"{"type": "null"}"#, r#"{"type": "object"}"#, "the closest of 2 forms in the schema"),
+    ] { assert says("{\"anyOf\": [${form("a", part.replace("OTHER", one))}, ${form("b", part.replace("OTHER", other))}]}", r#"{"k": "a", "n": {"port": "80"}}"#)? == "invalid\nLine 1: .n.port is \"80\", and $want takes a whole number." }
+}

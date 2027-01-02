@@ -582,7 +582,7 @@ priv fn Who.does(w: Who, one: str) -> str { "${w.name} ${if w.many { one[0..one.
 
 priv fn who_of(s: jyt.rules.Schema, f: jyt.check.Fault, part: Part) -> Who {
     let name = if part is .Schema { "JSON Schema" } else { "the schema" }
-    if f.guessed() is .Some(of) { return Who { name: "the closest of $of forms in $name", sure: name, many: false } }
+    if f.guessed() is .Some(c) { return Who { name: "the ${if c.near > 1 { "${c.near} " } else { "" }}closest of ${c.of} forms in $name", sure: name, many: c.near > 1 } }
     if f.broken is .NoForm { forms, more, only: false, .. } && rule_at(s, f.place) is .Some(.Any { from, until } | .One { from, until }) { return Who { name: "the ${forms.len() + more.to_u64()} closest of ${until - from} forms in $name", sure: name, many: true } }
     Who { name: name.clone(), sure: name, many: false }
 }
@@ -713,7 +713,7 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, s: jyt.rules.Schema, 
             let _ = names.insert(name_at(s, f.place, name))
             for j in i + 1..faults.len {
                 let g = faults[j]
-                if g.at == f.at && g.place == f.place && g.broken is .Missing(name) { let _ = names.insert(name_at(s, g.place, name)); of.push(first + j); let _ = done.insert(j) }
+                if g.at == f.at && g.place == f.place && g.guessed().is_some() == f.guessed().is_some() && g.broken is .Missing(name) { let _ = names.insert(name_at(s, g.place, name)); of.push(first + j); let _ = done.insert(j) }
             }
         }
         let at = place_of(f)
