@@ -215,6 +215,8 @@ test "a date in TOML is the text that a format for dates asks for" {
             assert checked("/a.toml", "v = [$date]\n", "{\"properties\": {\"v\": {\"contains\": $d, \"minContains\": $least, \"maxContains\": $most}}}")?.verdict == .Some(verdict.clone())
         }
     }
+    // Of two formats, the last one counts
+    for (one, two, verdict) in [("time", "date", "valid"), ("date", "time", "not checked")] { assert checked("/a.toml", "v = 2024-01-02\n", "{\"properties\": {\"v\": {\"format\": \"$one\", \"type\": \"string\", \"format\": \"$two\"}}}")?.verdict == .Some(verdict.clone()) }
     // Also where the answer for a large value was found before
     let twice = "{\"$$defs\": {\"d\": {\"items\": {\"type\": \"string\", \"format\": \"time\"}}}, \"properties\": {\"v\": {\"allOf\": [{\"$$ref\": \"#/$$defs/d\"}, {\"not\": {\"$$ref\": \"#/$$defs/d\"}}]}}}"
     assert checked("/a.toml", "v = [${"03:04:05, ".repeat(40)}]\n", twice)?.verdict == .Some("not checked")

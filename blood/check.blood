@@ -330,13 +330,7 @@ priv fn odd_step(mut r: Run, c: Case, node: jyt.rules.Node, rule: jyt.rules.Rule
 priv fn has_format(s: jyt.rules.Schema, node: jyt.rules.Node, date: [u8]) -> bool {
     let format = if date[2] == ':' { "time" } else if date.len == 10 { "date" } else { "date-time" }
     let own = s.tape_of(node.place)
-    let row = node.place.row.to_u64()
-    let i = row + 1
-    while i < own.after(row) {
-        if std.bytes.eq(own.key(i), "format") { return std.bytes.eq(own.value(i), format) }
-        i = own.after(i)
-    }
-    false
+    own.find(node.place.row.to_u64(), ["format"]) is .Some(row) && std.bytes.eq(own.value(row), format)
 }
 
 @inline(never)
