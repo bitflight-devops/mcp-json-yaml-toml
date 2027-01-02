@@ -20,10 +20,10 @@ pub fn open(began: std.time.Timestamp) -> Option<Commits> needs { std.sys.Env, s
 /// The commit that counts for a version without Git, or why there is none. Nothing if Git has to be asked
 pub fn Commits.look(c: Commits, version: jyt.place.Version) -> Option<Result<jyt.commit.Commit, str>> needs { std.sys.Fs, std.sys.Clock } {
     let tip = c.tip(version)
-    let saved = c.saved(version)
-    if saved is .Some(commit) && (version.is_id() || jyt.saved.age(tip) is .Some(s) && s < AN_HOUR) { return .Some(.Ok(commit.clone())) }
-    let why = jyt.saved.failure(tip)?
-    .Some(if saved is .Some(commit) { .Ok(commit.clone()) } else { .Err(why) })
+    match move c.saved(version) {
+        .Some(commit) => if version.is_id() || jyt.saved.age(tip) is .Some(s) && s < AN_HOUR || jyt.saved.failure(tip) is .Some(_) { .Some(.Ok(move commit)) } else { .None },
+        .None => .Some(.Err(jyt.saved.failure(tip)?)),
+    }
 }
 
 /// The file on this disk with the content of a file in a commit, or why there is none. Nothing if Git has to be asked
@@ -93,8 +93,14 @@ priv fn Commits.forget(c: Commits, exact: jyt.place.Version) needs { std.sys.Fs 
 
 priv fn Commits.saved(c: Commits, version: jyt.place.Version) -> Option<jyt.commit.Commit> needs { std.sys.Fs } {
     let id: Option<str> = try std.sys.Fs.read_text(c.tip(version))
-    let bytes = std.sys.Fs.read(c.list(.{ name: id?, ..version.clone() })) catch { std.sys.IoError { .. } => { return .None } }
-    jyt.commit.read(version.repository, std.bytes.Bytes.from_vec(without_sum(bytes)?))
+    let exact = jyt.place.Version { name: id?, ..version.clone() }
+    let list = std.bytes.Bytes.from_vec(std.sys.Fs.read(c.list(exact)) catch { std.sys.IoError { .. } => { return .None } })
+    if list.len() < SUM { return .None }
+    let end = list.len() - SUM
+    if !std.bytes.eq(list.view_range(end, list.len()), sum(list.view_range(0, end))) { return .None }
+    list.truncate(end)
+    // Its order was looked at when Git sent it
+    .Some(jyt.commit.Commit { version: exact, list: move list })
 }
 
 priv fn save(file: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Clock } fails { jyt.git.Failed } {
@@ -124,14 +130,19 @@ priv fn holds(file: str, id: str) -> bool needs { std.sys.Fs } {
     if id.len() == 64 { std.enc.hex_32(std.crypto.sha256(whole.view_of())) == id } else { std.enc.hex_str(std.crypto.sha1(whole.view_of())) == id }
 }
 
-priv fn with_sum(list: [u8]) -> Vec<u8> {
-    let out = std.bytes.of_str(std.enc.hex_32(std.crypto.sha256(list)))
-    out.push_bytes(list)
-    out
+/// How many bytes a sum has
+priv const SUM: u64 = 16
+
+/// Shows that a file was damaged, as after a loss of power. Somebody who wants to change it can write a new one
+priv fn sum(list: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_hex(std.hash.xxh64(list, 0), SUM, .Lower)
+    out.into_vec()
 }
 
-priv fn without_sum(bytes: [u8]) -> Option<Vec<u8>> {
-    if bytes.len < 64 { return .None }
-    let list = bytes[64..bytes.len]
-    if std.bytes.eq(bytes[0..64], std.enc.hex_32(std.crypto.sha256(list))) { .Some(list.to_vec()) } else { .None }
+/// The sum stands at the end, so that whoever reads the list takes it off without a copy
+priv fn with_sum(list: [u8]) -> Vec<u8> {
+    let out = list.to_vec()
+    out.push_bytes(sum(list))
+    out
 }

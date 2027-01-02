@@ -85,7 +85,7 @@ pub fn Supply.take(mut s: Supply, came: Came) -> Vec<jyt.choice.Fact> needs { st
         },
         .Git { facts, result } => {
             for fact in facts {
-                if fact is .Tip(version) { s.lead(version, result) } else if fact is .Catalog(path) | .Side(path) | .Beside(path) | .Text(path) {
+                if fact is .Tip(version) { s.lead(version, result.clone()) } else if fact is .Catalog(path) | .Side(path) | .Beside(path) | .Text(path) {
                     if result is .Err(why) && jyt.place.commit_of(path) is .Some(exact) { s.failed.insert(exact, why.clone()) }
                     s.give_shared(fact, path, true)
                 }
@@ -98,14 +98,14 @@ pub fn Supply.take(mut s: Supply, came: Came) -> Vec<jyt.choice.Fact> needs { st
 priv fn Supply.give_tip(mut s: Supply, version: jyt.place.Version, files: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if s.commits is .None { s.commits = jyt.commits.open(s.began) }
     let .Some(commits) = s.commits else { s.known.give_tip(version, .Err(jyt.saved.NO_FOLDER.clone())); return true }
-    if !s.ordered.contains(.Tip(version.clone())) && commits.look(version) is .Some(counts) { s.lead(version, counts); return true }
+    if !s.ordered.contains(.Tip(version.clone())) && commits.look(version) is .Some(counts) { s.lead(version, move counts); return true }
     s.order(.Tip(version.clone()), version, .None, files)
     false
 }
 
-priv fn Supply.lead(mut s: Supply, version: jyt.place.Version, commit: Result<jyt.commit.Commit, str>) {
+priv fn Supply.lead(mut s: Supply, version: jyt.place.Version, move commit: Result<jyt.commit.Commit, str>) {
     if commit is .Ok(c) && !s.led.contains(c.version) { s.led.insert(c.version.clone(), version.clone()) }
-    s.known.give_tip(version, commit.clone())
+    s.known.give_tip(version, move commit)
 }
 
 priv fn Supply.give_shared(mut s: Supply, fact: jyt.choice.Fact, path: str, tried: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {

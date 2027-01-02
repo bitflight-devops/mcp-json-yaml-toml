@@ -53,7 +53,7 @@ priv fn Git.get_with(g: Git, long: bool, version: jyt.place.Version, known: Opti
     let commit = if known is .Some(commit) { commit.clone() } else {
         run.fetch(["--filter=blob:none"], [version.name.clone()])?
         let list = run.git(["diff-tree", "--root", "-r", "-z", "--end-of-options", "FETCH_HEAD"], "")?
-        let .Some(commit) = jyt.commit.read(version.repository, std.bytes.Bytes.from_vec(move list)) else { fail Stopped { why: "Git did not list the files of the commit" } }
+        let .Some(commit) = jyt.commit.read(version.repository, std.bytes.Bytes.from_vec(move list)) else { fail Stopped { why: "the files of the commit are not listed whole and in order, and `git fsck` in that repository can say why" } }
         commit
     }
     let ids = wants(commit)

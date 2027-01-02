@@ -491,10 +491,30 @@ test "only the files that are needed, and those in its folders .schemas, come fr
         bed.orders()?
         put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1", "git+https://h/other.git#v1:parts/catalog.json"]}"#)?
         bed.publish("orders", [("parts/catalog.json", catalog([])), (".schemas/more/order.json", "{}")])?
-        bed.publish("other", [("parts/catalog.json", catalog([("../settings", "y.json")])), (".schemas/catalog.json", catalog([])), ("settings", "{}")])?
+        bed.publish("other", [("parts/catalog.json", catalog([("../settings", "y.json")])), (".schemas/catalog.json", catalog([])), ("settings", "{}"), ("parts-a.json", "{}"), ("parts.json", "{}"), ("parts0.json", "{}")])?
         provide { std.sys.Env.Fixed(bed.variables()) } {
             assert text_of(bed.check()?) == "{\"title\": \"one\"}"
             assert bed.saved()?.filter({ path => path.ends_with(".json") }).len() == 4
+        }
+    }
+}
+
+test "a repository that lists its files in another order than Git is not used, and the answer says how to find out why" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let repository = "${bed.top}/hosts/orders.git"
+        let _ = bed.orders()?
+        let tree = std.bytes.Bytes.new()
+        for name in ["settings", ".schemas"] {
+            tree.push_str(if name == "settings" { "100644 settings\0" } else { "40000 .schemas\0" })
+            tree.push_bytes(std.enc.hex_decode_vec(bed.git(repository, ["rev-parse", "HEAD:$name"])?)?)
+        }
+        std.sys.Fs.write("${bed.top}/tree", tree.into_vec())?
+        let id = bed.git(repository, ["hash-object", "-t", "tree", "--literally", "-w", "${bed.top}/tree"])?
+        bed.git(repository, ["tag", "-f", "v1", bed.git(repository, ["commit-tree", "-m", "x", id])?])?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            assert bed.check()?.answers.ends_with("config.json: the files of the commit are not listed whole and in order, and `git fsck` in that repository can say why")
         }
     }
 }
