@@ -77,8 +77,8 @@ repos:
     rev: v4.0.0-alpha.8
     hooks:
       - id: prettier
-        name: Format YAML, JSON, and Markdown files
-        types_or: [yaml, json, markdown]
+        name: Format YAML, JSON, Markdown, and JavaScript files
+        types_or: [yaml, json, markdown, javascript]
         args: [--ignore-path, .prettierignore]
         exclude: (\.lock$|mkdocs\.yml|docs/generated/)
 
