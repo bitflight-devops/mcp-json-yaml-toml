@@ -23,7 +23,7 @@ fn Told.note(mut t: Told, topic: jyt.search.Topic, about: str, text: str) {
 
 /// Names the keys of a side file that mean nothing. Whoever wants something else from the side file says so.
 fn Told.unknown_keys(mut t: Told, side: str, known: Facts) fails { Wants } {
-    if known.side(side)? is .Ok(.Some(found)) && !found.unknown.is_empty() { t.note(.UnknownKeys, side, std.text.join(found.unknown, ", ")) }
+    if known.side(side)? is .Holds(found) && !found.unknown.is_empty() { t.note(.UnknownKeys, side, std.text.join(found.unknown, ", ")) }
 }
 
 /// Goes from each folder to the catalogs that its side file names, then to those that their side files
@@ -69,7 +69,7 @@ fn Walk.next(mut w: Walk, known: Facts, mut told: Told) -> bool fails { Wants } 
 
 /// Whether no folder further away counts. Nobody knows whether a side file that cannot be read says so.
 priv fn Walk.ends(w: Walk, known: Facts) -> bool fails { Wants } {
-    match known.side(side_of(w.near().catalog) ?? "")? { .Err(_) => true, .Ok(.Some(side)) => side.root, .Ok(.None) => false }
+    match known.side(side_of(w.near().catalog) ?? "")? { .Absent => false, .Broken(_) => true, .Holds(side) => side.root }
 }
 
 /// The catalogs that those of this distance name for the file, each once
@@ -81,9 +81,9 @@ priv fn Walk.extended(w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> fails
         let at = side_of(path) ?? ""
         told.unknown_keys(at, known)?
         match known.side(at)? {
-            .Err(why) => { found.insert(at.clone(), Shelf { path: at.clone(), why: why.clone() }) },
-            .Ok(.None) => {},
-            .Ok(.Some(side)) => {
+            .Broken(why) => { found.insert(at.clone(), Shelf { path: at.clone(), why: why.clone() }) },
+            .Absent => {},
+            .Holds(side) => {
                 for i in 0..side.extends.len() {
                     if best(side.extends[i].files, w.near().name) is .None { continue }
                     let shelf = named(side, i, at, known)?
@@ -121,8 +121,8 @@ priv fn side_of(catalog: str) -> Option<str> {
 /// Why there is no such catalog, or empty. One can have only a side file, and then it has no entries.
 fn Shelf.missing(s: Shelf, known: Facts) -> str fails { Wants } {
     if !s.why.is_empty() { return s.why.clone() }
-    if !(known.catalog(s.path)? is .Ok(.None)) { return "" }
-    if s.is_main() && !(known.side(side_of(s.path) ?? "")? is .Ok(.None)) { return "" }
+    if !(known.catalog(s.path)? is .Absent) { return "" }
+    if s.is_main() && !(known.side(side_of(s.path) ?? "")? is .Absent) { return "" }
     "there is no such file"
 }
 

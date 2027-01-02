@@ -22,12 +22,12 @@ pub struct Wants { pub facts: Vec<Fact> }
 pub struct There {
     /// Where the path leads through all links
     pub real: str
-    /// Nothing if it leads nowhere
-    pub kind: Option<std.sys.FileKind> = .None
+    pub thing: jyt.disk.Thing = .Absent
 }
 
 /// What is in a folder, and who put it there
 pub struct Folder {
+    /// Whether it has these two, also if nobody can read them
     pub has_catalog: bool = false
     pub has_side: bool = false
     pub has_git: bool = false
@@ -46,8 +46,8 @@ pub struct Facts {
     pub home: Option<str>
     priv at: Map<str, There>
     priv folders: Map<str, Folder>
-    priv catalogs: Map<str, Result<Option<jyt.catalog.Catalog>, str>>
-    priv sides: Map<str, Result<Option<jyt.side.Side>, str>>
+    priv catalogs: Map<str, jyt.disk.Read<jyt.catalog.Catalog>>
+    priv sides: Map<str, jyt.disk.Read<jyt.side.Side>>
     priv beside: Map<str, Result<jyt.beside.Beside, str>>
     priv texts: Map<str, Result<str, str>>
 }
@@ -58,11 +58,9 @@ pub fn Facts.give_at(mut f: Facts, path: str, move there: There) { f.at.insert(p
 
 pub fn Facts.give_folder(mut f: Facts, path: str, move folder: Folder) { f.folders.insert(path.clone(), move folder) }
 
-/// Nothing if there is no such file, or why it cannot be read
-pub fn Facts.give_catalog(mut f: Facts, path: str, move catalog: Result<Option<jyt.catalog.Catalog>, str>) { f.catalogs.insert(path.clone(), move catalog) }
+pub fn Facts.give_catalog(mut f: Facts, path: str, move catalog: jyt.disk.Read<jyt.catalog.Catalog>) { f.catalogs.insert(path.clone(), move catalog) }
 
-/// Nothing if there is no such file, or why it cannot be read
-pub fn Facts.give_side(mut f: Facts, path: str, move side: Result<Option<jyt.side.Side>, str>) { f.sides.insert(path.clone(), move side) }
+pub fn Facts.give_side(mut f: Facts, path: str, move side: jyt.disk.Read<jyt.side.Side>) { f.sides.insert(path.clone(), move side) }
 
 /// Or why nobody knows the files
 pub fn Facts.give_beside(mut f: Facts, catalog: str, move files: Result<jyt.beside.Beside, str>) { f.beside.insert(catalog.clone(), move files) }
@@ -97,12 +95,12 @@ pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants
     found
 }
 
-pub fn Facts.catalog(f: Facts, path: str) -> view Result<Option<jyt.catalog.Catalog>, str> from { f } fails { Wants } {
+pub fn Facts.catalog(f: Facts, path: str) -> view jyt.disk.Read<jyt.catalog.Catalog> from { f } fails { Wants } {
     let .Some(found) = f.catalogs.get_view(path) else { fail Wants { facts: [.Catalog(path.clone())] } }
     found
 }
 
-pub fn Facts.side(f: Facts, path: str) -> view Result<Option<jyt.side.Side>, str> from { f } fails { Wants } {
+pub fn Facts.side(f: Facts, path: str) -> view jyt.disk.Read<jyt.side.Side> from { f } fails { Wants } {
     let .Some(found) = f.sides.get_view(path) else { fail Wants { facts: [.Side(path.clone())] } }
     found
 }

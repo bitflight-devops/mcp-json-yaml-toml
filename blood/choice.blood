@@ -55,9 +55,9 @@ priv fn assigned(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<jyt.s
             let missing = shelf.missing(known)?
             if !missing.is_empty() { return .Some(.{ outcome: .Unusable { schema: from, why: missing } }) }
             let catalog = match known.catalog(shelf.path)? {
-                .Err(why) => { return .Some(.{ outcome: .Unusable { schema: from, why: why.clone() } }) },
-                .Ok(.None) => { continue },
-                .Ok(.Some(catalog)) => catalog.clone(),
+                .Broken(why) => { return .Some(.{ outcome: .Unusable { schema: from, why: why.clone() } }) },
+                .Absent => { continue },
+                .Holds(catalog) => catalog.clone(),
             }
             for e in catalog.entries {
                 let .Some(pattern) = best(e.patterns, walk.near().name) else { continue }
@@ -82,8 +82,9 @@ priv fn usable(move schema: jyt.search.Schema, folder: str, fitting: u64, upto: 
     let place = jyt.place.read(schema.address, folder) catch { jyt.place.Unclear { why } => { return .{ outcome: .Unusable { schema, why }, fitting } } }
     schema.address = place.address()
     if place is .File(path) {
-        if known.at(path)?.kind is .Some(.File) { schema.file = path.clone(); return .{ outcome: .One { schema }, fitting } }
-        return .{ outcome: .Unusable { schema, why: "there is no such file" }, fitting }
+        if known.at(path)?.thing.no_file() is .Some(why) { return .{ outcome: .Unusable { schema, why }, fitting } }
+        schema.file = path.clone()
+        return .{ outcome: .One { schema }, fitting }
     }
     // A folder outside the project must not change what an address in the project means
     let others = if schema.layer is .Computer { nears.clone() } else { nears.filter() { n => !n.outside } }
@@ -110,7 +111,7 @@ priv fn explicit_only(nears: Vec<Near>, known: Facts, mut told: Told) -> Option<
         for shelf in walk.level {
             if !shelf.is_main() { continue }
             let at = side_of(shelf.path) ?? ""
-            if known.side(at)? is .Ok(.Some(side)) && best(side.explicit_only, walk.near().name) is .Some(pattern) {
+            if known.side(at)? is .Holds(side) && best(side.explicit_only, walk.near().name) is .Some(pattern) {
                 return .Some("explicitOnly in $at has the pattern $pattern, so no schema from a public list or an editor extension counts")
             }
         }

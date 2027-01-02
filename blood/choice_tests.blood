@@ -14,26 +14,26 @@ priv fn give(mut f: Facts, which: u64) -> bool {
         5 => f.give_folder("/", .{ has_catalog: true, schemas_of: "it belongs to user 7" }),
         6 => f.give_folder("/home/me", .{ has_catalog: true }),
         7 => f.give_catalog("/p/a/.schemas/catalog.json", catalog("http://h/near.json", "x.json")),
-        8 => f.give_side("/p/a/.schemas/config.json", .Ok(.None)),
+        8 => f.give_side("/p/a/.schemas/config.json", .Absent),
         9 => f.give_beside("/p/a/.schemas/catalog.json", .Ok(.{ folder: "/p/a/.schemas", shared: false, files: [] })),
-        10 => f.give_catalog("/p/.schemas/catalog.json", .Ok(.None)),
-        11 => f.give_side("/p/.schemas/config.json", .Ok(.Some(.{ folder: "/p/.schemas", extends: [.{ catalog: .Some("/p/b/.schemas/catalog.json"), files: ["a/y.json"] }], sources: [.{ start: "https://h/", folder: "/p/c" }] }))),
+        10 => f.give_catalog("/p/.schemas/catalog.json", .Absent),
+        11 => f.give_side("/p/.schemas/config.json", .Holds(.{ folder: "/p/.schemas", extends: [.{ catalog: .Some("/p/b/.schemas/catalog.json"), files: ["a/y.json"] }], sources: [.{ start: "https://h/", folder: "/p/c" }] })),
         12 => f.give_beside("/p/.schemas/catalog.json", .Ok(.{ folder: "/p/.schemas", shared: false, files: [] })),
         13 => f.give_catalog("/p/b/.schemas/catalog.json", catalog("urn:far", "**")),
-        14 => f.give_side("/p/b/.schemas/config.json", .Ok(.None)),
+        14 => f.give_side("/p/b/.schemas/config.json", .Absent),
         15 => f.give_beside("/p/b/.schemas/catalog.json", .Ok(.{ folder: "/p/b/.schemas", shared: false, files: [.{ name: "far.json", says: .Ok("urn:far"), owner: "" }] })),
-        16 => f.give_at("/p/c/near.json", .{ real: "/p/c/near.json", kind: .Some(.File) }),
+        16 => f.give_at("/p/c/near.json", .{ real: "/p/c/near.json", thing: .File }),
         17 => f.give_text("http://h/near.json", .Err("a source comes first")),
         18 => f.give_catalog("/home/me/.schemas/catalog.json", catalog("http://h/?all", "a/z.json")),
-        19 => f.give_side("/home/me/.schemas/config.json", .Ok(.None)),
+        19 => f.give_side("/home/me/.schemas/config.json", .Absent),
         20 => f.give_folder("/p/b", .{}),
         _ => { return false },
     }
     true
 }
 
-priv fn catalog(url: str, pattern: str) -> Result<Option<jyt.catalog.Catalog>, str> {
-    .Ok(.Some(.{ folder: "/p", entries: [.{ url: url.clone(), name: "", description: "", patterns: [pattern.clone()] }] }))
+priv fn catalog(url: str, pattern: str) -> jyt.disk.Read<jyt.catalog.Catalog> {
+    .Holds(.{ folder: "/p", entries: [.{ url: url.clone(), name: "", description: "", patterns: [pattern.clone()] }] })
 }
 
 /// Stands for an answer that needs more facts

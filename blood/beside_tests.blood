@@ -92,7 +92,7 @@ test "a file that cannot be read counts for the addresses that it is named like"
         let broken = "cannot be read, and could be this schema: "
         assert found("https://h/s.json")? == "/p/.schemas/s.json ${broken}Line 1 cannot be read: expected more, because it ends inside an object."
         assert found("https://h/s")? == found("https://h/s.json")?
-        assert found("https://h/u.json")? == "/p/.schemas/u.json ${broken}it cannot be opened"
+        assert found("https://h/u.json")? == "/p/.schemas/u.json ${broken}the link /p/.schemas/u.json leads nowhere"
         assert found("https://h/t.json")? == "b.json" && found("https://h/schema.json")? == "web"
     }
 }

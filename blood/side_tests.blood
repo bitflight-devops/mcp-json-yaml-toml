@@ -310,6 +310,10 @@ test "a source that leads nowhere hides what is further away, but not another ca
         assert file_of(search(["/p/a/x.json"])?.first) == "/p/b/b/s.json"
         put("/p/c/c/s.json", "{}")?
         assert search(["/p/a/x.json"])?.answers == "https://h/s.json by /p/a/x.json: two catalogs at the same distance have this address: /p/b/b/s.json and /p/c/c/s.json"
+        // On another computer, the link can lead to the second file
+        std.sys.Fs.remove("/p/b/b/s.json")?
+        std.sys.Fs.symlink("gone.json", "/p/b/b/s.json")?
+        assert search(["/p/a/x.json"])?.answers == "https://h/s.json by /p/a/x.json: sources in /p/b/.schemas/config.json leads to /p/b/b/s.json, and the link /p/b/b/s.json leads nowhere"
     }
 }
 
@@ -350,11 +354,12 @@ test "a search for a side file names what nobody can use of it" {
         put("/p/c/file", "")?
         std.sys.Fs.make_dir_all("/q")?
         std.sys.Fs.symlink("/q", "/p/d")?
-        put("/p/.schemas/config.json", r#"{"extends": ["../b", "../gone", {"catalog": "../c", "files": ["a"]}, "git+https://h/r.git"], "sources": {"https://h/c": "../c", "https://h/f": "../c/file", "https://h/d": "../d", "https://h/q": "../../q"}}"#)?
+        std.sys.Fs.symlink("gone", "/p/l")?
+        put("/p/.schemas/config.json", r#"{"extends": ["../b", "../gone", {"catalog": "../c", "files": ["a"]}, "git+https://h/r.git"], "sources": {"https://h/c": "../c", "https://h/f": "../c/file", "https://h/d": "../d", "https://h/l": "../l", "https://h/q": "../../q"}}"#)?
         let notes = [
             "/p/gone/.schemas/catalog.json: there is no such file", "/p/c/.schemas/catalog.json: This file is not a catalog in the format of SchemaStore.org.",
             "/p/.schemas/config.json: extends[3] is in another Git repository, and this program reads none yet", "/p/c/file: there is no such folder",
-            "/p/.schemas/config.json: sources leads out of the repository /p through a link, to /q", "/p/.schemas/config.json: sources leads out of the repository /p, to /q",
+            "/p/.schemas/config.json: sources leads out of the repository /p through a link, to /q", "/p/l: the link /p/l leads nowhere", "/p/.schemas/config.json: sources leads out of the repository /p, to /q",
         ]
         assert search(["/p/.schemas/config.json"])?.answers == " by ${std.text.join([" (Topic.NotRead $n)" for n in notes], "")}"
         assert search(["/p/.schemas/config.json"], upto: .Choice)?.answers == " by "

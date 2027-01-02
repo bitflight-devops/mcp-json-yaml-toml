@@ -36,20 +36,15 @@ pub fn read(catalog: str) -> Result<Beside, str> needs { std.sys.Fs, jyt.users.U
     for f in found {
         let path = jyt.place.under(folder, f.name)
         if stem_of(f.name) is .None || path == catalog || path.ends_with("/${jyt.side.PATH}") { continue }
-        let says = said(path) catch { Folder { .. } => { continue } }
+        let thing = jyt.disk.at(path)
+        if thing is .Absent | .Folder { continue }
+        let says: Result<str, str> = if thing.no_file() is .Some(why) { .Err(why) } else { said(path) }
         files.push(Own { name: f.name.clone(), says, owner: jyt.users.Users.other(path) })
     }
     .Ok(Beside { folder, shared: jyt.users.Users.share(folder), files })
 }
 
-@derive(Copy)
-priv struct Folder {}
-
-priv fn said(path: str) -> Result<str, str> needs { std.sys.Fs } fails { Folder } {
-    let found = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => { return .Err("it cannot be opened") } }
-    if found.kind is .Dir { fail Folder {} }
-    // To read a pipe could take forever
-    if !(found.kind is .File) { return .Err("it is no file") }
+priv fn said(path: str) -> Result<str, str> needs { std.sys.Fs } {
     try { .Ok(jyt.source.whole(.{ path: path.clone(), schema: true }) { t => .Ok(address_in(t)) }?) } catch { jyt.source.Fault { text } => .Err(text) }
 }
 

@@ -78,9 +78,9 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
     let .Web(address) = place else { return .None }
     let .Some(at) = side_of(catalog) else { return .None }
     let side = match known.side(at)? {
-        .Err(why) => { return .Some(.Unclear("$at cannot be read, and its key sources could say where this schema is: $why")) },
-        .Ok(.None) => { return .None },
-        .Ok(.Some(side)) => side.clone(),
+        .Broken(why) => { return .Some(.Unclear("$at cannot be read, and its key sources could say where this schema is: $why")) },
+        .Absent => { return .None },
+        .Holds(side) => side.clone(),
     }
     let parts = jyt.place.secure(address).split("?")
     let longest = jyt.side.Source { start: "", folder: "" }
@@ -98,7 +98,7 @@ priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<
     // The first name can be empty, and a path that starts with a slash would leave the folder
     let file = jyt.place.under(longest.folder, "./${std.text.join(names, "/")}")
     if outside(side, file, known)? is .Some(where) { return .Some(.Unclear("$about $where")) }
-    .Some(if known.at(file)?.kind is .Some(.File) { .File(file) } else { .Missing("$about leads to $file, and there is no such file") })
+    .Some(match known.at(file)?.thing { .File => .File(file), .Closed(why) => .Unclear("$about leads to $file, and $why"), _ => .Missing("$about leads to $file, and there is no such file") })
 }
 
 /// Where a source leads if that is not in the repository of its side file, or nothing. Git follows no link,
@@ -112,18 +112,19 @@ priv fn outside(side: view jyt.side.Side, path: str, known: Facts) -> Option<str
 /// Names each catalog and folder of a side file that nobody can use. What is wrong with its form is for the
 /// check of the file to say.
 priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
-    let side = match known.side(at)? { .Ok(.Some(side)) => side.clone(), _ => { return } }
+    let side = match known.side(at)? { .Holds(side) => side.clone(), _ => { return } }
     for i in 0..side.extends.len() {
         let shelf = named(side, i, at, known)?
         let why = shelf.missing(known)?
-        if why.is_empty() && known.catalog(shelf.path)? is .Err(text) { why = text.clone() }
+        if why.is_empty() && known.catalog(shelf.path)? is .Broken(text) { why = text.clone() }
         if !why.is_empty() { told.note(.NotRead, shelf.path, why) }
     }
     for source in side.sources {
         if outside(side, source.folder, known)? is .Some(where) {
             told.note(.NotRead, at, "sources $where")
-        } else if !(known.at(source.folder)?.kind is .Some(.Dir)) {
-            told.note(.NotRead, source.folder, "there is no such folder")
+        } else {
+            let why = match known.at(source.folder)?.thing { .Folder => "", .Closed(why) => why.clone(), _ => "there is no such folder" }
+            if !why.is_empty() { told.note(.NotRead, source.folder, why) }
         }
     }
 }
@@ -156,8 +157,9 @@ priv fn kept_away(nears: Vec<Near>, known: Facts) -> Option<str> fails { Wants }
     for i in 0..nears.len() {
         if !nears[i].distrusted.is_empty() { continue }
         let at = side_of(nears[i].catalog) ?? ""
-        let .Ok(side) = known.side(at)? else { return .None }
-        if !(side is .Some(s) && s.root) { continue }
+        let side = known.side(at)?
+        if side is .Broken(_) { return .None }
+        if !(side is .Holds(s) && s.root) { continue }
         let away = [jyt.place.above(n.catalog) ?? "" for n in nears[i + 1..nears.len()] if n.distrusted.is_empty()]
         return if away.is_empty() { .None } else { .Some("root in $at ends the search there, so what is further away does not count: ${std.text.join(away, ", ")}") }
     }
