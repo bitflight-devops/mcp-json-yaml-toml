@@ -14,7 +14,7 @@ test "an address in another repository is shown in one spelling" {
         ] {
             let answer = search(["/p/x.json"], given: given.clone())?.answers
             assert answer.starts_with("git+$shown by : ") && told(answer) == "no Git"
-         }
+        }
     }
 }
 

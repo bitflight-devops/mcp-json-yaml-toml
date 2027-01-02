@@ -127,10 +127,8 @@ priv fn read<T>(file: Result<str, str>, use: (str) -> Result<T, jyt.source.Fault
 priv fn beside(commit: jyt.commit.Commit, paths: Vec<str>, files: Vec<Result<str, str>>) -> Result<jyt.beside.Beside, str> needs { std.sys.Fs } {
     let out: Vec<jyt.beside.Own> = []
     for i in 0..paths.len() {
-        let says: Result<str, str> = match files[i] {
-            .Ok(file) => jyt.beside.said(file),
-            .Err(why) => { if commit.at(paths[i]) is .File { return .Err(why.clone()) }; .Err(why.clone()) },
-        }
+        if files[i] is .Err(why) && commit.at(paths[i]) is .File { return .Err(why.clone()) }
+        let says: Result<str, str> = match files[i] { .Ok(file) => jyt.beside.said(file), .Err(why) => .Err(why.clone()) }
         // At the top, no slash is between the commit and the name
         let parts = paths[i][commit.top.len()..paths[i].len()].clone().split("/")
         out.push(.{ name: jyt.place.decoded(parts[parts.len() - 1]), says, owner: "" })
@@ -141,16 +139,14 @@ priv fn beside(commit: jyt.commit.Commit, paths: Vec<str>, files: Vec<Result<str
 /// Lets a fact wait for files of a commit, or for the commit itself if none is `known`. What was ordered before is on
 /// its way
 priv fn Supply.order(mut s: Supply, fact: jyt.choice.Fact, version: jyt.place.Version, known: Option<jyt.commit.Commit>, paths: Vec<str>) {
+    let is_new = s.ordered.insert(fact.clone())
     for o in mut s.next.git {
         if !(o.ask.version == version && o.ask.known.is_some() == known.is_some()) { continue }
-        if s.ordered.contains(fact) && !o.facts.contains(fact) { return }
+        if is_new { o.facts.push(fact.clone()) } else if !o.facts.contains(fact) { return }
         for p in paths { if !o.ask.paths.contains(p) { o.ask.paths.push(p.clone()) } }
-        if !o.facts.contains(fact) { o.facts.push(fact.clone()) }
-        s.ordered.insert(fact.clone())
         return
     }
-    if !s.ordered.insert(fact.clone()) { return }
-    if s.commits is .Some(commits) { s.next.git.push(.{ commits: commits.clone(), ask: .{ version: version.clone(), known: known.clone(), paths: paths.clone() }, facts: [fact.clone()] }) }
+    if is_new && s.commits is .Some(commits) { s.next.git.push(.{ commits: commits.clone(), ask: .{ version: version.clone(), known: known.clone(), paths: paths.clone() }, facts: [fact.clone()] }) }
 }
 
 priv fn folder(path: str) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.Fs } {

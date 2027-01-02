@@ -7,4 +7,4 @@ pub fn slashes(path: str) -> str { path.replace("\\", "/") }
 pub fn from_url(path: str) -> str { if path.len() > 2 && path.byte(2) == ':' { path[1..path.len()].clone() } else { path.clone() } }
 
 /// Windows ends what a program has started only through a job, and `std` makes none for a program that is `detached`
-pub fn alone() -> std.sys.SpawnOptions { .{ ..std.sys.SpawnOptions.piped() } }
+pub fn alone() -> std.sys.SpawnOptions { std.sys.SpawnOptions.piped() }

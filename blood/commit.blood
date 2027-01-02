@@ -59,7 +59,7 @@ pub fn Commit.names(c: Commit, folder: str) -> Vec<str> {
 }
 
 /// The paths that `keep` wants, by the ID of what is there and the name from the top of the repository
-pub fn Commit.paths(c: Commit, keep: |str, str| -> bool) -> Vec<str> {
+pub fn Commit.paths(c: Commit, keep: (str, str) -> bool) -> Vec<str> {
     let list = c.list.view_of()
     let out: Vec<str> = []
     let digits = std.bytes.find_byte(list, 0, list.len, 0)
