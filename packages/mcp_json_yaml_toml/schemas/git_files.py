@@ -80,8 +80,9 @@ ON_THIS_COMPUTER = (
 COULD_NOT_KEEP = "this computer could not fetch or keep it"
 TOOK_TOO_LONG = (
     "the Git server took too long. For a first copy, validate and the command check wait "
-    "30 seconds, and a check after an edit 8. For a minute, or until data_schema "
-    'action="refresh", only a check that waits longer tries again'
+    "30 seconds, and a check after an edit 8. For a minute, or until it gets a data_schema "
+    'call with action="refresh", a running server tries again only for a check that waits '
+    "longer"
 )
 
 # A release arrives within this time. A refresh takes about a second
@@ -98,7 +99,10 @@ QUICK_FETCH_SECONDS = 8.0
 
 # A server that does not answer costs seconds, so each lookup must not try again
 RETRY_SECONDS = 60
-ASKS_AGAIN = '(data_schema asks again after a minute, or after action="refresh")'
+ASKS_AGAIN = (
+    "(a running server tries again a minute after a failure, or after it gets a "
+    'data_schema call with action="refresh")'
+)
 
 # A question about what is on this computer can follow a request that took all of the time
 LOCAL_SECONDS = 1.0

@@ -243,7 +243,7 @@ If the server cannot reach a repository, it uses the saved commit. No reply says
 
 For up to an hour after a release, two people can have different commits, and for longer if the computer of one cannot reach the repository. Each message that names a schema of another repository also names the commit, so they can compare it. `validate` does so for a valid file too, in `schema_info`. `check` names no commit for a valid file, and no message does if no schema fits.
 
-All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If a commit of a repository is saved, the server waits at most 8 seconds for a new one. After a failure, a running server waits a minute before it tries again. The action [`refresh`](tools.md#refresh) ends this wait. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
+All repositories on the way to a schema share 30 seconds. After an edit they share 8, also if the edit changes several files. If a commit of a repository is saved, the server waits at most 8 seconds for a new one. After a failure, a running server [waits a minute](tools.md#refresh) before it tries again. If the server was only too slow, `validate` tries again at once after an edit, because it has more time. Each `check`, such as the one in a commit hook, tries again.
 
 The server asks for only the files that it needs. To find the file that has an address as its `$id`, it needs all JSON files beside the shared catalog, once for each commit. A Git server without the setting `uploadpack.allowFilter` sends all files of the commit each time it is asked for the newest one. If your team runs its own Git server and its repositories hold large files, turn that setting on.
 
@@ -407,7 +407,7 @@ New: https://schemas.example.com/order.json: /home/me/.cache/mcp-json-yaml-toml/
 3 saved addresses: 2 new, 1 unchanged.
 ```
 
-If you have no such command, because your client starts the server with `uvx`, put `uvx mcp-json-yaml-toml@latest` in place of `mcp-json-yaml-toml`. An agent can fetch the same versions with the action [`refresh`](tools.md#refresh). A running server uses them from its next check on. If a check of that server could not fetch a version because it was not released yet, use the action, because the command does not end the [wait after a failure](tools.md#refresh).
+If you have no such command, because your client starts the server with `uvx`, put `uvx mcp-json-yaml-toml@latest` in place of `mcp-json-yaml-toml`. An agent can fetch the same versions with the action [`refresh`](tools.md#refresh). A running server uses them from its next check on. The command does not end the [wait after a failure](tools.md#refresh) in that server. If its check came before the release, use the action there.
 
 An address counts as new if the server there sends another schema, catalog, or commit than the saved one. If an address cannot be fetched, the saved copy stays, and the command ends with exit code 1. That is also so if the server sends JSON that can be no schema, such as a text or `null`. The other addresses are fetched all the same:
 

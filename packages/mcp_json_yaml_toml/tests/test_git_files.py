@@ -1060,7 +1060,7 @@ def test_fetch_when_it_took_too_long_then_a_check_with_more_than_twice_the_time_
     result = validate(shop)
 
     assert "the Git server took too long" in after_edit
-    assert 'or until data_schema action="refresh", only a check' in after_edit
+    assert 'call with action="refresh", a running server tries again' in after_edit
     assert then in result["schema_message"]
 
 
