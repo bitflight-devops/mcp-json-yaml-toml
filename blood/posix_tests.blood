@@ -1,0 +1,37 @@
+/// What only Linux and macOS have: rights that `ls` shows, a shell script with the name of a program, and a server
+/// of Git that outlives Git.
+namespace jyt.search
+
+test "a server for logins that Git started stays after Git has ended" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        assert bed.goes_on_after_git("git+https://h/orders.git#v1:a.json")?
+    }
+}
+
+test "the message of Git is not shown if there was no time to ask for its settings" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let .Some(git) = std.sys.which("git", .BinaryOnly) else { return }
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+https://h/gone.git#v1:a.json"}"#)?
+        put("${bed.top}/bin/git", "#!/bin/sh\ncase \"$$*\" in *--get-url*) exec sleep 9;; esac\nexec $git \"$$@\"\n")?
+        let chmod = std.sys.command("chmod")
+        chmod.args = ["755", "${bed.top}/bin/git"]
+        std.sys.Process.run(chmod)?
+        provide { std.sys.Env.Fixed(bed.variables([("PATH", "${bed.top}/bin:${std.sys.Env.var("PATH") ?? ""}")])) } { assert bed.check(2)?.answers.ends_with(": $WHERE") }
+    }
+}
+
+test "only this user can see what Git gets" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+ssh://git@h/r.git#v1:a.json"}"#)?
+        provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "ssh"), ("GIT_SSH_COMMAND", "ls -ld $$TMPDIR/* >&2; false")])) } { assert bed.check()?.answers.contains(": drwx------") }
+    }
+}
