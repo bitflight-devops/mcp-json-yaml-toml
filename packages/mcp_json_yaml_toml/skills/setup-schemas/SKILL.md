@@ -18,7 +18,7 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
 
 4. **Give** each file its schema.
 
-   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects need it, save it in the repository that holds their schemas, and add its entry to the `.schemas/catalog.json` there. Both have to be pushed to the tag or branch that the projects follow, so ask the user before you push. After the push, call the action `refresh`. Without it, the server can take an hour to see the push.
+   Save a schema that you write in the `.schemas` folder of the project, such as `.schemas/product.schema.json`. If several projects share it, save it in the `.schemas` folder of the repository that holds their schemas instead, with an entry in the `catalog.json` there.
 
    **In the file**, as a web address or a path from the file's folder:
    - YAML, first line: `# yaml-language-server: $schema=<schema>`
@@ -54,6 +54,8 @@ From `setup-jyt`, start only after the user said yes to exploring the schemas. I
      ]
    }
    ```
+
+   Each project that shares a schema needs this `extends`. Tell the user which ones you did not connect. A push to the other repository can change the check of all of them, so first ask the user to confirm the repository and the branch or tag. If the projects name a tag that never moves, such as `v2.1.0`, make a new tag and name it in `catalog`. After the push, call the action `refresh`, because the server can otherwise take an hour to see it.
 
    If files have no schema and get the implied one of another tool, turn implied schemas off for them in the same `.schemas/config.json`. `explicitOnly` has globs like `fileMatch`:
 
