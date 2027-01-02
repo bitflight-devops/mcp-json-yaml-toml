@@ -12,9 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from loguru import logger
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.config import parse_enabled_formats
 from mcp_json_yaml_toml.programs import REPOSITORY_VARIABLES
 from mcp_json_yaml_toml.runtime import schema_manager
@@ -26,7 +24,6 @@ from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from _pytest.logging import LogCaptureFixture
     from pytest_mock import MockerFixture
 
 
@@ -47,10 +44,7 @@ def isolated_schema_config(tmp_path_factory: pytest.TempPathFactory) -> Generato
 
 @pytest.fixture(scope="session", autouse=True)
 def isolated_home(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
-    """Keep the schema associations in the developer's home folder out of the tests.
-
-    HOME itself stays, because yq is found below it.
-    """
+    """Keep the schema associations in the developer's home folder out of the tests."""
     empty = tmp_path_factory.mktemp("home")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(lookup, "home_folder", lambda: empty)
@@ -118,41 +112,6 @@ def sample_json_config(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def sample_yaml_config(tmp_path: Path) -> Path:
-    """Create sample YAML file for testing.
-
-    Tests: YAML format handling
-    How: Write sample YAML config to temp file
-    Why: Enable testing YAML-specific features
-
-    Args:
-        tmp_path: Pytest temporary directory
-
-    Returns:
-        Path to created YAML file
-    """
-    yaml_content = """name: test-app
-version: 1.0.0
-database:
-  host: localhost
-  port: 5432
-  credentials:
-    username: admin
-    password: secret
-features:
-  enabled: true
-  beta: false
-servers:
-  - server1.example.com
-  - server2.example.com
-"""
-
-    file_path = tmp_path / "config.yaml"
-    file_path.write_text(yaml_content, encoding="utf-8")
-    return file_path
-
-
-@pytest.fixture
 def sample_multi_document_yaml_config(tmp_path: Path) -> Path:
     """Create a multi-document YAML file for testing."""
     yaml_content = """name: app-one
@@ -203,46 +162,6 @@ def sample_json_schema(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def sample_multi_document_yaml_schema(tmp_path: Path) -> Path:
-    """Create one schema file applied to each document in multi-document YAML tests."""
-    schema_data = {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "type": "object",
-        "properties": {
-            "name": {"type": "string"},
-            "enabled": {"type": "boolean"},
-            "env": {"type": "string"},
-        },
-        "required": ["name", "enabled", "env"],
-    }
-    schema_path = tmp_path / "multi-doc.schema.json"
-    schema_path.write_text(json.dumps(schema_data, indent=2), encoding="utf-8")
-    return schema_path
-
-
-@pytest.fixture
-def sample_multi_document_yaml_schemas(tmp_path: Path) -> tuple[Path, Path]:
-    """Create two distinct per-document schemas for multi-document YAML tests."""
-    schema1 = {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "type": "object",
-        "properties": {"name": {"type": "string"}, "enabled": {"type": "boolean"}},
-        "required": ["name", "enabled"],
-    }
-    schema2 = {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "type": "object",
-        "properties": {"name": {"type": "string"}, "env": {"enum": ["prod"]}},
-        "required": ["name", "env"],
-    }
-    schema1_path = tmp_path / "doc-0.schema.json"
-    schema2_path = tmp_path / "doc-1.schema.json"
-    schema1_path.write_text(json.dumps(schema1, indent=2), encoding="utf-8")
-    schema2_path.write_text(json.dumps(schema2, indent=2), encoding="utf-8")
-    return schema1_path, schema2_path
-
-
-@pytest.fixture
 def invalid_json_config(tmp_path: Path) -> Path:
     """Create invalid JSON file for error testing.
 
@@ -284,28 +203,6 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     parse_enabled_formats.cache_clear()
 
 
-@pytest.fixture
-def caplog(caplog: LogCaptureFixture) -> Generator[LogCaptureFixture, None, None]:
-    """Override caplog to capture loguru output.
-
-    Routes loguru messages to pytest's caplog handler so that
-    caplog.text, caplog.records, and caplog.at_level() work as expected.
-    This is the official loguru-recommended pattern for pytest integration.
-
-    The filter lambda respects caplog.at_level() calls by checking the
-    loguru record level against the caplog handler's current level.
-    """
-    handler_id = logger.add(
-        caplog.handler,
-        format="{message}",
-        level=0,
-        filter=lambda record: record["level"].no >= caplog.handler.level,
-        enqueue=False,  # Immediate delivery for test assertions
-    )
-    yield caplog
-    logger.remove(handler_id)
-
-
 def pytest_configure(config: Any) -> None:
     """Configure pytest with custom markers.
 
@@ -316,7 +213,7 @@ def pytest_configure(config: Any) -> None:
         "markers", "unit: marks unit tests with mocked dependencies"
     )
     config.addinivalue_line(
-        "markers", "integration: marks integration tests with real yq binary"
+        "markers", "integration: marks tests that run a real program"
     )
     config.addinivalue_line(
         "markers", "slow: marks tests as slow (deselect with '-m \"not slow\"')"
@@ -324,27 +221,6 @@ def pytest_configure(config: Any) -> None:
     config.addinivalue_line(
         "markers", "protocol: marks tests that use actual MCP JSON-RPC protocol"
     )
-
-
-@pytest.fixture
-def mcp_client() -> Generator[MCPClient, None, None]:
-    """Provide an MCP client connected via JSON-RPC protocol.
-
-    Tests: MCP protocol communication
-    How: Spawn MCP server subprocess, yield initialized client, cleanup on exit
-    Why: Enable tests to verify actual protocol behavior including serialization
-
-    This fixture spawns a new MCP server process for each test function,
-    ensuring complete isolation. The server communicates via stdin/stdout
-    using JSON-RPC 2.0 protocol.
-
-    Yields:
-        MCPClient: Initialized client ready for tool calls
-    """
-    client = MCPClient()
-    client.start()
-    yield client
-    client.stop()
 
 
 @pytest.fixture(scope="module")
@@ -392,13 +268,7 @@ def start_server(home: Path) -> Generator[Callable[..., MCPClient]]:
     clients: list[MCPClient] = []
 
     def start(*args: str, **env: str) -> MCPClient:
-        variables = {
-            **os.environ,
-            "HOME": str(home),
-            "USERPROFILE": str(home),
-            "YQ_BINARY_PATH": str(get_yq_binary_path()),
-            **env,
-        }
+        variables = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), **env}
         client = MCPClient(variables, list(args))
         clients.append(client)
         client.start()

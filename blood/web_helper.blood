@@ -50,8 +50,13 @@ priv fn Helper.ask(mut h: Helper, command: Vec<str>, addresses: Vec<str>) needs 
     h.fail_unanswered_if_ended()
 }
 
+/// More than a full pipe holds: 64 KB on Linux, and on Windows 64 KB and what its last read already took.
+/// No more can have come in time and still be there to read.
+priv const MOST_IN_A_PIPE: u64 = 131_072
+
 priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> needs { std.sys.Process, std.sys.Clock } {
-    let time_is_up = false
+    let read_late: u64 = 0
+    let all_in_time_is_read = false
     loop {
         if std.tasks.scope_cancelled() { return .None }
         let made_here: Option<Answer> = try h.made_here.pop()
@@ -59,14 +64,18 @@ priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> 
         if h.unanswered.is_empty() { return .None }
         let answer = h.take() catch { Unreadable => { h.stop("the program that downloads gave an answer that cannot be read"); continue } }
         if answer.is_some() { return move answer }
-        if time_is_up { return .None }
+        if all_in_time_is_read { return .None }
         h.output.consume(h.taken)
         h.taken = 0
         let left = std.num.max(std.time.between(std.sys.Clock.wall(), until).ns, 0)
-        time_is_up = left == 0
+        let before = h.output.len()
         let program = move h.program
         h.program = receive(move program, mut h.output, left.to_u64())
         h.fail_unanswered_if_ended()
+        if left == 0 {
+            read_late += h.output.len() - before
+            all_in_time_is_read = h.output.len() == before || read_late >= MOST_IN_A_PIPE
+        }
     }
 }
 

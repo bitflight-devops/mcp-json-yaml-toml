@@ -24,7 +24,7 @@ pub struct Answer {
     /// What is wrong in the file, or left out
     pub notes: Vec<str>
     /// The schema that the whole file names: see `jyt.source.Source`
-    pub names: Option<str>
+    pub schema_named: Option<str>
 }
 
 /// Why there is no outline, as a sentence. It names the line if the file is broken.
@@ -72,7 +72,7 @@ priv fn read(mut s: jyt.source.Source, parts: jyt.sample.Parts, ask: Ask, mut st
 pub fn outline(ask: Ask) -> Answer needs { std.sys.Fs } fails { Refused } {
     try {
         jyt.source.read(jyt.source.File { path: ask.file.clone(), document: ask.document }) { mut s =>
-            try { .Ok(of(mut s, ask)?) } catch { jyt.source.Fault { text } => .Err(jyt.source.Fault { text }), _ => ? }
+            of(mut s, ask)?
         }?
     } catch { jyt.source.Fault { text } => { fail Refused { text } }, _ => ? }
 }
@@ -123,7 +123,7 @@ priv fn answer(mut d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> 
         let unread = if s.unread() is .Some(text) { " $text" } else { "" }
         if !whole { fail Refused { text: "${s.about()} has nothing at ${ask.key_path}. Without a key path, the outline names what is there.$late$unread" } }
         s.found_nothing()?
-        return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [], names: s.names.clone() }
+        return Answer { text: "There is no data here.\n", page: 1, pages: 1, notes: [], schema_named: s.schema_named.clone() }
     }
     // A key path of `.` names the file itself as the object whose names the caller wants
     let asked = !ask.key_path.is_empty()
@@ -149,5 +149,13 @@ priv fn answer(mut d: jyt.describe.Describe, s: jyt.source.Source, ask: Ask) -> 
         if before > 0 { text.push(" Pages 1 to $before list the names.") }
         text.push("\n")
     }
-    Answer { text, page: ask.page, pages, notes: s.notes(notes(d), d.repeated, d.repeated_count, whole), names: s.names.clone() }
+    let all_notes = s.left_out()
+    let odd = jyt.remark.Odd.new()
+    odd.more = s.remarks.more
+    for r in s.remarks.all { odd.add(r.about, r.path, r.line) }
+    for note in if s.format is .Yaml { odd.twice() } else { d.odd.twice() } { all_notes.push(note.text.clone()) }
+    all_notes.append_move(notes(d))
+    for note in odd.notes() { all_notes.push(note.text.clone()) }
+    if !s.too_many().is_empty() { all_notes.push(s.too_many()) }
+    Answer { text, page: ask.page, pages, notes: move all_notes, schema_named: s.schema_named.clone() }
 }

@@ -33,7 +33,7 @@ AI agents edit data files well with their own tools. They are worse at finding o
 - **Checks files before a commit.** A hook for prek, pre-commit, or husky stops a commit with a broken file or an error against an explicit schema, whoever made it. See [how to set up the hook](docs/commit-hook.md). The same check works [in CI](docs/ci-check.md).
 - **Shows what a large file holds.** An outline shows paths, types, counts, and the few values that come again. For a log, it describes each kind of record, even if the file has gigabytes. The agent then reads the values it needs with its own tools.
 
-The tools never write to your data files. Your files stay on your computer. The server downloads schemas, and it downloads [yq](docs/yq-wrapper.md) if the computer has no version that fits. [The privacy page](PRIVACY.md) lists what it requests. To avoid the download of yq, [install it yourself](docs/install-yq.md).
+The tools never write to your data files. Your files stay on your computer. The server downloads schemas. [The privacy page](PRIVACY.md) lists what it requests.
 
 > [!NOTE]
 >
@@ -129,11 +129,11 @@ uv run prek install  # Check every commit
 uv run pytest
 ```
 
-The tests of the outline need the program `jyt-core`, so build it first.
+Many tests need the program `jyt-core`, so build it first.
 
 ### Build jyt-core
 
-The tool `data` runs `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, `data` cannot show a file or a schema, and `data_schema` works.
+The tools and the command `check` read files with `jyt-core`, a program in [Blood](https://blood-lang.org) with its code in `blood/`. The packages for Linux, Windows, and macOS 15 or newer contain it. Without it, they cannot show or check a file.
 
 You can build it on those systems, except on an Intel Mac, which has no Blood compiler. On Debian and Ubuntu, install `musl-dev` first. On Windows, install LLVM and the Visual Studio Build Tools, and use Git Bash.
 
@@ -144,7 +144,7 @@ PATH="$HOME/.blood/bin:$PATH" scripts/build_core.sh
 
 ### Run the benchmarks
 
-The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) measures `benchmarks/test_internals.py` on each pull request and reports changes in performance.
+The benchmarks in `benchmarks/` run with [pytest-codspeed](https://codspeed.io/docs/benchmarks/python). [CodSpeed](https://app.codspeed.io/bitflight-devops/mcp-json-yaml-toml) measures them on each pull request and reports changes in performance.
 
 ```bash
 # Run the benchmarks once, as tests
@@ -154,7 +154,7 @@ uv run pytest benchmarks/ --no-cov -n 0
 uv run pytest benchmarks/ --codspeed --no-cov -n 0
 ```
 
-`benchmarks/test_tools.py` calls the tools, and the tools start yq. A start of yq is too slow for the CPU simulation of CodSpeed, so CI runs these benchmarks once, as tests. Before and after you change how the server uses yq, measure them yourself. `benchmarks/test_internals.py` measures the Python steps without yq.
+`benchmarks/test_tools.py` measures the tools with the work of `jyt-core`, `benchmarks/test_start.py` the start of the program, and `benchmarks/test_internals.py` the steps in Python. CodSpeed counts instructions in a simulated processor, so its values are good for comparing commits. On your computer, the same command measures real time.
 
 ### Check your changes
 
@@ -185,5 +185,5 @@ In February 2026, two Claude Code agents with the same model and the same task l
 ---
 
 <p align="center">
-  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a> and <a href="https://github.com/mikefarah/yq">yq</a>
+  Built with <a href="https://github.com/jlowin/fastmcp">FastMCP</a>
 </p>

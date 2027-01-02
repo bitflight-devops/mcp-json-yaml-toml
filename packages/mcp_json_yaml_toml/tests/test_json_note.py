@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from mcp_json_yaml_toml.check import check_files
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tools.hook import check_changed_files
@@ -22,6 +23,7 @@ pytestmark = pytest.mark.usefixtures("empty_schema_store")
 
 COMMENTS = '{\n  "url": "https://a//b",\n  // why\n  "mode": "fast"\n}\n'
 COMMAS = '{\n  "mode": "fast",\n  "ports": [1, 2,]\n}\n'
+REPEATED_KEY = ".mode is there twice in one object: see line 2."
 BOTH = '{\n  "mode": "fast",\n  // why\n  "ports": [1, 2,],\n}\n'
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -160,16 +162,6 @@ def test_validate_when_a_long_id_stands_by_a_comment_then_it_is_exact(
     assert "has comments (first on line 2)." in checked["note"]
 
 
-def test_validate_when_a_key_repeats_by_a_comment_then_says_so(tmp_path: Path) -> None:
-    """Only yq reads a file in which a key repeats, and it refuses comments."""
-    path = write(tmp_path, "app.json", COMMENTS.replace("url", "mode"))
-
-    checked = validate(path, SCHEMA)
-
-    assert checked["schema_check"] == "valid"
-    assert "has comments (first on line 3)." in checked["note"]
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -251,8 +243,8 @@ def test_schema_when_all_of_is_not_a_list_then_says_that_the_schema_is_invalid(
     result = validate(path)
 
     assert result["schema_check"] == "not checked"
-    assert "Invalid schema: " in result["schema_message"]
-    assert "Invalid schema: " in edit(path, text)
+    assert ".allOf is" in result["schema_message"]
+    assert ".allOf is" in edit(path, text)
 
 
 def test_validate_when_the_file_is_in_a_repository_then_names_the_line_to_add(
@@ -421,7 +413,7 @@ def test_check_when_the_faults_fill_the_report_then_the_note_is_still_whole(
 
     found = edit(path, f"// why\n{values}\n")
 
-    assert "... (cut)" in found
+    assert "more faults are not listed.\n" in found
     assert found.endswith("or take the comments out.")
 
 
@@ -452,51 +444,157 @@ def test_check_when_the_edit_with_the_comment_broke_the_file_then_the_repair_nam
 ) -> None:
     path = committed('{"mode": "fast"}\n')
 
-    assert "cannot be parsed" in edit(path, COMMENTS.replace('"fast"', ""))
+    assert "cannot be read" in edit(path, COMMENTS.replace('"fast"', ""))
     assert "has comments" in edit(path, COMMENTS)
 
 
-def test_check_when_there_is_no_yq_then_names_the_new_comma_and_the_wrong_value(
-    committed: Callable[[str], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_check_when_an_edit_repeats_a_key_then_says_so_once(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast"}\n')
+    twice = '{"mode": "fast",\n"mode": "slow"}\n'
+
+    assert edit(path, twice) == f"{path}: {REPEATED_KEY}"
+    assert not edit(path, twice.replace("fast", "slow"))
+    assert not edit(path, '{"mode": "fast"}\n')
+    assert edit(path, twice) == f"{path}: {REPEATED_KEY}"
+
+
+N_TWICE = '{"n": 1, "n": 2}'
+TWICE = "is there twice in one object: see line"
+NO_SECONDS = "TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line"
+NOT_INDENTED = (
+    "Not indented enough for YAML 1.2, so some programs refuse the file: line"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "then", "told"),
+    [
+        pytest.param(
+            "a.json",
+            '{"n": 1, "n": 2, "m": 1}',
+            '{"n": 1, "m": 1,\n"m": 2}',
+            [f".m {TWICE} 2."],
+            id="another-key",
+        ),
+        pytest.param(
+            "a.json",
+            '{"n": 1, "n": 2, "m": 1}',
+            '{"n": 1, "n": 2, "m": 1,\n"m": 2}',
+            [f".m {TWICE} 2."],
+            id="one-more-key",
+        ),
+        pytest.param(
+            "a.json",
+            '{"n": 1, "n": 2, "m": 1, "m": 2}',
+            '{"n": 1, "m": 1, "m": 2}',
+            [],
+            id="one-key-less",
+        ),
+        pytest.param("a.json", N_TWICE, f"\n\n{N_TWICE}", [], id="key-moved"),
+        pytest.param(
+            "a.json",
+            f"[{N_TWICE}]",
+            f"[{N_TWICE},\n{N_TWICE}]",
+            [f".[0].n {TWICE} 1.", f".[1].n {TWICE} 2."],
+            id="the-key-in-one-more-item",
+        ),
+        pytest.param(
+            "a.toml", "a = [07:32]\n", "a = [1, 08:45]\n", [], id="another-time-there"
+        ),
+        pytest.param(
+            "a.toml",
+            'a = "\\e[0m"\n',
+            'a = "\\e[1m, \\e[0m"\n',
+            [],
+            id="another-text-there",
+        ),
+        pytest.param(
+            "a.yaml", "a: [1,\n2]\n", "a: [1,\n3]\n", [], id="another-value-there"
+        ),
+        pytest.param(
+            "a.yaml",
+            "a: [1,\n2]\n",
+            "a: [1,\n2]\nb: [1,\n2]\n",
+            [f"{NOT_INDENTED} 2, 4."],
+            id="under-another-key",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = {b = 07:32, c = 1}\n",
+            "a = {b = 07:32, c = 07:45}\n",
+            [f"{NO_SECONDS} 1."],
+            id="one-more-in-the-line",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = 07:32\n",
+            "a = 1\nb = 07:45\n",
+            [f"{NO_SECONDS} 2."],
+            id="another-line",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = 07:32\n",
+            "a = 07:32\nb = 07:45\n",
+            [f"{NO_SECONDS} 1, 2."],
+            id="one-more-line",
+        ),
+        pytest.param(
+            "a.toml",
+            "a = 07:32\nb = 07:45\n",
+            "\n\nb = 07:45\n",
+            [],
+            id="one-line-less",
+        ),
+        pytest.param(
+            "a.yaml",
+            "{{ a }}: 1\n",
+            "{{ b }}: 1\n{{ c }}: 1\n",
+            [],
+            id="sentence-without-a-line",
+        ),
+    ],
+)
+def test_check_when_a_note_is_about_something_else_then_only_that_one_is_told(
+    tmp_path: Path, name: str, first: str, then: str, told: list[str]
+) -> None:
+    path = tmp_path / name
+
+    assert edit(path, first)
+    assert edit(path, then).splitlines() == [f"{path}: {text}" for text in told]
+
+
+def test_check_when_the_last_commit_had_a_key_twice_then_says_nothing(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"mode": "fast", "mode": "slow"}\n')
+
+    assert not edit(path, '{"mode": "fast",\n"mode": "slow", "a": 1}\n')
+
+
+def test_check_when_the_last_commit_had_a_value_on_each_line_then_says_so_once(
+    committed: Callable[[str], Path],
+) -> None:
+    path = committed('{"a": 1}\n{"a": 2}\n')
+
+    told = edit(path, '{"a": 1}\n{"a": 2}\n{"a": 3}\n')
+
+    assert told.startswith(f"{path}: Line 2 has another JSON value after the first")
+    assert not edit(path, '{"a": 1}\n{"a": 4}\n')
+
+
+def test_check_when_an_edit_brings_a_comma_and_a_wrong_value_then_names_both(
+    committed: Callable[[str], Path], tmp_path: Path
 ) -> None:
     schema = write(tmp_path, "rules.json", json.dumps(SCHEMA)).as_uri()
     path = committed('{"mode": "fast"}\n')
-    monkeypatch.setenv("YQ_BINARY_PATH", str(tmp_path / "no-yq"))
 
     found = edit(path, f'{{\n  "$schema": "{schema}",\n  "mode": "turbo",\n}}\n')
 
-    assert "'turbo' is not one of ['fast', 'slow']" in found
+    assert '.mode is "turbo", and the schema takes "fast" or "slow".' in found
     assert "has trailing commas (first on line 3)." in found
-    assert "was not checked" not in found
-
-
-def test_check_when_the_file_was_too_large_for_a_time_then_the_note_is_not_sent_again(
-    committed: Callable[[str], Path],
-) -> None:
-    path = committed('{"mode": "fast"}\n')
-    large = COMMENTS.replace("fast", "x" * 10_000_000)
-
-    assert "has comments" in edit(path, COMMENTS)
-    assert "has comments" not in edit(path, large)
-    assert not edit(path, COMMENTS)
-
-
-def test_check_when_the_committed_version_was_too_large_then_does_not_search_it(
-    committed: Callable[[str], Path],
-) -> None:
-    path = committed(COMMENTS.replace("fast", "x" * 10_000_000))
-
-    assert "has comments" in edit(path, COMMENTS)
-
-
-@pytest.mark.parametrize("text", [COMMENTS, COMMAS, BOTH], ids=["//", ",", "both"])
-@pytest.mark.parametrize("broken", ["", '"fast', "fast"])
-def test_check_when_the_last_commit_did_not_parse_then_old_ones_are_not_blamed(
-    committed: Callable[[str], Path], text: str, broken: str
-) -> None:
-    path = committed(text.replace('"fast"', broken))
-
-    assert not edit(path, text)
 
 
 def test_check_when_the_last_commit_did_not_parse_then_new_ones_are_named(
@@ -532,6 +630,84 @@ def test_check_when_an_edit_uses_another_name_for_the_file_then_says_nothing(
 
     assert "has comments" in edit(link, COMMENTS)
     assert not edit(path, COMMENTS)
+
+
+@pytest.mark.parametrize("name", ["big.yaml", "big.toml"])
+def test_file_when_it_is_too_large_to_read_then_nobody_says_that_it_parses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    path = write(tmp_path, name, "a: [")
+    with path.open("r+b") as file:
+        file.truncate(2**28 + 1)
+    note = "The file was not read: it has more than 268435456 bytes."
+
+    validated = validate(path)
+    with_schema = validate(path, SCHEMA)
+    status = check_files([str(path)])
+
+    for reply in (validated, with_schema):
+        assert "parses" not in reply
+        assert (reply["schema_check"], reply["note"]) == ("not checked", note)
+    assert validated["schema_message"].startswith(
+        "The file was not read, so it is not known whether it names a schema. "
+        "No other schema was found.\n"
+    )
+    assert status == 0
+    assert capsys.readouterr().out == f"{path}: {note}\n1 file: 1 not checked.\n"
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("name", "text"), [("app.jsonc", COMMENTS), ("app.jsonl", '{"a": 1}\n{"a": 2}\n')]
+)
+def test_file_when_a_link_has_another_ending_then_each_check_goes_by_the_real_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, text: str
+) -> None:
+    link = tmp_path / "link.json"
+    link_to(link, write(tmp_path, name, "{}"))
+
+    told = edit(link, text)
+    validated = validate(link)
+    check_files([str(link)])
+
+    assert not told
+    assert validated["parses"]
+    assert "note" not in validated
+    assert capsys.readouterr().out == "1 file: 1 without a schema.\n"
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("name", "target"),
+    [
+        ("settings.json", "settings.json.local"),
+        ("notes.txt", "app.json"),
+        ("app.JSON", "App.Json"),
+    ],
+)
+@pytest.mark.parametrize(
+    "named", [("file_path", "{}"), ("command", "@@:open {}\n")], ids=["edit", "patch"]
+)
+def test_file_when_one_ending_of_a_link_is_known_then_each_check_goes_by_that_one(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    target: str,
+    named: tuple[str, str],
+) -> None:
+    link = tmp_path / name
+    link_to(link, write(tmp_path / "real", target, '{"mode": }'))
+    fault = "Line 1 cannot be read: expected a value, at column 10."
+    argument, form = named
+
+    told = report(check_changed_files(str(tmp_path), **{argument: form.format(name)}))
+    validated = validate(link)
+    status = check_files([str(link)])
+
+    assert told.startswith(f"{link}: {fault}")
+    assert validated["parse_error"] == fault
+    assert status == 1
+    assert fault in capsys.readouterr().out
 
 
 @pytest.mark.e2e

@@ -35,18 +35,18 @@ PROGRAM_WITH_ONE_SECOND = [
     "-c",
     "from mcp_json_yaml_toml import fetch; fetch.SECONDS = 1; fetch.main()",
 ]
-PROGRAM_WITH_THREE_THREADS = [
+PROGRAM_WITHOUT_MORE_THREADS = [
     *PROGRAM[:2],
     "-c",
     """
 import threading
 from mcp_json_yaml_toml import fetch
 start = threading.Thread.start
-def start_up_to_three(thread):
-    if threading.active_count() == 3:
+def start_from_the_main_thread(thread):
+    if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("can't start new thread")
     start(thread)
-threading.Thread.start = start_up_to_three
+threading.Thread.start = start_from_the_main_thread
 fetch.SECONDS = 1
 fetch.main()
 """,
@@ -63,9 +63,9 @@ class Answer(NamedTuple):
 
 
 class Helper:
-    def __init__(self, program: list[str] = PROGRAM) -> None:
+    def __init__(self, program: list[str] = PROGRAM, errors: int | None = None) -> None:
         self.program = subprocess.Popen(
-            program, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            program, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors
         )
         assert self.program.stdin
         assert self.program.stdout
@@ -111,8 +111,8 @@ def no_proxies_or_certificates(monkeypatch: pytest.MonkeyPatch) -> None:
 def start_helper(no_proxies_or_certificates: None) -> Iterator[Callable[..., Helper]]:
     helpers: list[Helper] = []
 
-    def start(program: list[str] = PROGRAM) -> Helper:
-        helpers.append(Helper(program))
+    def start(program: list[str] = PROGRAM, errors: int | None = None) -> Helper:
+        helpers.append(Helper(program, errors))
         return helpers[-1]
 
     yield start
@@ -584,7 +584,20 @@ def test_program_when_it_gets_no_thread_for_the_next_download_then_ends(
     server: Server, start_helper: Callable[..., Helper]
 ) -> None:
     server.acts["/slow-head"] = write_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2)
-    helper = start_helper(PROGRAM_WITH_THREE_THREADS)
+    helper = start_helper(PROGRAM_WITHOUT_MORE_THREADS)
+    helper.get(f"{server.url}/slow-head")
+
+    assert helper.program.wait(SECONDS / 2) != 0
+
+
+def test_program_when_it_cannot_say_why_it_ends_then_ends(
+    server: Server, start_helper: Callable[..., Helper]
+) -> None:
+    server.acts["/slow-head"] = write_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2)
+    nobody_reads, errors = os.pipe()
+    os.close(nobody_reads)
+    helper = start_helper(PROGRAM_WITHOUT_MORE_THREADS, errors)
+    os.close(errors)
     helper.get(f"{server.url}/slow-head")
 
     assert helper.program.wait(SECONDS / 2) != 0

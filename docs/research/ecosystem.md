@@ -112,17 +112,17 @@ The links to VS Code and hyperjump point to a main branch, so the code there can
 
 We put one error into each of 314 copies of 29 real YAML files. yaml-language-server named the faulty key in each one. check-jsonschema did so in 312. This server's 2.1.2 release named it in 112. 274 of the copies use the workflow schema.
 
-The server now chooses the form with the scores of [yaml-language-server](https://github.com/redhat-developer/yaml-language-server) 2.0.0 (MIT License) and calls the result the closest match. On 3,043 broken files from SchemaStore it named the faulty key in 2,806. It listed the key among others in 167, and named only a wrong one in 37. On 339 other files, the counts were 312, 22, and 1. yaml-language-server named the right key alone in more of these files, 2,866 and 320, and only a wrong key in more of them, 114 and 8. [Errors under `anyOf` and `oneOf`](union-errors.md) has the rule and the test.
+The Python check then chose the form with the scores of [yaml-language-server](https://github.com/redhat-developer/yaml-language-server) 2.0.0 (MIT License) and called the result the closest match. On 3,043 broken files from SchemaStore it named the faulty key in 2,806. It listed the key among others in 167, and named only a wrong one in 37. On 339 other files, the counts were 312, 22, and 1. yaml-language-server named the right key alone in more of these files, 2,866 and 320, and only a wrong key in more of them, 114 and 8. [Errors under `anyOf` and `oneOf`](union-errors.md) has the rule, the test, and what has changed since.
 
 ## Which engine checks the schema
 
-We keep the Python library `jsonschema` for the messages. `jsonschema-rs` is much faster. In a test with version 0.68.0 and a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
+The server first had the Python library `jsonschema`, and its messages. `jsonschema-rs` is much faster. In a test with version 0.68.0 and a 7.6 MB CloudFormation schema, a check took 11.9 seconds. It took 0.64 seconds when `jsonschema-rs` answered yes or no and Python only explained the errors. It cannot replace `jsonschema`, for these reasons:
 
 - One dead link makes the whole schema unusable.
 - An endless `$ref` passes as valid.
 - TOML and YAML dates raise an error.
 
-The choice is to use both. `jsonschema-rs` runs first, and its "yes" ends the check. The Python library explains the errors. It also takes over where the two may disagree, which `services/first_check.py` lists. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan.
+The choice was to use both. `jsonschema-rs` ran first, and its "yes" ended the check. The Python library explained the errors. It also took over where the two may disagree. [Issue #208](https://github.com/bitflight-devops/mcp-json-yaml-toml/issues/208) has the plan. Since then, [a program of our own](blood.md) checks the files, and the server uses neither library for that.
 
 We compared the server with and without this first check. No reply differed on 4,866 files from the tests of SchemaStore, on 24,085 changed copies of them, or on the 18,582 cases of the official test suite. That is true for Python 3.11 and 3.15, except that the SchemaStore files ran only on 3.15. The [scripts for both comparisons](https://github.com/bitflight-devops/mcp-json-yaml-toml/tree/b90f32f949d369d8e3eedb3767a72f51b108f81b/research-evidence/first-check) say how to run them again.
 

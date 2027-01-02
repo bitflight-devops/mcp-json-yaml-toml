@@ -1,0 +1,571 @@
+/// The sentences that a check answers with, for schemas as they are in real use.
+namespace jyt.words
+
+/// The faults of `data`, and what was not checked, in an answer that says so
+priv fn said(schema: str, data: str, name: str = "/a.json", linked: str = "") -> Vec<str> fails { jyt.verdict.Refused, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write(name, std.bytes.of_str(data))?
+        std.sys.Fs.write("/s.json", std.bytes.of_str(schema))?
+        let ask = jyt.verdict.Ask { file: name.clone(), schema: .Some("/s.json"), address: "http://x.y/s.json" }
+        if !linked.is_empty() { std.sys.Fs.write("/l.json", std.bytes.of_str(linked))?; ask.linked.push(("http://x.y/l.json", "/l.json")) }
+        ask.missing.push(("http://x.y/z.json", "no answer"))
+        let a = jyt.verdict.check(ask)?
+        assert (a.verdict ?? "") == if !a.faults.is_empty() { "invalid" } else if a.undecided.is_empty() { "valid" } else { "not checked" }
+        a.faults.append_move(a.undecided.clone())
+        a.faults
+    }
+}
+
+/// The only sentence about the value behind `a`, from the path on
+priv fn of(rule: str, value: str) -> str fails { jyt.verdict.Refused, std.sys.IoError } {
+    let all = said("{\"properties\": {\"a\": $rule}}", "{\"a\": $value}")?
+    assert all.len() == 1
+    all[0].replace("Line 1: ", "")
+}
+
+/// Schemas for objects that need a name
+priv fn needing(k: str) -> str { "{\"required\": [\"$k\"]}" }
+priv fn job(k: str) -> str { "{\"required\": [\"$k\"], \"properties\": {\"$k\": {}, \"name\": {}}, \"additionalProperties\": false}" }
+priv fn kind(k: str) -> str { "{\"properties\": {\"kind\": {\"const\": \"$k\"}, \"n\": {\"type\": \"string\"}}, \"required\": [\"kind\"]}" }
+
+priv fn old_rule(r: str) -> str { "{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"properties\": {\"a\": $r}}" }
+
+test "a sentence names the line, the path, the value, and what the schema takes" {
+    for (rule, value, want) in [
+        ("{\"type\": \"string\"}", "5", ".a is 5, and the schema takes a string."),
+        ("{\"type\": [\"integer\", \"null\", \"array\"]}", "1.50", ".a is 1.50, and the schema takes a whole number, a list, or null."),
+        ("{\"type\": [\"integer\", \"number\"]}", "{}", ".a is an object, and the schema takes a number."),
+        ("{\"enum\": [\"x\", 1, null]}", "\"y\"", ".a is \"y\", and the schema takes \"x\", 1, or null."),
+        ("{\"const\": {\"k\": 1}}", "{\"k\": 2}", ".a is an object, and the schema takes {\"k\": 1}."),
+        ("{\"enum\": [[1, \"b\"], {}, {\"k\": \"${"b".repeat(90)}\"}]}", "5", ".a is 5, and the schema takes [1, \"b\"], {}, or a certain object."),
+        ("{\"minimum\": 1}", "0", ".a is 0, and the schema takes a number of at least 1."),
+        ("{\"exclusiveMaximum\": 1e3}", "1000", ".a is 1000, and the schema takes a number below 1e3."),
+        ("{\"multipleOf\": 0.1}", "0.15", ".a is 0.15, and the schema takes a multiple of 0.1."),
+        ("{\"minLength\": 1}", "\"\"", ".a is \"\", and the schema takes a string with at least 1 character."),
+        ("{\"maxLength\": 2}", "\"a\\tb\"", ".a is \"a\\tb\", and the schema takes a string with at most 2 characters."),
+        ("{\"pattern\": \"^v\\\\d\"}", "\"1\"", ".a is \"1\", and the schema takes a string that matches ^v\\d."),
+        ("{\"minItems\": 2}", "[1]", ".a is a list with 1 item, and the schema takes a list with at least 2 items."),
+        ("{\"maxProperties\": 1}", "{\"b\": 1, \"c\": 2}", ".a is an object with 2 names, and the schema takes an object with at most 1 name."),
+        ("{\"uniqueItems\": true}", "[3, 4, 3]", ".a[2] is 3, the same as .a[0], and the schema takes each item once."),
+        ("{\"contains\": {\"const\": \"v\"}}", "[1]", ".a has no item that is \"v\", and the schema requires one."),
+        ("{\"contains\": {\"anyOf\": [{\"const\": 2}, {\"const\": 3}, {\"const\": 4}, {\"const\": 5}, {\"const\": 6}]}}", "[1]", ".a has no item that is 2, 3, 4, or 2 more forms, and the schema requires one."),
+        ("{\"contains\": {\"type\": \"string\"}, \"maxContains\": 1}", "[\"b\", 1, \"c\"]", ".a has 2 items that fit this form, and the schema takes at most 1: a string."),
+        ("{\"required\": [\"b\", \"c\", \"d\"]}", "{\"c\": 1}", ".a does not have \"b\" and \"d\", which the schema requires."),
+        ("{\"dependentRequired\": {\"b\": [\"c\"]}}", "{\"b\": 1}", ".a does not have \"c\", which the schema requires beside \"b\"."),
+        ("{\"dependentSchemas\": {\"b\": false}}", "{\"b\": 1}", ".a has \"b\", which the schema does not take here."),
+        ("false", "1", ".a is not allowed by the schema."),
+    ] { assert of(rule, value)? == want }
+}
+
+test "a sentence names nothing that does not fit" {
+    for (rule, value, want) in [
+        ("{\"anyOf\": [{\"type\": \"number\", \"allOf\": [{\"type\": \"integer\"}]}, {\"type\": \"boolean\"}]}", "\"x\"", ".a is \"x\", and the schema takes a whole number or true or false."),
+        ("{\"anyOf\": [{\"allOf\": [{\"enum\": [1, 2]}, {\"enum\": [2, 3]}]}, {\"type\": \"boolean\"}]}", "\"x\"", ".a is \"x\", and the schema takes 2 or true or false."),
+        ("{\"anyOf\": [{\"enum\": [1, \"b\"], \"type\": \"string\"}, {\"type\": \"boolean\"}]}", "5", ".a is 5, and the schema takes \"b\" or true or false."),
+        ("{\"contains\": {\"allOf\": [{\"enum\": [1, 2]}, {\"enum\": [2, 3]}]}}", "[1]", ".a has no item that is 2, and the schema requires one."),
+        ("{\"contains\": {\"allOf\": [{\"type\": [\"string\", \"number\"]}, {\"type\": \"integer\"}]}}", "[\"b\"]", ".a has no item that is a whole number, and the schema requires one."),
+        ("{\"contains\": {\"type\": \"integer\", \"minimum\": 3}}", "[3.5]", ".a has no item that is a whole number of at least 3, and the schema requires one."),
+        ("{\"contains\": {\"type\": \"object\", \"properties\": {\"b\": {\"type\": \"null\"}}}}", "[{\"b\": 1}]", ".a has no item that is an object whose \"b\" is null, if it has that name, and the schema requires one."),
+        ("{\"contains\": {\"anyOf\": [{\"enum\": [1, 2], \"minimum\": 2}, {\"type\": \"null\"}]}}", "[1]", ".a has no item that is 2 or null, and the schema requires one."),
+    ] { assert of(rule, value)? == want }
+}
+
+test "a value or type that another rule for the same place refuses is not named" {
+    let some = "{\"anyOf\": [{\"enum\": [\"q\", 1]}, {\"type\": \"integer\"}]}"
+    for (schema, data, want) in [
+        // one schema has both rules
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"enum\": [\"b\", null]}}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"b\"."),
+        ("{\"properties\": {\"a\": {\"enum\": [\"b\", \"bcd\"], \"maxLength\": 1}}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"b\"."),
+        ("{\"properties\": {\"a\": {\"enum\": [1, 7], \"minimum\": 5}}}", "{\"a\": 1}", ".a is 1, and the schema takes 7."),
+        // a link or a list of schemas leads to one of them
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"$$ref\": \"#/definitions/some\"}}, \"definitions\": {\"some\": $some}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"q\"."),
+        ("{\"properties\": {\"a\": {\"allOf\": [{\"type\": \"string\"}, $some]}}}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"q\"."),
+        ("{\"properties\": {\"a\": {\"not\": {\"type\": \"number\"}, \"type\": [\"number\", \"string\"]}}}", "{\"a\": null}", ".a is null, and the schema takes a string."),
+        ("{\"properties\": {\"a\": {\"type\": [\"string\", \"number\"], \"anyOf\": [{\"type\": \"string\"}, {\"type\": \"null\"}]}}}", "{\"a\": true}", ".a is true, and the schema takes a string."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"anyOf\": [${needing("b")}, ${needing("c")}]}}}", "{\"a\": {}}", ".a is an object, and the schema takes a string."),
+        // schemas for the object around it
+        ("{\"properties\": {\"a\": {\"enum\": [\"b\", \"c\"]}}, \"allOf\": [{\"patternProperties\": {\"^a\": {\"enum\": [\"c\", \"d\"]}}}]}", "{\"a\": \"z\"}", ".a is \"z\", and the schema takes \"c\"."),
+        ("{\"properties\": {\"a\": {\"enum\": [\"b\", \"c\"]}}, \"if\": {\"required\": [\"k\"]}, \"then\": {\"additionalProperties\": {\"type\": \"null\"}, \"properties\": {\"k\": {}, \"a\": {\"const\": \"c\"}}}}", "{\"a\": \"z\", \"k\": 1}", ".a is \"z\", and the schema takes \"c\"."),
+        ("{\"properties\": {\"a\": {\"items\": {\"enum\": [1, 2]}}}, \"dependentSchemas\": {\"a\": {\"properties\": {\"a\": {\"prefixItems\": [{}, {\"const\": 2}]}}}}}", "{\"a\": [1, 3]}", ".a[1] is 3, and the schema takes 2."),
+        // the form around it that the value is meant as
+        ("{\"properties\": {\"a\": {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"b\": {\"enum\": [1, null]}}, \"additionalProperties\": {\"type\": \"null\"}, \"allOf\": [{\"properties\": {\"b\": {\"type\": \"null\"}}}]}, {\"type\": \"null\"}]}}}", "{\"a\": {\"b\": 3}}", ".a.b is 3, and the schema takes null."),
+        ("{\"properties\": {\"a\": {\"if\": {\"$$ref\": \"http://x.y/z.json\"}, \"then\": {\"enum\": [\"z\", \"bcd\"], \"minLength\": 2}, \"else\": {\"const\": \"c\"}}}}", "{\"a\": \"z\"}", ".a is \"z\", and the closest of 2 forms in the schema takes \"bcd\"."),
+        // nothing is left, or nothing of this type
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"enum\": [1, null]}}}", "{\"a\": \"z\"}", ".a is not allowed by the schema."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"minimum\": 5, \"enum\": [\"b\", 7]}}}", "{\"a\": 1}", ".a is 1, and the schema takes \"b\"."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\", \"required\": [\"b\"], \"minProperties\": 2}}}", "{\"a\": {}}", ".a is an object, and the schema takes a string."),
+        // a value that the object does not have yet
+        ("{\"properties\": {\"kind\": {\"type\": \"string\"}}, \"oneOf\": [${kind("b")}, {\"properties\": {\"kind\": {\"const\": 1}}, \"required\": [\"kind\"]}]}", "{}", "does not have \"kind\", which the schema requires to be \"b\"."),
+    ] { assert std.text.join(said(schema, data)?, " ") == "${if data == "{}" { "The file " } else { "Line 1: " }}$want" }
+}
+
+test "what an item of a list needs is said completely, or the sentence says that there is more" {
+    let named = "{\"required\": [\"name\", \"b\"], \"properties\": {\"name\": {\"const\": \"x\"}, \"b\": {}, \"c\": {\"type\": \"null\"}}}"
+    for (rule, value, want) in [
+        ("\"contains\": {\"required\": [\"name\"], \"properties\": {\"name\": {\"const\": \"x\"}}}", "[{\"name\": \"y\"}]", "has no item that is an object with \"name\" that is \"x\", and the schema requires one"),
+        ("\"contains\": $named, \"minContains\": 2", "[{\"name\": \"x\", \"b\": 1}]", "has 1 item that fits this form, and the schema takes at least 2: an object with \"name\" that is \"x\" and \"b\" whose \"c\" is null, if it has that name"),
+        ("\"contains\": {\"type\": \"string\"}, \"minContains\": 2", "[1]", "has 0 items that fit this form, and the schema takes at least 2: a string"),
+        ("\"contains\": {\"required\": [\"name\"], \"additionalProperties\": {\"type\": \"null\"}}", "[{\"name\": 1}]", "has no item that is an object with \"name\" that also fits other rules, and the schema requires one"),
+        ("\"contains\": {\"required\": [\"b\"], \"properties\": {\"b\": {\"required\": [\"c\"]}}}", "[{}]", "has no item that is an object with \"b\" that also fits other rules, and the schema requires one"),
+        ("\"contains\": {\"properties\": {\"b\": {\"const\": 1}}, \"allOf\": [{\"properties\": {\"b\": {\"type\": \"null\"}}}]}", "[{\"b\": 1}]", "has no item that is an object that also fits other rules, and the schema requires one"),
+        ("\"contains\": {\"uniqueItems\": true}", "[[1, 1]]", "has no item that is a value that fits certain rules, and the schema requires one"),
+    ] { assert std.text.join(said("{$rule}", value)?, " ") == "The file $want." }
+}
+
+test "a name that another rule refuses is not named" {
+    for (schema, data, want) in [
+        ("{\"properties\": {\"a\": false, \"b\": {}}, \"additionalProperties\": false}", "{\"c\": 1}", "only \"b\""),
+        ("{\"properties\": {\"a\": false}, \"additionalProperties\": false}", "{\"c\": 1}", "no names here"),
+        ("{\"properties\": {\"a\": {}, \"b\": {}}, \"allOf\": [{\"properties\": {\"a\": false}}], \"additionalProperties\": false}", "{\"c\": 1}", "only \"b\""),
+        ("{\"patternProperties\": {\"^a\": false, \"^b\": {}}, \"additionalProperties\": false}", "{\"c\": 1}", "only names that match ^b"),
+        ("{\"properties\": {\"a\": {}, \"b\": {}}, \"propertyNames\": {\"pattern\": \"^[bc]\"}, \"additionalProperties\": false}", "{\"c\": 1}", "only \"b\""),
+        // a name is a text
+        ("{\"propertyNames\": {\"enum\": [\"a\", null, 2]}}", "{\"c\": 1}", "only the name \"a\""),
+        ("{\"propertyNames\": {\"anyOf\": [{\"const\": \"a\"}, {\"type\": \"integer\"}, {\"pattern\": \"^z\"}]}}", "{\"c\": 1}", "only the name \"a\" or a name that matches ^z"),
+        ("{\"propertyNames\": {\"anyOf\": [{\"enum\": [\"c\", \"bcd\"], \"minLength\": 2}, {\"const\": \"z\"}]}}", "{\"c\": 1}", "only the name \"bcd\""),
+        ("{\"propertyNames\": {\"enum\": [\"a\", \"b\"]}, \"properties\": {\"a\": false}}", "{\"c\": 1}", "only the name \"b\""),
+    ] { assert said(schema, data)? == ["Line 1: .c is not allowed by the schema, which takes $want."] }
+    assert said("{\"propertyNames\": {\"enum\": [null, 2]}}", "{\"c\": 1}")? == ["Line 1: .c is not allowed by the schema."]
+}
+
+test "a sentence is the same in every version" {
+    for (version, rule, value, want) in [
+        (4u64, "{\"minimum\": 1, \"exclusiveMinimum\": true}", "1", ".a is 1, and the schema takes a number above 1."),
+        (6u64, "{\"exclusiveMinimum\": 1}", "1", ".a is 1, and the schema takes a number above 1."),
+        (4u64, "{\"maximum\": 1, \"exclusiveMaximum\": true}", "1", ".a is 1, and the schema takes a number below 1."),
+        (4u64, "{\"maximum\": 1, \"exclusiveMaximum\": false}", "2", ".a is 2, and the schema takes a number of at most 1."),
+        (4u64, "{\"oneOf\": [{\"minimum\": 5, \"exclusiveMinimum\": true}, {\"maximum\": 1, \"exclusiveMaximum\": true}]}", "3", ".a is 3, and the schema takes a number above 5 or a number below 1."),
+        (4u64, "{\"not\": {\"maximum\": 5, \"exclusiveMaximum\": true}}", "4", ".a is 4, and the schema takes anything but a number below 5."),
+        (4u64, "{\"type\": [\"integer\", \"string\"]}", "1.0", ".a is 1.0, and the schema takes a string or a whole number."),
+        (4u64, "{\"items\": [{}], \"additionalItems\": false}", "[1, 2]", ".a[1] is not allowed by the schema."),
+    ] { assert said("{\"$$schema\": \"http://json-schema.org/draft-0$version/schema#\", \"properties\": {\"a\": $rule}}", "{\"a\": $value}")? == ["Line 1: $want"] }
+}
+
+test "two rules that ask for the same make one sentence" {
+    assert of("{\"type\": \"object\", \"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
+    assert said("{\"allOf\": [{\"items\": {\"minimum\": 1}}, {\"items\": {\"minimum\": 1}}]}", "[0, 0, 0, 0, 0]")?.len() == 4
+}
+
+test "a name that the schema does not take comes with the ones that it takes" {
+    for (rule, value, want) in [
+        ("{\"properties\": {\"b\": {}, \"c\": {}}, \"additionalProperties\": false}", "{\"d\": 1}", ".a.d is not allowed by the schema, which takes only \"b\" and \"c\"."),
+        ("{\"properties\": {\"b\": {}}, \"patternProperties\": {\"^x-\": {}}, \"additionalProperties\": false}", "{\"d e\": 1}", ".a[\"d e\"] is not allowed by the schema, which takes only \"b\" and names that match ^x-."),
+        ("{\"additionalProperties\": false}", "{\"d\": 1}", ".a.d is not allowed by the schema, which takes no names here."),
+        ("{\"properties\": {}, \"additionalProperties\": false}", "{\"d\": 1}", ".a.d is not allowed by the schema, which takes no names here."),
+        ("{\"properties\": {\"b\": {}}, \"unevaluatedProperties\": false}", "{\"d\": 1}", ".a.d is not allowed by the schema, in which no rule is about this name."),
+        ("{\"propertyNames\": {\"pattern\": \"^[a-z]+$$\"}}", "{\"B\": 1}", ".a.B is not allowed by the schema, which takes only a name that matches ^[a-z]+$$."),
+        ("{\"propertyNames\": {\"enum\": [\"b\", \"c\"]}}", "{\"B\": 1}", ".a.B is not allowed by the schema, which takes only the name \"b\" or \"c\"."),
+        ("{\"propertyNames\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"enum\": [\"c\"]}, {\"minLength\": 2}]}}", "{\"d\": 1}", ".a.d is not allowed by the schema, which takes only the name \"c\", a name that matches ^b, or a name with at least 2 characters."),
+        ("{\"propertyNames\": {\"not\": {\"const\": \"b\"}}}", "{\"b\": 1}", ".a.b is not allowed by the schema, which takes any name but \"b\"."),
+        ("{\"propertyNames\": {\"not\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"maxLength\": 2}]}}}", "{\"b\": 1}", ".a.b is not allowed by the schema, which takes any name but a name that matches ^b or a name with at most 2 characters."),
+    ] { assert of(rule, value)? == want }
+    assert of("{\"propertyNames\": {\"anyOf\": [{\"pattern\": \"^b\"}, {\"oneOf\": [{\"const\": \"c\"}, {\"minLength\": 2}]}]}}", "{\"d\": 1}")?.starts_with(".a.d is not allowed by the schema, which takes only ")
+}
+
+test "of many names or values, those that are spelled most like the one in the file" {
+    let many = std.text.join(["\"name$i\": {}" for i in 10..40], ", ")
+    assert of("{\"properties\": {$many, \"timeout-minutes\": {}}, \"additionalProperties\": false}", "{\"timeout_minutes\": 1}")? == ".a.timeout_minutes is not allowed by the schema, which takes 31 other names, such as \"timeout-minutes\", \"name10\", \"name11\", \"name12\", and \"name13\"."
+    for (count, want) in [(1u64, "and names that match ^0."), (2, "names that match ^0, and names that match ^1."), (6, "names that match ^0, names that match ^1, names that match ^2, names that match ^3, and names that match 2 more patterns.")] {
+        let patterns = std.text.join(["\"^$i\": {}" for i in 0..count], ", ")
+        assert of("{\"properties\": {$many}, \"patternProperties\": {$patterns}, \"additionalProperties\": false}", "{\"name1\": 1}")?.ends_with(" and \"name14\", $want")
+    }
+    let values = std.text.join(["\"es20$i\"" for i in 10..40], ", ")
+    assert of("{\"enum\": [$values]}", "\"es2023x\"")? == ".a is \"es2023x\", and the schema takes \"es2023\", \"es2020\", \"es2021\", \"es2022\", \"es2024\", or one of 25 more values."
+}
+
+test "one sentence over all forms that the value can be meant as" {
+    for (rule, value, want) in [
+        // types, and values of another type
+        ("{\"oneOf\": [{\"type\": \"string\"}, {\"type\": \"array\"}, {\"enum\": [true, \"x\"]}]}", "5", ".a is 5, and the schema takes true, a string, or a list."),
+        // a number is no string, whatever its pattern
+        ("{\"anyOf\": [{\"type\": \"string\", \"pattern\": \"^x\"}, {\"type\": \"null\"}]}", "5", ".a is 5, and the schema takes a string or null."),
+        ("{\"anyOf\": [{\"type\": \"string\", \"pattern\": \"^x\"}, {\"enum\": [\"b\", \"c\"]}]}", "\"y\"", ".a is \"y\", and the schema takes \"b\", \"c\", or a string that matches ^x."),
+        ("{\"anyOf\": [${needing("b")}, ${needing("b")}]}", "{}", ".a does not have \"b\", which the schema requires."),
+        ("{\"anyOf\": [${needing("b")}, ${needing("c")}]}", "{}", ".a has none of \"b\" and \"c\", and the schema requires one of them."),
+        ("{\"anyOf\": [{\"required\": [\"b\", \"c\"]}, {\"required\": [\"b\", \"d\"]}]}", "{}", ".a lacks names, and the schema requires \"b\" and \"c\" or \"b\" and \"d\"."),
+        ("{\"anyOf\": [${std.text.join(["{\"pattern\": \"^$i\"}" for i in 1..7], ", ")}]}", "\"y\"", ".a is \"y\", and the schema takes a string that matches ^1, a string that matches ^2, a string that matches ^3, a string that matches ^4, or 2 more forms."),
+        ("{\"anyOf\": [{\"items\": {\"type\": \"string\"}}, {\"items\": {\"type\": \"null\"}}]}", "[1, 2, 3, 4, 5, 6, 7]", ".a is a list, and the schema takes a list with a string at .[0] and with a string at .[1] and 5 other changes or a list with null at .[0] and with null at .[1] and 5 other changes."),
+        // both forms are about one part of the value
+        ("{\"anyOf\": [{\"properties\": {\"b\": {\"type\": \"boolean\"}}}, {\"properties\": {\"b\": {\"const\": \"never\"}}}]}", "{\"b\": 1}", ".a.b is 1, and the schema takes \"never\" or true or false."),
+        ("{\"oneOf\": [{\"prefixItems\": [{\"type\": \"string\"}, {}], \"items\": false}, {\"prefixItems\": [{\"type\": \"object\"}, {}], \"items\": false}]}", "[1, 2, 3, 4]", ".a is a list, and the schema takes a list with a string at .[0] and with at most 2 items or a list with an object at .[0] and with at most 2 items."),
+    ] { assert of(rule, value)? == want }
+}
+
+test "a fault that cannot be explained is told all the same" {
+    // Each of 8 levels has 8 forms that take the next one, and the one at the end takes the first one again
+    let levels = ["\"g$i\": {\"anyOf\": [${"{\"$$ref\": \"#/$$defs/g${i + 1}\"}, ".repeat(7)}{\"$$ref\": \"#/$$defs/g${i + 1}\"}]}" for i in 0..8]
+    let schema = "{\"properties\": {\"a\": {\"$$ref\": \"#/$$defs/g0\"}}, \"$$defs\": {${std.text.join(levels, ", ")}, \"g8\": {\"type\": \"object\", \"properties\": {\"op\": {\"const\": \"x\"}, \"l\": {\"$$ref\": \"#/$$defs/g0\"}}}}}"
+    let all = said(schema, "{\"a\": {\"op\": \"x\", \"l\": {\"op\": \"y\"}}}")?
+    assert all[0] == "Line 1: .a does not fit the schema, and the check took too many steps to say why."
+    // A type is seen one level deeper than a rule
+    let all = ["${said("${"{\"allOf\": [".repeat(levels)}{\"type\": \"integer\"}${"]}".repeat(levels)}", "\"x\"")?}" for levels in 100..300u64]
+    assert all.any({ (text: str) -> bool => text.contains("The file does not fit the schema, and the schema is nested too deep to say why.") })
+}
+
+test "a form for another type is named too, if the value itself is wrong, and not a part of it" {
+    let text = "{\"type\": \"string\"}"
+    let object = "{\"type\": \"object\", \"required\": [\"b\"], \"properties\": {\"c\": {\"type\": \"null\"}}}"
+    for (rule, value, want) in [
+        ("{\"anyOf\": [{\"type\": \"integer\"}, {\"type\": \"string\", \"pattern\": \"^[0-9]+$\"}]}", "\"abc\"", ".a is \"abc\", and the schema takes a whole number or a string that matches ^[0-9]+$."),
+        ("{\"oneOf\": [{\"type\": \"null\"}, {\"type\": \"integer\"}, {\"const\": \"all\"}, {\"const\": \"one\"}]}", "\"4\"", ".a is \"4\", and the schema takes \"all\", \"one\", a whole number, or null."),
+        ("{\"anyOf\": [$text, {\"anyOf\": [{\"type\": \"boolean\"}, {\"maximum\": 0}]}]}", "30", ".a is 30, and the schema takes a string, true or false, or a number of at most 0."),
+        // 70 forms for objects say one thing
+        ("{\"anyOf\": [{\"type\": \"string\", \"minLength\": 1}, ${std.text.join(["{\"type\": \"object\", \"minProperties\": $i}" for i in 0..70], ", ")}]}", "\"\"", ".a is \"\", and the schema takes an object or a string with at least 1 character."),
+        ("{\"anyOf\": [$text, $object]}", "{}", ".a is an object, and the schema takes a string or an object with \"b\"."),
+        ("{\"anyOf\": [$text, {\"type\": \"array\", \"minItems\": 1}]}", "[]", ".a is a list, and the schema takes a string or a list with at least 1 item."),
+        ("{\"anyOf\": [$text, {\"contains\": {\"const\": 1}, \"type\": \"array\"}]}", "[2]", ".a is a list, and the schema takes a string or a list with an item that is 1."),
+        ("{\"anyOf\": [$text, ${kind("x")}, ${kind("y")}]}", "{}", ".a is an object, and the schema takes a string or an object with \"kind\" that is \"x\" or \"y\"."),
+        // what can be there instead of the whole value does not help with a part of it
+        ("{\"anyOf\": [$text, $object]}", "{\"b\": 1, \"c\": 2}", ".a.c is 2, and the schema takes null."),
+        ("{\"anyOf\": [$text, {\"type\": \"array\", \"uniqueItems\": true}]}", "[2, 2]", ".a[1] is 2, the same as .a[0], and the schema takes each item once."),
+        // the type beside the forms counts for each of them
+        ("{\"type\": \"string\", \"anyOf\": [{\"const\": \"b\"}, {\"const\": 1}, {\"type\": [\"integer\", \"object\"]}, {\"pattern\": \"^x\"}]}", "\"c\"", ".a is \"c\", and the schema takes \"b\" or a string that matches ^x."),
+        ("{\"type\": [\"number\", \"null\"], \"anyOf\": [{\"const\": \"b\"}, {\"type\": [\"integer\", \"null\"], \"minimum\": 3}, {\"type\": [\"null\", \"string\"]}]}", "2", ".a is 2, and the schema takes null or a number of at least 3."),
+        // a form that takes nothing is none
+        ("{\"anyOf\": [false, {\"maxLength\": 1}]}", "\"ab\"", ".a is \"ab\", and the schema takes a string with at most 1 character."),
+    ] { assert of(rule, value)? == want }
+    assert said("{\"properties\": {\"a\": {\"anyOf\": [$text, $object]}}}", "{\"a\": {\"c\": 1}}")? == ["Line 1: .a does not have \"b\", which the closest of 2 forms in the schema requires.", "Line 1: .a.c is 1, and the schema takes null."]
+}
+
+test "a name that no form takes is said before what else is wrong" {
+    let schema = "{\"properties\": {\"jobs\": {\"additionalProperties\": {\"oneOf\": [${job("runs-on")}, ${job("uses")}]}}}}"
+    assert said(schema, "{\"jobs\": {\n\"t\": {\n\"run-on\": 1}}}")? == [
+        "Line 3: .jobs.t[\"run-on\"] is not allowed by the schema, which takes only \"runs-on\", \"name\", and \"uses\".",
+        "Line 2: .jobs.t has none of \"runs-on\" and \"uses\", and the schema requires one of them.",
+    ]
+    assert said(schema, "{\"jobs\": {\"t\": {\"uses\": 1, \"run-on\": 1}}}")? == ["Line 1: .jobs.t[\"run-on\"] is not allowed by the closest of 2 forms in the schema, which takes only \"uses\" and \"name\"."]
+}
+
+test "the names of one object that it may not have come in one sentence, if the reason is the same" {
+    let only = "{\"properties\": {\"b\": {}, \"c\": {}}, \"additionalProperties\": false}"
+    for (rule, value, want) in [
+        (only.clone(), "{\"d\": 1, \"b\": 1, \"e f\": 2}", ".a has \"d\" and \"e f\", which the schema does not allow: it takes only \"b\" and \"c\"."),
+        ("{\"properties\": {\"d\": false, \"e\": false}}", "{\"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow."),
+        ("{\"unevaluatedProperties\": false}", "{\"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow, because no rule is about these names."),
+        ("{\"propertyNames\": {\"enum\": [\"b\", \"c\"]}}", "{\"d\": 1, \"e\": 2, \"f\": 3, \"g\": 4}", ".a has \"d\", \"e\", \"f\", and \"g\", which the schema does not allow: it takes only the name \"b\" or \"c\"."),
+        ("{\"oneOf\": [${job("x")}, ${job("y")}]}", "{\"x\": 1, \"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the closest of 2 forms in the schema does not allow: it takes only \"x\" and \"name\"."),
+        // The same name twice is one name
+        (only.clone(), "{\"d\": 1, \"d\": 2}", ".a.d is not allowed by the schema, which takes only \"b\" and \"c\"."),
+    ] { assert of(rule, value)? == want }
+    let item = "{\"items\": $only}"
+    assert said(item, "[{\"d\": 1, \"e\": 2},\n{\"e\": 1, \"f\": 2}]")? == [
+        "Line 1: .[0] has \"d\" and \"e\", which the schema does not allow: it takes only \"b\" and \"c\".",
+        "Line 2: .[1] has \"e\" and \"f\", which the schema does not allow: it takes only \"b\" and \"c\".",
+    ]
+    assert said(item, "{\"d\": 1, \"e\": 2}\n", "/a.jsonl")?.is_empty()
+    assert said("{\"propertyNames\": {\"minLength\": 2, \"pattern\": \"^b\"}}", "{\"b\": 1, \"cc\": 2, \"dd\": 3}")? == [
+        "Line 1: .b is not allowed by the schema, which takes only a name with at least 2 characters.",
+        "The file has \"cc\" and \"dd\", which the schema does not allow: it takes only a name that matches ^b.",
+    ]
+    // The same rule, and another reason in one of its forms
+    assert said("{\"propertyNames\": {\"anyOf\": [{\"minLength\": 3, \"pattern\": \"^b\"}, {\"const\": \"c\"}]}}", "{\"bx\": 1, \"xyz\": 2, \"by\": 3}")? == [
+        "The file has \"bx\" and \"by\", which the schema does not allow: it takes only the name \"c\" or a name with at least 3 characters.",
+        "Line 1: .xyz is not allowed by the schema, which takes only the name \"c\" or a name that matches ^b.",
+    ]
+}
+
+test "each name that is not allowed has the names that are like it in the sentence" {
+    let many = std.text.join(["\"name$i\": {}" for i in 10..40], ", ")
+    assert of("{\"properties\": {$many, \"timeout\": {}, \"retries\": {}}, \"additionalProperties\": false}", "{\"tiemout\": 1, \"retrys\": 2}")?.starts_with(".a has \"tiemout\" and \"retrys\", which the schema does not allow: it takes 32 other names, such as \"timeout\", \"retries\", ")
+}
+
+test "if the names are too long for one sentence, the others are counted" {
+    let long = "v".repeat(40)
+    let text = of("{\"additionalProperties\": false}", "{${std.text.join(["\"$long$i\": 1" for i in 10..60], ", ")}}")?
+    assert text.contains("\"${long}30\", \"${long}31\", and 28 more, which the schema does not allow: it takes no names here.")
+}
+
+priv fn two(a: str, b: str) -> str { "{\"properties\": {\"a\": $a, \"b\": $b}}" }
+
+test "the reader knows when the sentence is about the closest form only" {
+    let step = "{\"oneOf\": [{\"required\": [\"run\"], \"properties\": {\"run\": {\"type\": \"string\"}, \"shell\": {\"type\": \"string\"}}}, {\"required\": [\"uses\", \"with\"], \"properties\": {\"with\": {}}}]}"
+    assert of(step, "{\"run\": \"x\", \"shell\": 1, \"with\": 2}")? == ".a.shell is 1, and the closest of 2 forms in the schema takes a string."
+    assert of("{\"anyOf\": [${two("false", "false")}, ${two("{\"type\": \"null\"}", "{}")}, ${two("{\"type\": \"array\"}", "{}")}]}", "{\"a\": 1, \"b\": 2}")? == ".a.a is 1, and the 2 closest of 3 forms in the schema take a list or null."
+    let schema = "{\"oneOf\": [${kind("b")}, ${kind("c")}]}"
+    assert of(schema, "{\"kind\": \"c\", \"n\": 1}")? == ".a.n is 1, and the schema takes a string."
+    assert of(schema, "{\"kind\": \"d\", \"n\": 1}")? == ".a.kind is \"d\", and the schema takes \"b\" or \"c\"."
+    assert of(schema, "{\"n\": \"x\"}")? == ".a does not have \"kind\", which the schema requires to be \"b\" or \"c\"."
+}
+
+test "what is sure is not said again for the closest form" {
+    let forms = "\"anyOf\": [${needing("b")}, {\"required\": [\"c\", \"d\"]}]"
+    for rule in ["{\"required\": [\"b\"], $forms}", "{$forms, \"required\": [\"b\"]}"] { assert of(rule, "{}")? == ".a does not have \"b\", which the schema requires." }
+}
+
+test "a name that a part of the schema takes is not blamed for another fault in that part" {
+    let part = "{\"allOf\": [{\"properties\": {\"b\": {}}, \"required\": [\"c\"]}]}"
+    for rule in ["\"if\": {}, \"then\": $part", "\"if\": false, \"else\": $part", "\"dependentSchemas\": {\"b\": $part}", "\"$$ref\": \"#/$$defs/p\"", "\"$$dynamicRef\": \"#p\"", "\"anyOf\": [$part, false]"] {
+        assert said("{$rule, \"unevaluatedProperties\": false, \"$$defs\": {\"p\": {\"$$dynamicAnchor\": \"p\", \"$$ref\": \"#/$$defs/q\"}, \"q\": $part}}", "{\"b\": 1}")? == ["The file does not have \"c\", which the schema requires."]
+    }
+    assert said("{\"additionalProperties\": {\"type\": \"string\"}, \"unevaluatedProperties\": false}", "{\"b\": 1, \"c\": \"x\"}")? == ["Line 1: .b is 1, and the schema takes a string."]
+}
+
+test "what a value holds says which form is the closest" {
+    for (rule, value, want) in [
+        // what fits inside of a value
+        ("{\"oneOf\": [{\"properties\": {\"at\": {\"properties\": {\"host\": {}}}}, \"required\": [\"user\"]}, {\"properties\": {\"at\": {\"required\": [\"path\"]}}, \"required\": [\"token\"]}]}", "{\"at\": {\"host\": 1}}", ".a does not have \"user\", which the closest of 2 forms in the schema requires."),
+        // true is not 1
+        ("{\"oneOf\": [{\"properties\": {\"b\": {\"enum\": [1]}}, \"required\": [\"c\"]}, {\"properties\": {\"b\": {\"type\": \"boolean\"}}, \"required\": [\"d\"]}]}", "{\"b\": true}", ".a does not have \"d\", which the closest of 2 forms in the schema requires."),
+        // a condition without which the form takes nothing, and which another value can meet
+        ("{\"oneOf\": [${std.text.join(["{\"if\": {\"properties\": {\"type\": {\"const\": \"$k\"}}}, \"then\": {\"required\": [\"$k\"]}, \"else\": false}" for k in ["b", "c"]], ", ")}]}", "{\"type\": \"c\"}", ".a does not have \"c\", which the closest of 2 forms in the schema requires."),
+        // the form that forbids fewer of the names
+        ("{\"oneOf\": [{\"required\": [\"uses\"], \"properties\": {\"run\": false, \"shell\": false}}, {\"required\": [\"run\"], \"properties\": {\"run\": {}, \"shell\": {}, \"uses\": false}}]}", "{\"run\": 1, \"shell\": 2, \"uses\": 3}", ".a.uses is not allowed by the closest of 2 forms in the schema."),
+        ("{\"anyOf\": [false, false]}", "1", ".a is not allowed by the schema."),
+    ] { assert of(rule, value)? == want }
+}
+
+test "a value that fits several forms is told which ones" {
+    assert of("{\"oneOf\": [{\"required\": [\"directory\"]}, {\"required\": [\"directories\"]}, {\"required\": [\"x\"]}]}", "{\"directory\": 1, \"directories\": 2}")? == ".a fits 2 forms, and the schema takes only one of them: an object with \"directory\" and an object with \"directories\"."
+    assert of("{\"oneOf\": [{\"not\": {\"required\": [\"b\"]}}, {\"type\": [\"object\", \"null\"]}]}", "{}")? == ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object or null."
+    // A list fits all forms that only say what names an object has
+    assert of("{\"oneOf\": [${needing("b")}, ${needing("c")}]}", "[]")? == ".a is a list, and the schema takes an object."
+}
+
+test "all that one form needs is told together, and a choice inside it stays a choice" {
+    let (ab, cd) = ("{\"anyOf\": [{\"pattern\": \"^a\"}, {\"pattern\": \"^b\"}]}", "{\"anyOf\": [{\"pattern\": \"c$\"}, {\"pattern\": \"d$\"}]}")
+    for (form, value, want) in [
+        ("{\"required\": [\"b\"], \"anyOf\": [{\"required\": [\"c\"]}, {\"required\": [\"d\"]}]}", "{}", "null or an object with \"b\" and either an object with \"c\" or an object with \"d\""),
+        ("{\"allOf\": [$ab, $cd]}", "\"x\"", "null or either a string that matches ^a or a string that matches ^b and either a string that matches c$ or a string that matches d$"),
+        ("{\"required\": [\"b\"], \"minProperties\": 2}", "{}", "null or an object with \"b\" and with at least 2 names"),
+        ("{\"required\": [\"b\"], \"minProperties\": 2}", "{\"k\": 1}", "null or an object with \"b\""),
+        ("{\"required\": [\"b\"], \"not\": {\"required\": [\"k\"]}}", "{\"k\": 1}", "null or an object with \"b\" and an object without \"k\""),
+        // Of a wrong type, the choice says nothing
+        ("{\"type\": \"object\", \"anyOf\": [{\"type\": \"object\", \"required\": [\"c\"]}, {\"const\": 1}]}", "\"x\"", "an object or null"),
+        ("{\"allOf\": [${std.text.join(["{\"pattern\": \"^$c\"}" for c in ["a", "b", "c", "d"]], ", ")}]}", "\"x\"", "null or a string that matches ^a and a string that matches ^b and 2 other changes"),
+    ] { assert of("{\"anyOf\": [{\"type\": \"null\"}, $form]}", value)?.ends_with(", and the schema takes $want.") }
+}
+
+/// A schema for objects that need 50 long names
+priv fn needy(c: str) -> str { "{\"required\": [${std.text.join(["\"${c.repeat(40)}$i\"" for i in 0..50], ", ")}]}" }
+
+test "a name or a limit is listed once, also if several rules ask for it" {
+    let (b, bc, no_b) = ("{\"required\": [\"b\"]}", "{\"required\": [\"b\", \"c\"]}", "{\"not\": {\"required\": [\"b\"]}}")
+    for (rule, value, want) in [
+        ("{\"oneOf\": [{\"allOf\": [$b, $bc]}, {\"required\": [\"d\"]}]}", "{\"b\": 1, \"c\": 1, \"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object with \"b\" and \"c\" and an object with \"d\"."),
+        ("{\"oneOf\": [{\"allOf\": [$no_b, $no_b]}, {\"required\": [\"d\"]}]}", "{\"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object with \"d\"."),
+        ("{\"oneOf\": [{\"not\": {\"allOf\": [$b, $b]}}, {\"required\": [\"d\"]}]}", "{\"d\": 1}", ".a fits 2 forms, and the schema takes only one of them: an object without \"b\" and an object with \"d\"."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $bc]}, {\"required\": [\"x\", \"y\", \"z\"]}]}", "{}", ".a lacks names, and the schema requires \"b\" and \"c\" or \"x\", \"y\", and \"z\"."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $b]}, {\"allOf\": [{\"required\": [\"c\"]}, {\"required\": [\"c\"]}]}]}", "{}", ".a has none of \"b\" and \"c\", and the schema requires one of them."),
+        ("{\"anyOf\": [{\"allOf\": [$b, $bc], \"minProperties\": 1}, {\"required\": [\"x\", \"y\", \"z\"], \"minProperties\": 1}]}", "{}", ".a is an object, and the schema takes an object with \"b\" and \"c\" or an object with \"x\", \"y\", and \"z\"."),
+        ("{\"anyOf\": [{\"additionalProperties\": false, \"allOf\": [{\"additionalProperties\": false}]}, {\"required\": [\"x\", \"y\"]}]}", "{\"b\": 1}", ".a is an object, and the schema takes an object without \"b\" or an object with \"x\" and \"y\"."),
+        ("{\"anyOf\": [{\"allOf\": [{\"required\": [\"w\"]}, {\"properties\": {\"k\": $b}}, {\"properties\": {\"k\": $b}}]}, {\"required\": [\"v\"], \"properties\": {\"k\": {\"required\": [\"y\", \"z\"]}}}]}", "{\"k\": {}}", ".a is an object, and the schema takes an object with \"w\" and with \"b\" in .k or an object with \"v\" and with \"y\" in .k and with \"z\" in .k."),
+        ("{\"anyOf\": [{\"allOf\": [{\"minLength\": 3}, {\"minLength\": 3}]}, {\"allOf\": [{\"maxLength\": 1}, {\"maxLength\": 1}]}]}", "\"xy\"", ".a is \"xy\", and the schema takes a string with at least 3 characters or a string with at most 1 character."),
+        ("{\"not\": {\"required\": [\"b\"], \"$$ref\": \"#/properties/n\"}}, \"n\": $b", "{\"b\": 1}", ".a has \"b\", which the schema does not take here."),
+    ] { assert of(rule, value)? == want }
+}
+
+test "a schema that asks for a lot still gets a sentence that somebody can read" {
+    let text = of("{\"anyOf\": [${needy("b")}, ${needy("c")}]}", "{}")?
+    assert text.contains("bb9\", and 10 more and 30 other changes or an object with \"cc") && text.ends_with("cc9\", and 10 more and 30 other changes.")
+    let text = of("{\"anyOf\": [${needy("b")}, ${needy("c")}, ${needy("d")}, ${needy("e")}]}", "{}")?
+    assert text.len() < 1600 && text.ends_with(" characters).")
+}
+
+test "what the schema forbids is named as it stands in the file" {
+    for (inner, value, want) in [
+        ("{\"required\": [\"b\"]}", "{\"b\": 1}", ".a has \"b\", which the schema does not take here."),
+        ("{\"required\": [\"b\", \"c\"]}", "{\"b\": 1, \"c\": [], \"d\": 2}", ".a has \"b\" and \"c\", which the schema does not take together."),
+        ("{\"required\": [\"b\", \"c\"], \"properties\": {\"b\": {\"const\": true}, \"c\": {\"type\": \"array\"}}}", "{\"b\": true, \"c\": []}", ".a has \"b\": true and \"c\" with this value, which the schema does not take together."),
+        ("{\"anyOf\": [{\"required\": [\"b\", \"c\"]}, {\"required\": [\"b\", \"d\"]}]}", "{\"b\": 1, \"d\": 2}", ".a has \"b\" and \"d\", which the schema does not take together."),
+        ("{\"required\": [\"b\"]}", "[]", ".a is a list, and the schema takes an object."),
+        ("{\"pattern\": \"^/\"}", "\"/x\"", ".a is \"/x\", and the schema takes a string that does not match ^/."),
+        ("{\"enum\": [\"b\", \"c\"]}", "\"b\"", ".a is \"b\", and the schema takes anything but \"b\" or \"c\"."),
+        ("{\"properties\": {\"b\": {\"type\": \"string\"}}}", "{}", ".a is an object of a form that the schema does not take."),
+        ("${"{\"allOf\": [".repeat(3)}{\"const\": 1}${"]}".repeat(3)}", "1", ".a is 1, and the schema takes anything but 1."),
+        ("${"{\"allOf\": [".repeat(4)}{\"maxLength\": 1}${"]}".repeat(4)}", "\"x\"", ".a is \"x\" of a form that the schema does not take."),
+        ("{}", "1", ".a is not allowed by the schema."),
+        // what is forbidden twice is asked for
+        ("{\"not\": {\"type\": \"string\"}}", "1", ".a is 1, and the schema takes a string."),
+        ("{\"anyOf\": [{\"not\": {\"type\": \"string\"}}, {\"const\": \"b\"}]}", "1", ".a is 1 of a form that the schema does not take."),
+        ("{\"type\": \"object\", \"properties\": {\"b\": {\"not\": {\"const\": 1}}}}", "{\"b\": 2}", ".a is an object of a form that the schema does not take."),
+    ] { assert of("{\"not\": $inner}", value)? == want }
+}
+
+test "a long value, pattern, path, or list of names is cut" {
+    let long = "é".repeat(60)
+    assert of("{\"type\": \"number\"}", "\"$long\"")? == ".a is \"${"é".repeat(40)}...\" (60 characters), and the schema takes a number."
+    assert of("{\"type\": \"number\"}", "\"${"\\\\".repeat(41)}\"")? == ".a is \"${"\\\\".repeat(40)}...\" (41 characters), and the schema takes a number."
+    assert of("{\"type\": \"number\"}", "\"${"b".repeat(78)}\\u0001b\"")? == ".a is \"${"b".repeat(78)}...\" (80 characters), and the schema takes a number."
+    assert of("{\"pattern\": \"${"b".repeat(500)}\"}", "\"x\"")? == ".a is \"x\", and the schema takes a string that matches ${"b".repeat(160)}... (500 characters)."
+    let deep = "{\"nn\":".repeat(150)
+    let all = said("{\"additionalProperties\": {\"$$ref\": \"#\"}, \"items\": false}", "$deep[1]${"}".repeat(150)}")?
+    assert all == ["Line 1: ${".nn".repeat(66)}.n ... nn${".nn".repeat(65)}[0] is not allowed by the schema."]
+    let names = std.text.join(["\"n$i\"" for i in 10..40], ", ")
+    assert of("{\"required\": [$names]}", "{}")?.ends_with("\"n19\", and 20 more, which the schema requires.")
+}
+
+test "a value of the schema that cannot be compared is named, and not the value of the file" {
+    for (name, schema, data, want) in [
+        ("/s.toml", "[properties.a]\nenum = [1, 2020-01-01]\n", "a = 2\n", ".properties.a.enum[1] in the schema is 2020-01-01, which cannot be compared with it"),
+        ("/s.yaml", "properties: {a: {const: !t x}}", "a = 2\n", ".properties.a.const in the schema is !t \"x\", which cannot be compared with it"),
+        ("/s.yaml", "properties: {a: {const: {b: .nan}}}", "a = {b = 2}\n", ".properties.a.const.b in the schema is .nan, which cannot be compared with it"),
+        ("/s.toml", "[properties.a]\nconst = 2020-01-01\n", "a = 2020-01-01\n", "it is a date or time without quotes, and JSON has no type for that"),
+    ] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("/a.toml", std.bytes.of_str(data))?
+            std.sys.Fs.write(name, std.bytes.of_str(schema))?
+            let a = jyt.verdict.check(jyt.verdict.Ask { file: "/a.toml", schema: .Some(name.clone()) })?
+            assert a.undecided == ["Line 1: .a was not fully checked: $want."]
+            assert a.gap == want.starts_with(".")
+        }
+    }
+}
+
+test "what is undecided is named with the reason" {
+    for (schema, data, name, want) in [
+        ("{\"$$schema\": \"z.json\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version z.json, which is none of draft 4, 6, 7, 2019-09, and 2020-12, and could not be used: no answer."),
+        // One that is there, and has no vocabularies
+        ("{\"$$schema\": \"l.json\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version l.json, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
+        ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$recursiveRef\": \"#a\"}", "1", "/a.json", "The file was not fully checked: .[\"$$recursiveRef\"] in the schema is \"#a\", and JSON Schema takes \"#\" there."),
+        (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which could not be used: no answer."),
+        (old_rule("{\"$$ref\": \"#/definitions/z\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema links to http://x.y/s.json#/definitions/z, and nothing is there."),
+        (old_rule("{\"$$ref\": \"#/properties/a\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema leads back to itself without an end."),
+        (old_rule("{\"$$ref\": \"l.json\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: .x.minimum in the schema at http://x.y/l.json is \"1\", and JSON Schema takes a number there."),
+        (old_rule("{\"type\": \"string\"}"), "a = 2020-01-01\n", "/a.toml", "Line 1: .a was not fully checked: it is a date or time without quotes, and JSON has no type for that."),
+        (old_rule("{\"type\": \"string\"}"), "a: !env X\n", "/a.yaml", "Line 1: .a was not fully checked: it has the tag !env, and only the program that reads the file knows what that makes of it."),
+        (old_rule("{\"minimum\": 1}"), "a: .nan\n", "/a.yaml", "Line 1: .a was not fully checked: .nan is a number that cannot be compared exactly here."),
+        (old_rule("{\"pattern\": \"\\\\y\"}"), "{\"a\": \"b\"}", "/a.json", "Line 1: .a was not fully checked: the schema has the pattern \\y, and \\y means nothing in the patterns of JSON Schema."),
+    ] {
+        let all = said(schema, data, name, "{\"$$ref\": \"#/x\", \"x\": {\"minimum\": \"1\"}}")?
+        assert all == [want.clone()]
+    }
+}
+
+/// The only sentence about `v`. Its rule stands in a schema that another one leads to, and both have a schema `T`
+priv fn scoped(rule: str, outer: str, inner: str, value: str) -> str fails { jyt.verdict.Refused, std.sys.IoError } {
+    let all = said("{\"$$id\": \"http://x.y/s.json\", \"$$ref\": \"mid\", \"$$defs\": {\"m\": {\"$$id\": \"mid\", \"$$ref\": \"base\", \"$$defs\": {\"t\": {\"$$dynamicAnchor\": \"T\", $outer}}}, \"b\": {\"$$id\": \"base\", \"$$defs\": {\"t\": {\"$$dynamicAnchor\": \"T\", $inner}}, \"properties\": {\"v\": $rule}}}}", "{\"v\": $value}")?
+    assert all.len() == 1
+    all[0].replace("Line 1: .v", "")
+}
+
+test "what a link by scope takes is that of the first schema on the way that has the name" {
+    let (link, numbers, nine) = ("\"$$dynamicRef\": \"#T\"", "\"enum\": [1, 2]", "\"enum\": [9]")
+    for (rule, value, want) in [
+        ("{$link}", "5", " is 5, and the schema takes 1 or 2."),
+        ("{$link, \"enum\": [1, 2, 3, 9]}", "5", " is 5, and the schema takes 1 or 2."),
+        ("{\"anyOf\": [{\"type\": \"string\"}, {$link, \"enum\": [1, 2, 3, 9]}]}", "5", " is 5, and the schema takes 1, 2, or a string."),
+        ("{\"contains\": {$link, \"enum\": [1, 2, 3, 9]}}", "[5]", " has no item that is 1 or 2, and the schema requires one."),
+    ] { assert scoped(rule, numbers, nine, value)? == want }
+    assert scoped("{$link, \"type\": [\"string\", \"integer\"]}", "\"type\": \"integer\"", "\"type\": \"string\"", "[]")? == " is a list, and the schema takes a whole number."
+    assert scoped("{\"propertyNames\": {$link, \"enum\": [\"a\", \"b\", \"c\"]}}", "\"enum\": [\"a\", \"b\"]", "\"enum\": [\"c\"]", "{\"x\": 1}")? == ".x is not allowed by the schema, which takes only the name \"a\" or \"b\"."
+    assert scoped("{$link, \"properties\": {\"x\": {\"enum\": [1, 2]}}}", "\"properties\": {\"x\": {\"enum\": [2, 3]}}", "\"properties\": {}", "{\"x\": 5}")? == ".x is 5, and the schema takes 2."
+}
+
+test "a type is not named if a condition refuses it" {
+    for (rule, value, want) in [
+        ("{\"type\": [\"string\", \"integer\"], \"if\": {\"type\": \"array\"}, \"else\": {\"type\": \"integer\"}}", "{}", "a whole number"),
+        ("{\"type\": [\"string\", \"integer\"], \"if\": {\"type\": \"string\"}, \"then\": {\"type\": \"null\"}}", "{}", "a whole number"),
+        // Any string fits this condition
+        ("{\"type\": [\"string\", \"integer\"], \"if\": {\"required\": [\"b\"]}, \"else\": {\"type\": \"integer\"}}", "{}", "a string or a whole number"),
+    ] { assert of(rule, value)? == ".a is $value, and the schema takes $want.".replace("is {}", "is an object") }
+}
+
+priv fn closed(rule: str) -> str { "{$rule, \"additionalProperties\": false}" }
+priv fn forms(n: u64, kind: str, name: str) -> str { "{\"anyOf\": [${std.text.join([closed("\"$kind\": {\"$name$i\": {}}") for i in 0..n], ", ")}]}" }
+
+test "names are only counted exactly if all of them were read" {
+    let such = "such as \"n0\", \"n1\", \"n2\", \"n3\", and \"n4\"."
+    let same = closed("\"properties\": {\"b\": {}, \"c\": {}}")
+    let many = "\"properties\": {${std.text.join(["\"n$i\": {}" for i in 0..10_001], ", ")}}"
+    for (rule, want) in [
+        (forms(64, "properties", "n"), "64 other names, $such"),
+        (forms(65, "properties", "n"), "at least 64 other names, $such"),
+        ("{\"anyOf\": [$same, $same]}", "only \"b\" and \"c\"."),
+        ("{\"anyOf\": [${std.text.join([same.clone() for _ in 0..65], ", ")}]}", "at least 2 other names, such as \"b\" and \"c\"."),
+        (forms(64, "patternProperties", "^n"), "only names that match ^n0, names that match ^n1, names that match ^n2, names that match ^n3, and names that match 60 more patterns."),
+        (forms(65, "patternProperties", "^n"), "names that match ^n0, names that match ^n1, names that match ^n2, names that match ^n3, and names that match at least 60 more patterns."),
+        (closed("$many, \"propertyNames\": {\"not\": {\"const\": \"n9\"}}"), "at least 9999 other names, $such"),
+    ] { assert of(rule, "{\"x\": 1}")? == ".a.x is not allowed by the schema, which takes $want" }
+    assert of(forms(65, "properties", "n"), "{\"x\": 1, \"y\": 2}")? == ".a has \"x\" and \"y\", which the schema does not allow: it takes at least 64 other names, $such"
+}
+
+/// A schema that asks for the schema `name` many times
+priv fn linked(name: str, rule: str = "allOf", times: u64 = 200) -> str { "{\"$rule\": [${std.text.join(["{\"$$ref\": \"#/$name\"}" for _ in 0..times], ", ")}]}" }
+
+test "the sentences about a file have a limit, and say less behind it" {
+    let schema = "{\"a\": ${linked("b")}, \"b\": ${linked("c")}, \"c\": ${linked("d")}, \"d\": {\"type\": \"string\"}, \"properties\": {\"m\": {\"type\": \"string\"}, \"n\": {\"not\": {\"$$ref\": \"#/a\"}}, \"o\": {\"type\": \"string\"}, \"p\": ${closed("\"properties\": {\"q\": {}}")}, \"r\": {\"required\": [\"s\"]}}}"
+    assert said(schema, "{\"m\": 1, \"n\": \"x\", \"o\": 1, \"p\": {\"x\": 1}, \"r\": {}}")? == [
+        "Line 1: .m is 1, and the schema takes a string.",
+        "Line 1: .n does not fit the schema, and the check took too many steps to say why.",
+        "Line 1: .o does not fit the schema, and the check took too many steps to say why.",
+        "Line 1: .p.x is not allowed by the schema.",
+        "Line 1: .r does not have \"s\", which the schema requires.",
+    ]
+    // With fewer links, all of them say why
+    assert said(schema.replace("{\"$$ref\": \"#/d\"}, ", ""), "{\"n\": \"x\", \"o\": 1, \"p\": {\"x\": 1}}")? == [
+        "Line 1: .n is \"x\", and the schema takes anything but a string.",
+        "Line 1: .o is 1, and the schema takes a string.",
+        "Line 1: .p.x is not allowed by the schema, which takes only \"q\".",
+    ]
+}
+
+/// The sentences about these names when no steps are left
+priv fn no_steps_for(names: [str]) -> str { std.text.join(["Line 1: .$name does not fit the schema, and the check took too many steps to say why." for name in names], "\n") }
+
+test "behind the limit, a value that is refused for what it holds is not said to have a name that is not allowed" {
+    let schema = "{\"a\": ${linked("b")}, \"b\": ${linked("c")}, \"c\": ${linked("d")}, \"d\": {\"type\": \"string\"}, \"properties\": {\"n\": {\"not\": {\"$$ref\": \"#/a\"}}, \"y\": RULE, \"z\": RULE}, \"required\": [\"z\"]}"
+    let data = "{\"n\": \"x\", \"y\": {\"b\": 1}, \"z\": {\"b\": 1}}"
+    for rule in ["{\"dependentSchemas\": {\"b\": false}}", "{\"if\": {\"required\": [\"b\"]}, \"then\": false}"] {
+        assert std.text.join(said(schema.replace("RULE", rule), data)?, "\n") == no_steps_for(["n", "y", "z"])
+    }
+    // These are refused whatever they hold
+    assert std.text.join(said(schema.replace("RULE", "false"), data)?, "\n") == "${no_steps_for(["n"])}\nThe file has \"y\" and \"z\", which the schema does not allow."
+}
+
+test "behind the limit, what a form asks for is a guess if another one is left out" {
+    for (links, who) in [(2u64, "the schema"), (200, "the closest of 2 forms in the schema")] {
+        let schema = "{\"a\": ${linked("b", "allOf", links)}, \"b\": ${linked("c", "allOf", links)}, \"c\": ${linked("d", "allOf", links)}, \"d\": {\"type\": \"string\"}, \"properties\": {\"n\": {\"not\": {\"$$ref\": \"#/a\"}}}, \"anyOf\": [{\"required\": [\"k\"]}, {\"required\": [\"k\", \"y\"]}]}"
+        // The first line takes all the steps, if there are many links
+        assert said(schema, "{\"n\": \"x\", \"k\": 1}\n{}", "/a.jsonl")?[1] == "Line 2 does not have \"k\", which $who requires."
+    }
+}
+
+test "a value that is refused for what it holds is not said to have a name that is not allowed" {
+    for (rule, want) in [
+        ("{\"dependentSchemas\": {\"b\": false}}", "has \"b\", which the schema does not take here."),
+        ("{\"dependentSchemas\": {\"b\": {\"$$ref\": \"#/no\"}}}", "has \"b\", which the schema does not take here."),
+        ("{\"dependentSchemas\": {\"b\": {\"allOf\": [false]}}}", "has \"b\", which the schema does not take here."),
+        ("{\"if\": {\"required\": [\"b\"]}, \"then\": false}", "is an object of a form that the schema does not take."),
+        ("{\"if\": {\"required\": [\"c\"]}, \"else\": false}", "is an object of a form that the schema does not take."),
+    ] {
+        let schema = "{\"no\": false, \"properties\": {\"y\": $rule, \"z\": $rule}, \"required\": [\"z\"]}"
+        assert std.text.join(said(schema, "{\"y\": {\"b\": 1}, \"z\": {\"b\": 1}}")?, "\n") == "Line 1: .y $want\nLine 1: .z $want"
+    }
+}
+
+test "a value that every form refuses for what it holds can still stand there with something else" {
+    let (one, two) = ("{\"if\": {\"required\": [\"b\"]}, \"then\": false}", "{\"dependentSchemas\": {\"b\": false}}")
+    for schema in ["{\"properties\": {\"y\": {\"anyOf\": [$one, $two]}}}", "{\"anyOf\": [{\"properties\": {\"y\": $one}}, {\"properties\": {\"y\": $two}}]}"] {
+        assert said(schema, "{\"y\": {\"b\": 1}}")? == ["Line 1: .y is an object, and the schema takes another form."]
+        assert said(schema, "{\"y\": {}}")? == []
+    }
+}
+
+test "a condition says what a value is refused for, and nothing about the names in it" {
+    assert of("{\"if\": {\"type\": \"string\"}, \"else\": false}", "5")? == ".a is 5, and the schema takes a string."
+    assert of("{\"propertyNames\": {\"if\": {\"maxLength\": 1}, \"then\": false}}", "{\"b\": 1}")? == ".a.b is not allowed by the schema, which takes only another name."
+    assert of("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"properties\": {\"b\": false}}}", "{\"b\": 1}")? == ".a.b is not allowed by the schema."
+    // A rule that is put to the value after one for its names still needs the condition, and one after the condition does not
+    assert of("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"propertyNames\": {\"minLength\": 1}, \"allOf\": [false]}}", "{\"b\": 1}")? == ".a is an object of a form that the schema does not take."
+    assert of("{\"allOf\": [{\"if\": {\"required\": [\"b\"]}, \"then\": true}, false]}", "{\"b\": 1}")? == ".a is not allowed by the schema."
+    // The row of a name is 0 in a table of its own, as is the row of the file
+    let none = said("{\"propertyNames\": false}", "{\"b\": 1}")?
+    assert said("{\"if\": {\"required\": [\"b\"]}, \"then\": {\"propertyNames\": false}}", "{\"b\": 1}")? == none
+}
+
+test "every search for the words of a sentence takes from the same steps" {
+    for (rule, times, last, not, value, want) in [
+        // The words have the text of the pattern
+        ("allOf", 200u64, "{\"pattern\": \"${"x|".repeat(1_000)}\"}", "{\"$$ref\": \"#/a\"}", "\"x\"", "and the schema takes anything but a string that matches "),
+        // All forms have to be about objects
+        ("anyOf", 2_100, needing("q"), "{\"$$ref\": \"#/a\"}", "\"x\"", ".n is \"x\", and the schema takes an object."),
+        // Only the last form names what the value must not have
+        ("anyOf", 2_100, "{\"minProperties\": 1}", "{\"anyOf\": [{\"$$ref\": \"#/a\"}, ${needing("q")}]}", "{\"q\": 1}", ".n has \"q\", which the schema does not take here."),
+    ] {
+        for links in [2u64, times] {
+            let schema = "{\"a\": ${linked("b", rule, links)}, \"b\": ${linked("c", rule, links)}, \"c\": $last, \"properties\": {\"n\": {\"not\": $not}, \"o\": {\"type\": \"string\"}}}"
+            let text = std.text.join(said(schema, "{\"n\": $value, \"o\": 1}")?, "\n")
+            if links == times { assert text == no_steps_for(["n", "o"]) } else { assert text.contains(want) && text.ends_with("\nLine 1: .o is 1, and the schema takes a string.") }
+        }
+    }
+}

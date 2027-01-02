@@ -13,6 +13,7 @@ from fastmcp.exceptions import ToolError
 from mcp_json_yaml_toml.models.responses import DataResponse
 from mcp_json_yaml_toml.schemas import SCHEMA_STORE_CATALOG_URL, SchemaManager
 from mcp_json_yaml_toml.server import data, data_schema
+from mcp_json_yaml_toml.tests.search import find_schemas
 from mcp_json_yaml_toml.tools.hook import check_changed_files
 
 if TYPE_CHECKING:
@@ -126,9 +127,9 @@ def test_validate_when_an_implied_schema_checked_a_part_then_does_not_call_it_a_
     validated = data_schema("validate", path, document_index=0)
 
     assert validated["schema_check"] == "not checked"
-    assert "Only document 0 was checked" in validated["schema_message"]
+    assert "Only document 0 of 2 was checked" in validated["schema_message"]
     assert "text is implied by the pattern one.yaml." in validated["schema_message"]
-    assert "fits" not in validated["schema_message"]
+    assert "fits its implied schema" not in validated["schema_message"]
 
 
 @pytest.mark.parametrize("choose", [in_the_file, associated, in_an_added_catalog])
@@ -142,7 +143,7 @@ def test_validate_when_a_schema_is_explicit_then_no_implied_one_is_used(
 
     validated = data_schema("validate", path)
 
-    assert "'a' is not of type 'integer'" in validated["schema_message"]
+    assert '.v is "a"' in validated["schema_message"]
     assert "implied" not in validated["schema_message"]
     assert not validated["schema_info"]["implied"]
 
@@ -247,7 +248,7 @@ def test_schema_url_when_given_then_decides_for_that_call_only(
 
     assert data_schema("validate", path, schema_url=number)["schema_check"] == "valid"
     wrong = data_schema("validate", path, schema_url=text)
-    assert wrong["schema_message"].endswith("1 is not of type 'string'")
+    assert wrong["schema_message"] == "Line 1: .v is 1, and the schema takes a string."
 
     assert "schema_info" not in data_schema("validate", path)
 
@@ -289,7 +290,7 @@ def test_file_when_a_pattern_also_names_its_folder_then_that_schema_wins(
 
     result = data_schema("validate", path)
 
-    assert "5 is not of type 'boolean'" in result["schema_message"]
+    assert "takes true or false" in result["schema_message"]
 
 
 def test_file_when_an_extension_and_the_store_fit_equally_then_lists_both_once(
@@ -315,7 +316,7 @@ def test_file_when_an_extension_has_one_schema_for_several_names_then_each_gets_
     for name in ("a.json", "b.json", "c.json"):
         path = write(tmp_path / name, '{"v": 1}')
         message = data_schema("validate", path)["schema_message"]
-        assert "1 is not of type 'array'" in message
+        assert "takes a list" in message
 
 
 def test_file_when_an_added_catalog_has_several_that_fit_equally_then_lists_them(
@@ -348,7 +349,7 @@ def test_file_when_two_addresses_serve_the_same_schema_then_it_counts_once(
     manager = SchemaManager(cache_dir=tmp_path / "cache")
     manager.add_custom_catalog("mine", catalog)
 
-    assert len(manager.find_schemas(tmp_path / "one.json").schemas) == 1
+    assert len(find_schemas(manager, tmp_path / "one.json").schemas) == 1
 
 
 def write_project_catalog(project: Path, pattern: str, schema: str) -> None:
@@ -365,13 +366,13 @@ def test_file_when_two_projects_hold_it_then_the_closest_catalog_wins(
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
     def schemas(path: Path) -> list[str]:
-        return [Path(schema.url).name for schema in manager.find_schemas(path).schemas]
+        return [Path(schema.url).name for schema in find_schemas(manager, path).schemas]
 
     assert schemas(inner / "app.yaml") == ["inner.json"]
     assert schemas(inner / "other.yaml") == ["outer.json"]
     (inner / ".git").mkdir()
     assert schemas(inner / "other.yaml") == ["outer.json"]
-    for_everyone = manager.find_schemas(inner / "other.yaml", for_everyone=True)
+    for_everyone = find_schemas(manager, inner / "other.yaml", for_everyone=True)
     assert for_everyone.schemas == []
 
 
@@ -401,7 +402,7 @@ def test_project_association_when_a_pattern_names_a_path_then_it_starts_at_the_t
     write_project_catalog(project, pattern, "mine.json")
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
-    assert bool(manager.find_schemas(project / file).schemas) is applies
+    assert bool(find_schemas(manager, project / file).schemas) is applies
 
 
 def test_file_when_it_or_the_user_names_other_schemas_then_the_project_is_between(
@@ -419,8 +420,8 @@ def test_file_when_it_or_the_user_names_other_schemas_then_the_project_is_betwee
     )
 
     in_project = (tmp_path / ".schemas/in-project.json").as_uri()
-    assert manager.find_schemas(Path(plain)).schemas[0].url == in_project
-    assert manager.find_schemas(Path(named)).schemas[0].url == "named.json"
+    assert find_schemas(manager, Path(plain)).schemas[0].url == in_project
+    assert find_schemas(manager, Path(named)).schemas[0].url == "named.json"
 
 
 def test_file_when_the_project_catalog_has_comments_then_its_schema_is_found(
@@ -431,7 +432,7 @@ def test_file_when_the_project_catalog_has_comments_then_its_schema_is_found(
     write(tmp_path / ".schemas" / "catalog.json", text)
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
-    [schema] = manager.find_schemas(tmp_path / "one.json").schemas
+    [schema] = find_schemas(manager, tmp_path / "one.json").schemas
 
     assert schema.name == "mine"
 
@@ -518,7 +519,7 @@ def test_file_when_a_schema_comment_is_among_the_first_lines_then_it_counts(
     path = write(tmp_path / "a.yaml", f"{above}{comment}v: 1\n")
     manager = SchemaManager(cache_dir=tmp_path / "cache")
 
-    assert manager.find_schemas(Path(path)).schemas[0].url == "named.json"
+    assert find_schemas(manager, Path(path)).schemas[0].url == "named.json"
 
 
 def test_validate_when_the_call_names_none_then_says_that_it_is_no_schema(
@@ -546,7 +547,7 @@ def test_file_when_a_short_schema_comment_names_a_schema_then_it_is_checked_with
     path = write(tmp_path / "docker-compose.yml", f"{comment}\nv: 1\n")
 
     assert data_schema("validate", path)["schema_check"] == "invalid"
-    assert "'port' is a required property" in hook_report(path)
+    assert 'does not have "port", which the schema requires' in hook_report(path)
 
 
 def test_file_when_a_short_schema_comment_says_none_then_no_schema_is_used(

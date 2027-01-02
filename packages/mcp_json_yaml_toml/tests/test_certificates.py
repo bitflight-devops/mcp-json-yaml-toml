@@ -30,8 +30,7 @@ from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, load_pem_private_key
 
-from mcp_json_yaml_toml.backends.base import YQError
-from mcp_json_yaml_toml.backends.binary_manager import download_release
+from mcp_json_yaml_toml import downloads
 from mcp_json_yaml_toml.certificates import RefusedError, Trust, UntrustedError
 from mcp_json_yaml_toml.schemas.manager import download_json
 from mcp_json_yaml_toml.tests.test_fetch import Helper
@@ -47,29 +46,20 @@ pytestmark = pytest.mark.e2e
 CA_FILE = "company.pem"
 
 SCHEMA = {"type": "object"}
-YQ = b"a release of yq"
-RELEASE = "/mikefarah/yq/releases/download/v0.0.1"
-FILES = {
-    "/app.json": json.dumps(SCHEMA).encode(),
-    f"{RELEASE}/yq_linux_amd64": YQ,
-    f"{RELEASE}/checksums": " ".join([
-        "yq_linux_amd64",
-        *["-"] * 17,
-        hashlib.sha256(YQ).hexdigest(),
-    ]).encode(),
-}
+FILES = {"/app.json": json.dumps(SCHEMA).encode()}
 
 
-def download_schema(_: Path) -> None:
+@pytest.fixture(autouse=True)
+def forget_certificates() -> None:
+    """Let each test have certificates of its own."""
+    downloads.shared_trust.cache_clear()
+
+
+def download_schema() -> None:
     assert download_json("https://schemas.example/app.json") == SCHEMA
 
 
-def download_yq(folder: Path) -> None:
-    path = download_release("yq_linux_amd64", "v0.0.1", [folder / "yq"])
-    assert path.read_bytes() == YQ
-
-
-def download_for_jyt_core(_: Path) -> None:
+def download_for_jyt_core() -> None:
     address = "https://schemas.example/app.json"
     helper = Helper()
     try:
@@ -82,7 +72,7 @@ def download_for_jyt_core(_: Path) -> None:
 
 
 each_download = pytest.mark.parametrize(
-    "download", [download_schema, download_yq, download_for_jyt_core]
+    "download", [download_schema, download_for_jyt_core]
 )
 
 
@@ -172,12 +162,12 @@ def test_download_when_a_variable_names_the_ca_of_the_proxy_then_works(
     tmp_path: Path,
     variable: str,
     name: str,
-    download: Callable[[Path], None],
+    download: Callable[[], None],
 ) -> None:
     monkeypatch.setenv(variable, str(tmp_path / name))
     start_proxy(company.issue_cert)
 
-    download(tmp_path)
+    download()
 
 
 def test_schema_when_the_system_has_an_older_ca_of_the_same_name_then_uses_both(
@@ -215,7 +205,7 @@ def test_schema_when_the_folder_of_the_system_has_a_newer_ca_then_uses_it_too(
     name_places_of_the_system(monkeypatch, folder=folder)
     start_proxy(company.issue_cert)
 
-    download_schema(tmp_path)
+    download_schema()
 
 
 def test_schema_when_the_system_does_not_use_a_ca_in_its_folder_then_refuses_it(
@@ -244,7 +234,7 @@ def test_schema_when_a_folder_with_certificates_has_a_pipe_then_does_not_wait_fo
     start_proxy(company.issue_cert)
 
     with ThreadPoolExecutor() as pool:
-        download = pool.submit(download_schema, tmp_path)
+        download = pool.submit(download_schema)
         try:
             download.result(timeout=20)
         finally:
@@ -288,13 +278,13 @@ def test_download_when_ssl_cert_file_names_a_missing_file_then_uses_the_rest(
     start_proxy: StartProxy,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    download: Callable[[Path], None],
+    download: Callable[[], None],
 ) -> None:
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
     start_proxy(company.issue_cert)
 
-    download(tmp_path)
+    download()
 
 
 def test_schema_when_ssl_cert_file_names_the_company_ca_then_public_hosts_still_work(
@@ -326,7 +316,7 @@ def test_schema_when_ssl_cert_file_holds_only_an_intermediate_ca_then_works(
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "intermediate.pem"))
     start_proxy(intermediate.issue_cert)
 
-    download_schema(tmp_path)
+    download_schema()
 
 
 def test_schema_when_a_private_certificate_is_valid_for_five_years_then_works(
@@ -344,7 +334,7 @@ def test_schema_when_a_private_certificate_is_valid_for_five_years_then_works(
         )
     )
 
-    download_schema(tmp_path)
+    download_schema()
 
 
 def test_schema_when_the_ca_is_in_a_file_of_the_system_then_variables_do_not_hide_it(
@@ -359,7 +349,7 @@ def test_schema_when_the_ca_is_in_a_file_of_the_system_then_variables_do_not_hid
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
     start_proxy(company.issue_cert)
 
-    download_schema(tmp_path)
+    download_schema()
 
 
 def test_schema_when_the_certificate_names_no_keys_then_works(
@@ -393,7 +383,7 @@ def test_schema_when_the_certificate_names_no_keys_then_works(
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / CA_FILE))
     start_proxy(without_key_identifiers)
 
-    download_schema(tmp_path)
+    download_schema()
 
 
 @each_download
@@ -402,13 +392,13 @@ def test_download_when_a_stranger_signed_then_refuses_it_and_names_the_options(
     start_proxy: StartProxy,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    download: Callable[[Path], None],
+    download: Callable[[], None],
 ) -> None:
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / CA_FILE))
     start_proxy(trustme.CA().issue_cert)
 
-    with pytest.raises((httpx.ConnectError, YQError)) as refused:
-        download(tmp_path)
+    with pytest.raises(httpx.ConnectError) as refused:
+        download()
 
     message = str(refused.value)
     assert "a certificate on the way to " in message
@@ -440,7 +430,7 @@ def test_schema_when_a_trusted_ca_signed_something_wrong_then_does_not_ask_for_a
     start_proxy(lambda host: certificate_of(company, host))
 
     with pytest.raises(httpx.ConnectError, match="is not trusted") as refused:
-        download_schema(tmp_path)
+        download_schema()
 
     assert "add its CA" not in str(refused.value)
 
@@ -474,7 +464,7 @@ def test_schema_when_the_ca_on_this_computer_has_expired_then_says_to_replace_it
     start_proxy(company.issue_cert)
 
     with pytest.raises(httpx.ConnectError, match="expired") as refused:
-        download_schema(tmp_path)
+        download_schema()
 
     assert "replace it in the file that SSL_CERT_FILE names" in str(refused.value)
 
@@ -493,7 +483,7 @@ def test_schema_when_ssl_cert_file_cannot_be_used_and_no_other_ca_fits_then_says
     start_proxy(trustme.CA().issue_cert)
 
     with pytest.raises(httpx.ConnectError) as refused:
-        download_schema(tmp_path)
+        download_schema()
 
     assert f"SSL_CERT_FILE names {file}, which cannot be used" in str(refused.value)
 
@@ -519,7 +509,7 @@ def test_schema_when_another_host_is_silent_then_does_not_wait_for_it(
         silent = pool.submit(download_json, "https://silent.example/app.json")
         try:
             assert connected.wait(20)
-            download_schema(tmp_path)
+            download_schema()
             assert not silent.done()
         finally:
             end.set()
@@ -620,19 +610,17 @@ def test_schema_when_windows_keeps_a_bad_certificate_then_uses_the_others(
     company: trustme.CA,
     stores_of_windows: dict[str, list[bytes]],
     start_proxy: StartProxy,
-    tmp_path: Path,
 ) -> None:
     stores_of_windows["ROOT"] += [b"not a certificate", to_der(company)]
     start_proxy(company.issue_cert)
 
-    download_schema(tmp_path)
+    download_schema()
 
 
 def test_schema_when_windows_keeps_an_intermediate_ca_without_its_root_then_refuses_it(
     company: trustme.CA,
     stores_of_windows: dict[str, list[bytes]],
     start_proxy: StartProxy,
-    tmp_path: Path,
 ) -> None:
     intermediate = company.create_child_ca()
     stores_of_windows["ROOT"].append(to_der(trustme.CA()))
@@ -640,7 +628,7 @@ def test_schema_when_windows_keeps_an_intermediate_ca_without_its_root_then_refu
     start_proxy(intermediate.issue_cert)
 
     with pytest.raises(httpx.ConnectError, match="is not trusted"):
-        download_schema(tmp_path)
+        download_schema()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows has this store")
@@ -657,12 +645,12 @@ def test_schema_when_windows_blocks_a_ca_that_it_also_trusts_then_refuses_it(
         start_proxy(ca_of_the_system.issue_cert)
 
         with pytest.raises(httpx.ConnectError, match="is not trusted"):
-            download_schema(tmp_path)
+            download_schema()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="elsewhere, /etc is protected")
 def test_schema_when_a_user_of_windows_creates_a_folder_named_etc_then_ignores_it(
-    company: trustme.CA, start_proxy: StartProxy, tmp_path: Path
+    company: trustme.CA, start_proxy: StartProxy
 ) -> None:
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         pytest.skip("it writes outside of the folder for tests")
@@ -674,7 +662,7 @@ def test_schema_when_a_user_of_windows_creates_a_folder_named_etc_then_ignores_i
         start_proxy(company.issue_cert)
 
         with pytest.raises(httpx.ConnectError, match="is not trusted"):
-            download_schema(tmp_path)
+            download_schema()
 
 
 @pytest.fixture
@@ -723,5 +711,6 @@ def test_schema_when_only_the_system_trusts_the_ca_then_works(
 
     for file in (certifi.where(), tmp_path / "expired.pem"):
         monkeypatch.setenv("SSL_CERT_FILE", str(file))
-        download_schema(tmp_path)
-        download_for_jyt_core(tmp_path)
+        downloads.shared_trust.cache_clear()
+        download_schema()
+        download_for_jyt_core()

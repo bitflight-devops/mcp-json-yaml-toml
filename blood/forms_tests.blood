@@ -1,0 +1,258 @@
+/// Which of several forms a value is meant as.
+namespace jyt.check_tests
+
+test "a value that fits no form is told what the only form of its type asks for" {
+    let schema = r#"{"anyOf": [{"type": "string"}, {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["b"]}, {"type": "null"}]}"#
+    assert says(schema, r#"{"a": "x"}"#) == "invalid\nThe file does not have \"b\", which the closest of 3 forms in the schema requires.\nLine 1: .a is \"x\", and the schema takes a whole number."
+    // A form that takes none of the names is not the closest, but it fits if its names are added
+    assert says(r#"{"anyOf": [{"properties": {"a": {"type": "integer"}}, "required": ["a"]}, {"properties": {"b": {"type": "integer"}}, "required": ["b"]}]}"#, r#"{"b": "x"}"#) == "invalid\nLine 1: .b is \"x\", and the closest of 2 forms in the schema takes a whole number."
+    assert says(r#"{"anyOf": [{"enum": [1, 2]}, {"enum": ["a", "b"]}]}"#, r#""c""#) == "invalid\nThe file is \"c\", and the schema takes \"a\", \"b\", 1, or 2."
+    assert says(r#"{"anyOf": [false, {"maxLength": 1}]}"#, r#""ab""#) == "invalid\nThe file is \"ab\", and the schema takes a string with at most 1 character."
+    // One form is no choice
+    assert says(r#"{"anyOf": [{"type": "string"}]}"#, "1") == "invalid\nThe file is 1, and the schema takes a string."
+}
+
+test "a fixed value says which form is the closest" {
+    let schema = r#"{"oneOf": [{"properties": {"kind": {"const": "a"}, "x": {"type": "string"}, "y": {"type": "string"}}}, {"properties": {"kind": {"enum": ["b", "c"]}, "x": {"type": "integer"}, "z": {"type": "integer"}}, "additionalProperties": false}]}"#
+    assert says(schema, r#"{"kind": "c", "x": "", "y": ""}"#) == "invalid\nLine 1: .x is \"\", and the closest of 2 forms in the schema takes a whole number.\nLine 1: .y is not allowed by the closest of 2 forms in the schema, which takes only \"kind\", \"x\", and \"z\"."
+}
+
+test "a value that no form takes is said with all that the forms take, and nothing else" {
+    let schema = r##"{"oneOf": [{"properties": {"kind": {"const": "a"}, "x": {"type": "string"}}, "required": ["kind"]}, {"properties": {"kind": {"$ref": "#/$defs/k"}, "y": {"type": "string"}}, "required": ["kind"]}], "$defs": {"k": {"enum": ["b", "a", 3]}}}"##
+    assert says(schema, r#"{"kind": "d", "x": 1}"#) == "invalid\nLine 1: .kind is \"d\", and the schema takes \"a\", \"b\", or 3."
+    assert says(schema, r#"{"x": 1, "y": 1}"#) == "invalid\nThe file does not have \"kind\", which the schema requires to be \"a\", \"b\", or 3."
+    assert says(r#"{"anyOf": [{"const": "a"}, {"const": "b"}]}"#, r#""c""#) == "invalid\nThe file is \"c\", and the schema takes \"a\" or \"b\"."
+    // Of more forms than there is room for, those that say the same take none of it
+    let many = "{\"anyOf\": [${std.text.join(["{\"required\": [\"n${i % 3}\"]}" for i in 0..70], ", ")}]}"
+    assert says(many, "{}") == "invalid\nThe file has none of \"n0\", \"n1\", and \"n2\", and the schema requires one of them."
+    // Forms inside a form belong to it, if each of them fixes the value
+    let inner = r#"{"anyOf": [{"anyOf": [{"properties": {"kind": {"const": "a"}}}, {"properties": {"kind": {"const": "b"}}}OTHER]}, {"properties": {"kind": {"const": "c"}}}]}"#
+    assert says(inner.replace("OTHER", ""), r#"{"kind": "d"}"#) == "invalid\nLine 1: .kind is \"d\", and the schema takes \"a\", \"b\", or \"c\"."
+    assert says(inner.replace("OTHER", r#", {"properties": {"kind": true}, "required": ["x"]}"#), r#"{"kind": "d"}"#) == "invalid\nThe file does not have \"x\", which the closest of 3 forms in the schema requires."
+}
+
+test "forms inside a form are said to be all of them only if none is left out" {
+    for (one, two, want) in [
+        (r#"{"const": "a"}"#, r#"{"const": "b"}"#, "\"a\" or \"b\""),
+        (r#"{"type": "integer"}"#, r#"{"type": "boolean"}"#, "a whole number or true or false"),
+    ] {
+        let (a, b, other) = ("{\"properties\": {\"m\": $one}}", "{\"properties\": {\"m\": $two}}", "{\"required\": [\"k\"]}")
+        for schema in [
+            "{\"anyOf\": [$a, $b, $other]}", "{\"anyOf\": [$a, {\"anyOf\": [$b, $other]}]}", "{\"anyOf\": [{\"anyOf\": [$a, $other]}, $b]}", "{\"anyOf\": [$a, {\"anyOf\": [{\"anyOf\": [$b, $other]}]}]}",
+            "{\"anyOf\": [$a, {\"type\": \"object\", \"anyOf\": [$b, $other]}]}", "{\"anyOf\": [$a, {\"$$ref\": \"#/$$defs/more\"}], \"$$defs\": {\"more\": {\"anyOf\": [$b, $other]}}}",
+        ] { assert says(schema, r#"{"m": "x"}"#) == "invalid\nLine 1: .m is \"x\", and the 2 closest of 3 forms in the schema take $want." }
+        // Without the third form, there is no other way to fit
+        assert says("{\"anyOf\": [$a, {\"anyOf\": [$b]}]}", r#"{"m": "x"}"#) == "invalid\nLine 1: .m is \"x\", and the schema takes $want."
+    }
+    let inner = r#"{"anyOf": [{"properties": {"m": {"type": "integer"}}}, {"properties": {"n": true, "m": {"type": "string"}}}]}"#
+    assert says("{\"anyOf\": [$inner, {\"properties\": {\"n\": true, \"m\": {\"type\": \"null\"}}}]}", r#"{"m": true, "n": 1}"#) == "invalid\nLine 1: .m is true, and the 2 closest of 3 forms in the schema take a string or null."
+}
+
+test "what the closest form asks for stays a guess if a form that is as close is left out" {
+    let forms = r#"{"properties": {"n": true}, "required": ["k"]}, {"properties": {"n": true}, "required": ["p", "q"]}"#
+    let other = r#"{"required": ["k"]}"#
+    // With .p and .q, the value fits without .k
+    assert says("{\"anyOf\": [$forms]}", r#"{"n": 1}"#) == "invalid\nThe file does not have \"k\", which the closest of 2 forms in the schema requires."
+    assert says("{\"anyOf\": [$forms, $other]}", r#"{"n": 1}"#) == "invalid\nThe file does not have \"k\", which the closest of 3 forms in the schema requires."
+    assert says(r#"{"anyOf": [{"properties": {"n": true}, "required": ["k"]}, {"required": ["k"]}]}"#, r#"{"n": 1}"#) == "invalid\nThe file does not have \"k\", which the schema requires."
+}
+
+test "what two forms ask for stays a guess if one that is as close is left out inside one of them" {
+    let needing = r#"{"properties": {"n": true}, "required": ["k"]}"#
+    // With .p, the value fits without .k
+    assert says("{\"anyOf\": [$needing, {\"anyOf\": [$needing, {\"required\": [\"p\"]}]}, {\"required\": [\"k\"]}]}", r#"{"n": 1}"#) == "invalid\nThe file does not have \"k\", which the closest of 4 forms in the schema requires."
+}
+
+test "each of the forms inside a form counts as one of the closest" {
+    for (values, want) in [
+        ([r#"{"const": "a"}"#, r#"{"const": "b"}"#, r#"{"const": "c"}"#], "\"a\", \"b\", or \"c\""),
+        ([r#"{"type": "integer"}"#, r#"{"type": "boolean"}"#, r#"{"type": "null"}"#], "a whole number, true or false, or null"),
+    ] {
+        let (a, b, c, other) = ("{\"properties\": {\"m\": ${values[0]}}}", "{\"properties\": {\"m\": ${values[1]}}}", "{\"properties\": {\"m\": ${values[2]}}}", "{\"required\": [\"k\"]}")
+        for schema in [
+            "{\"anyOf\": [$a, $b, $c, $other]}", "{\"anyOf\": [$a, {\"anyOf\": [$b, $c, $other]}]}", "{\"anyOf\": [$a, {\"anyOf\": [$b, $c]}, $other]}", "{\"anyOf\": [$a, {\"anyOf\": [$b, {\"anyOf\": [$c, $other]}]}]}",
+        ] { assert says(schema, r#"{"m": "x"}"#) == "invalid\nLine 1: .m is \"x\", and the 3 closest of 4 forms in the schema take $want." }
+    }
+    // One that is there twice is not left out
+    let null = r#"{"properties": {"m": {"type": "null"}}}"#
+    assert says("{\"anyOf\": [{\"properties\": {\"m\": {\"type\": \"integer\"}}}, {\"anyOf\": [$null, $null, {\"properties\": {\"m\": {\"type\": \"boolean\"}}}]}]}", r#"{"m": "x"}"#) == "invalid\nLine 1: .m is \"x\", and the schema takes a whole number, true or false, or null."
+    // Forms for a part of the value are none for the value
+    let part = r#"{"properties": {"m": {"anyOf": [{"type": "object", "properties": {"x": {"const": 1}}}, {"type": "object", "properties": {"y": {"const": 2}}}]}}}"#
+    assert says("{\"anyOf\": [$part, $null, {\"required\": [\"k\"]}]}", r#"{"m": {"x": 0, "y": 0}}"#) == "invalid\nLine 1: .m is an object, and the 2 closest of 3 forms in the schema take null, an object with 1 at .x, or an object with 2 at .y."
+}
+
+test "a form that is left out makes no guess of the others if it asks for all that one of them asks for" {
+    let b = r#"{"type": "string", "pattern": "^b"}"#
+    for (forms, data, want) in [
+        (r#"{"required": ["m"]}, {"anyOf": [{"required": ["k"]}, {"required": ["k", "y"]}]}"#, r#"{"b": 1}"#, "The file has none of \"m\" and \"k\", and the schema requires one of them."),
+        ("{\"anyOf\": [{\"allOf\": [$b, {\"pattern\": \"c$$\"}]}, $b]}, {\"type\": \"array\"}", "\"a\"", "The file is \"a\", and the schema takes a list or a string that matches ^b."),
+        // It can ask for only some of that, or for another value of the same rule
+        (r#"{"required": ["k", "m"]}, {"required": ["k", "p", "q"]}"#, "{}", "The file does not have \"k\" and \"m\", which the closest of 2 forms in the schema requires."),
+        ("$b, {\"allOf\": [{\"pattern\": \"^d\"}, {\"pattern\": \"c$$\"}]}", "\"a\"", "The file is \"a\", and the closest of 2 forms in the schema takes a string that matches ^b."),
+        (r#"{"properties": {"o": {"properties": {"z": {"const": 1}}}}}, {"properties": {"o": {"properties": {"z": {"const": 2}}}}, "required": ["y"]}"#, r#"{"o": {"z": 3}}"#, "Line 1: .o.z is 3, and the closest of 2 forms in the schema takes 1."),
+        // Or for the same at another place
+        (r#"{"prefixItems": [{"type": "null"}, true]}, {"prefixItems": [true, {"type": "null"}], "minItems": 3}"#, "[1, 1]", "Line 1: .[0] is 1, and the closest of 2 forms in the schema takes null."),
+        (r##"{"prefixItems": [{"const": 2}, true]}, {"prefixItems": [true, {"$ref": "#/anyOf/0/prefixItems/0"}], "minItems": 3}"##, "[1, 1]", "Line 1: .[0] is 1, and the closest of 2 forms in the schema takes 2."),
+    ] { assert says("{\"anyOf\": [$forms]}", data) == "invalid\n$want" }
+    for (rule, value, want) in [
+        ("\"type\": \"null\"", "1", "null"), ("\"minimum\": 2", "1", "a number of at least 2"), ("\"maximum\": 2", "3", "a number of at most 2"), ("\"multipleOf\": 2", "3", "a multiple of 2"),
+        ("\"minLength\": 2", "\"a\"", "a string with at least 2 characters"), ("\"maxLength\": 2", "\"abc\"", "a string with at most 2 characters"),
+        ("\"minItems\": 2", "[]", "a list with at least 2 items"), ("\"maxItems\": 0", "[1]", "a list with at most 0 items"), ("\"minProperties\": 2", "{}", "an object with at least 2 names"), ("\"maxProperties\": 0", "{\"b\": 1}", "an object with at most 0 names"),
+    ] { assert says("{\"anyOf\": [{\"properties\": {\"n\": {$rule}}}, {\"properties\": {\"n\": {$rule}}, \"required\": [\"y\"]}]}", "{\"n\": $value}").ends_with(", and the schema takes $want.") }
+}
+
+test "what a form asks for only because of a condition is not what another one asks for" {
+    let when = r#""if": {"required": ["b"]}, "then": {"required": ["k"]}"#
+    for (forms, data, want) in [
+        // Without .b, one of the forms needs no .k
+        ("{\"required\": [\"k\"]}, {\"required\": [\"y\"], $when}", r#"{"b": 1}"#, "The file does not have \"k\", which the closest of 2 forms in the schema requires."),
+        ("{$when}, {\"required\": [\"k\", \"y\"]}", r#"{"b": 1}"#, "The file does not have \"k\", which the closest of 2 forms in the schema requires."),
+        // With .q, the second form takes any .m
+        (r#"{"properties": {"m": {"type": "integer"}}}, {"required": ["y"], "if": {"required": ["q"]}, "then": {"properties": {"m": true}}, "unevaluatedProperties": {"type": "integer"}}"#, r#"{"m": "x"}"#, "Line 1: .m is \"x\", and the closest of 2 forms in the schema takes a whole number."),
+        // And here it takes null
+        (r#"{"properties": {"m": {"type": "integer"}}}, {"properties": {"m": {"if": {"type": "string"}, "then": {"type": "integer"}}}, "required": ["y"]}"#, r#"{"m": "x"}"#, "Line 1: .m is \"x\", and the closest of 2 forms in the schema takes a whole number."),
+    ] { assert says("{\"anyOf\": [$forms]}", data) == "invalid\n$want" }
+    // A condition around all of them is none of theirs
+    assert says(r#"{"if": {"required": ["b"]}, "then": {"anyOf": [{"required": ["k"]}, {"required": ["k", "y"]}]}}"#, r#"{"b": 1}"#) == "invalid\nThe file does not have \"k\", which the schema requires."
+}
+
+test "a form with more faults than are kept is not compared with the ones that are left out" {
+    let names = std.text.join(["\"n$i\": {\"type\": \"null\"}" for i in 0..20], ", ")
+    let schema = "{\"anyOf\": [{\"properties\": {$names}, \"required\": [\"k\", \"m\"]}, {\"properties\": {$names}, \"required\": [\"k\"], \"allOf\": [{\"required\": [\"p\"]}, {\"required\": [\"q\"]}]}]}"
+    assert says(schema, "{${std.text.join(["\"n$i\": 1" for i in 0..20], ", ")}}").contains("The file does not have \"k\" and \"m\", which the closest of 2 forms in the schema requires.")
+}
+
+test "a form for another type counts for the value itself, also if it is inside another form, and not for a part of the value" {
+    for (one, two, other, data, want) in [
+        (r#"{"const": "a"}"#, r#"{"const": "b"}"#, "object", r#""x""#, r#"The file is "x", and the schema takes "a", "b", or an object."#),
+        (r#"{"type": "object", "properties": {"m": {"const": 1}}}"#, r#"{"type": "object", "properties": {"n": {"const": 2}}}"#, "array", r#"{"m": 0, "n": 0}"#, "The file is an object, and the 2 closest of 3 forms in the schema take an object with 1 at .m or an object with 2 at .n."),
+        (r#"{"type": "object", "properties": {"m": {"type": "integer"}}}"#, r#"{"type": "object", "properties": {"m": {"type": "null"}}}"#, "string", r#"{"m": "x"}"#, r#"Line 1: .m is "x", and the schema takes a whole number or null."#),
+        (r#"{"type": "array"}"#, r#"{"type": "object", "required": ["m"], "properties": {"m": true}, "additionalProperties": false}"#, "string", r#"{"n": 1}"#, "The file does not have \"m\", which the closest of 2 forms in the schema requires.\nLine 1: .n is not allowed by the schema, which takes only \"m\"."),
+    ] { assert says("{\"anyOf\": [$one, {\"anyOf\": [$two, {\"type\": \"$other\"}]}]}", data) == "invalid\n$want" }
+    let (one, two) = (r#"{"type": "object", "properties": {"m": {"const": 1}}}"#, r#"{"type": "object", "properties": {"n": {"const": 2}}}"#)
+    for (forms, want) in [
+        ("{\"anyOf\": [$two, {\"type\": \"array\"}]}, {\"type\": \"string\"}", "the 3 closest of 4 forms in the schema take a string, an object with 1 at .m, or an object with 2 at .n"),
+        ("{\"anyOf\": [$two, {\"type\": \"array\"}]}, {\"anyOf\": [{\"type\": \"string\"}, {\"type\": \"boolean\"}]}", "the 4 closest of 5 forms in the schema take a string, true or false, an object with 1 at .m, or an object with 2 at .n"),
+        ("{\"anyOf\": [$two, {\"anyOf\": [{\"type\": \"object\", \"properties\": {\"o\": {\"const\": 3}}}, {\"type\": \"array\"}]}]}, {\"type\": \"string\"}", "the 4 closest of 5 forms in the schema take a string, an object with 1 at .m, an object with 2 at .n, or an object with 3 at .o"),
+    ] { assert says("{\"anyOf\": [$one, $forms]}", r#"{"m": 0, "n": 0, "o": 0}"#) == "invalid\nThe file is an object, and $want." }
+    let same = r#"{"type": "object", "properties": {"m": {"type": "integer"}}, "required": ["k"]}"#
+    assert says("{\"anyOf\": [$same, {\"anyOf\": [$same, {\"type\": \"string\"}]}]}", r#"{"m": "x"}"#) == "invalid\nThe file does not have \"k\", which the closest of 3 forms in the schema requires.\nLine 1: .m is \"x\", and the schema takes a whole number."
+    // With .p, the value fits with any .m
+    let forms = r#"{"type": "object", "properties": {"m": {"type": "integer"}}}, {"anyOf": [{"type": "object", "properties": {"m": {"type": "null"}}}, {"type": "string"}]}"#
+    assert says("{\"anyOf\": [{\"properties\": {\"q\": true}, \"anyOf\": [$forms]}, {\"required\": [\"p\"]}]}", r#"{"m": "x", "q": 1}"#) == "invalid\nLine 1: .m is \"x\", and the closest of 2 forms in the schema takes a whole number or null."
+}
+
+test "the form that fits more of a value is the closest one" {
+    let schema = r#"{"anyOf": [{"properties": {"a": {"type": "string"}, "b": {"type": "null"}, "c": {"type": "null"}}}, {"properties": {"a": {"type": "string"}, "b": {"type": "string"}, "c": {"type": "null"}}}]}"#
+    assert says(schema, r#"{"a": "", "b": "", "c": ""}"#) == "invalid\nLine 1: .c is \"\", and the closest of 2 forms in the schema takes null."
+    // A value that a form fixes counts more than any other
+    assert says(r#"{"anyOf": [{"properties": {"x": {"type": "string"}, "y": {"type": "string"}, "z": {"type": "null"}}}, {"properties": {"kind": {"const": "a"}, "x": {"type": "null"}}}]}"#, r#"{"kind": "a", "x": "", "y": "", "z": ""}"#) == "invalid\nLine 1: .x is \"\", and the closest of 2 forms in the schema takes null."
+    // What fits counts more than what is only described
+    assert says(r#"{"anyOf": [{"properties": {"a": true, "b": {"type": "null"}, "c": {"type": "null"}}}, {"properties": {"a": true, "b": true}, "required": ["d"]}]}"#, r#"{"a": "", "b": "", "c": ""}"#) == "invalid\nThe file does not have \"d\", which the closest of 2 forms in the schema requires."
+    // A name that two parts of a form describe counts once
+    assert says(r#"{"anyOf": [{"allOf": [{"properties": {"a": true}}, {"properties": {"a": true}}], "required": ["c"]}, {"properties": {"a": true, "b": {"type": "null"}}}]}"#, r#"{"a": "", "b": ""}"#) == "invalid\nLine 1: .b is \"\", and the closest of 2 forms in the schema takes null."
+    // With as many that fit, it is the one that describes more of the value
+    assert says(r#"{"anyOf": [{"properties": {"a": true}, "required": ["c"]}, {"properties": {"a": true, "b": {"type": "null"}}}]}"#, r#"{"a": "", "b": ""}"#) == "invalid\nLine 1: .b is \"\", and the closest of 2 forms in the schema takes null."
+    assert says(r#"{"anyOf": [{"properties": {"a": {"type": "null"}}, "required": ["x", "y"]}, {"properties": {"a": {"type": "null"}}, "required": ["x"]}]}"#, r#"{"a": 1}"#) == "invalid\nThe file does not have \"x\", which the schema requires.\nLine 1: .a is 1, and the schema takes null."
+}
+
+test "forms that are equally close are all listed, and the same ones once" {
+    assert says(r#"{"anyOf": [{"type": "string"}, {"type": ["integer", "null"]}, {"type": "string", "minLength": 2}]}"#, "true") == "invalid\nThe file is true, and the schema takes a string, a whole number, or null."
+    // A form for another type stays in the list, also if more of its rules are broken
+    assert says(r#"{"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "null"}]}"#, "1") == "invalid\nThe file is 1, and the schema takes \"a\" or null."
+    assert says(r#"{"anyOf": [{"required": ["a"]}, {"required": ["b"]}, {"required": ["a"]}]}"#, "{}") == "invalid\nThe file has none of \"a\" and \"b\", and the schema requires one of them."
+}
+
+test "a value that fits several forms where one is allowed says which" {
+    assert says(r#"{"oneOf": [{"type": "integer"}, {"type": "string"}, {"minimum": 2}, {"maximum": 9}]}"#, r#"1.5 | 5 | 10"#) == "invalid\nOf 3 lines, 2 do not fit the schema.\nLine 2 fits 3 forms, and the schema takes only one of them: a whole number, a number of at least 2, and a number of at most 9.\nLine 3 fits 2 forms, and the schema takes only one of them: a whole number and a number of at least 2."
+    assert says(r#"{"allOf": [true, true], "oneOf": [true, false, true]}"#, "1") == "invalid\nThe file fits 2 forms, and the schema takes only one of them: any value and any value."
+}
+
+test "what is wrong in a form inside a form is said as part of the one that is meant" {
+    let schema = r#"{"anyOf": [{"type": "null"}, {"type": "object", "properties": {"a": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "integer"}}]}}}]}"#
+    assert says(schema, r#"{"a": [1, "x"]}"#) == "invalid\nLine 1: .a[1] is \"x\", and the schema takes a whole number."
+    // What belongs to the closest form is no more certain than that form
+    let guessed = r#"{"anyOf": [{"properties": {"a": {"anyOf": [{"type": "string"}, {"items": {"type": "integer"}, "type": "array"}]}, "b": true}}, {"properties": {"a": true}, "required": ["c"]}]}"#
+    assert says(guessed, r#"{"a": ["x"], "b": 1}"#) == "invalid\nLine 1: .a[0] is \"x\", and the closest of 2 forms in the schema takes a whole number."
+    // For the same value, the forms inside say how close the outer one is
+    let inner = r#"{"anyOf": [{"properties": {"z": true}, "required": ["z"]}, {"anyOf": [{"properties": {"k": {"const": 1}, "a": {"type": "string"}}}, {"properties": {"k": {"const": 2}}, "required": ["b"]}]}]}"#
+    assert says(inner, r#"{"k": 2}"#) == "invalid\nThe file does not have \"b\", which the closest of 2 forms in the schema requires."
+    assert says(r#"{"anyOf": [{"anyOf": [{"type": "string"}, {"type": "null"}]}, {"type": "integer", "minimum": 5}]}"#, "3") == "invalid\nThe file is 3, and the schema takes a string, null, or a number of at least 5."
+    assert says(r#"{"anyOf": [{"anyOf": [{"properties": {"k": {"const": "a"}, "x": {"type": "null"}}}]}, {"properties": {"k": {"const": "b"}, "x": {"type": "string"}}}]}"#, r#"{"k": "a", "x": ""}"#) == "invalid\nLine 1: .x is \"\", and the closest of 2 forms in the schema takes null."
+    assert says(r#"{"anyOf": [{"properties": {"a": true}, "required": ["y"]}, {"anyOf": [{"properties": {"a": true, "b": true}}], "required": ["x"]}]}"#, r#"{"a": 1, "b": 1}"#) == "invalid\nThe file does not have \"x\", which the closest of 2 forms in the schema requires."
+}
+
+test "many forms that are equally close are listed up to a limit" {
+    let forms = ["{\"required\": [\"n$i\"]}" for i in 0..70]
+    assert says("{\"anyOf\": [${std.text.join(forms, ", ")}]}", "{}") == "invalid\nThe file is an object, and the schema takes an object with \"n0\", an object with \"n1\", an object with \"n2\", an object with \"n3\", or 66 more forms."
+}
+
+/// A form for an object whose `k` is `value`, if it has one, with these rules for `n`
+priv fn form(value: str, n: str) -> str { "{\"properties\": {\"k\": {\"const\": \"$value\"}, \"n\": $n}}" }
+
+test "a form that the value could be made to fit makes the sentence one about the closest form" {
+    let whole = r#"{"required": ["port"], "properties": {"port": {"type": "integer"}}}"#
+    for (forms, data, want) in [
+        // With another name, without one, or with another value in it, the value fits the other form
+        ("$whole, {\"required\": [\"url\"]}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        ("${form("a", "{\"type\": \"string\"}")}, ${form("b", "{\"type\": \"null\"}")}", r#"{"k": "a", "n": 1}"#, ".n is 1, and the closest of 2 forms in the schema takes a string."),
+        ("$whole, {\"additionalProperties\": false}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        // Forms that fix no value for a name can be meant beside the ones that do
+        ("{\"properties\": {\"k\": {\"const\": 1}}}, {\"properties\": {\"k\": {\"const\": 2}}}, {\"required\": [\"url\"]}", r#"{"k": 3}"#, ".k is 3, and the 2 closest of 3 forms in the schema take 1 or 2."),
+        // So can one that takes no object now, because of a name that the object has
+        ("$whole, {\"if\": {\"required\": [\"port\"]}, \"then\": false}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        ("$whole, {\"dependentSchemas\": {\"port\": {\"type\": \"null\"}}}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+        ("$whole, {\"anyOf\": [{\"type\": \"null\"}, {\"dependentSchemas\": {\"port\": false}}]}", r#"{"port": "80"}"#, ".port is \"80\", and the closest of 2 forms in the schema takes a whole number."),
+    ] { assert says("{\"anyOf\": [$forms]}", data) == "invalid\nLine 1: $want" }
+}
+
+test "a form that no change inside the value can make fit is left out without a word" {
+    let whole = r#"{"required": ["port"], "properties": {"port": {"type": "integer"}}}"#
+    for other in ["false", r#"{"type": "null"}"#, r#"{"enum": [1, 2]}"#, r#"{"if": {"type": "object"}, "then": false}"#, r#"{"anyOf": [{"type": "null"}, false]}"#] {
+        assert says("{\"anyOf\": [$whole, $other]}", r#"{"port": "80"}"#) == "invalid\nLine 1: .port is \"80\", and the schema takes a whole number."
+    }
+}
+
+test "what each of the forms asks for is no guess" {
+    let string = "{\"type\": \"string\"}"
+    for (one, other, data, want) in [
+        (form("a", string), form("b", string), r#"{"k": "a", "n": 1}"#, "invalid\nLine 1: .n is 1, and the schema takes a string."),
+        // The same rule, and another one about the values that there are
+        (form("a", "{\"enum\": [\"abc\"], \"minLength\": 2}"), form("b", "{\"minLength\": 2}"), r#"{"k": "a", "n": "x"}"#, "invalid\nLine 1: .n is \"x\", and the closest of 2 forms in the schema takes \"abc\"."),
+        // A name that both ask for, and one that only the closest asks for
+        (r#"{"properties": {"k": {"const": "a"}}, "required": ["x", "y"]}"#, r#"{"properties": {"k": {"const": "b"}}, "required": ["y", "z"]}"#, r#"{"k": "a"}"#, "invalid\nThe file does not have \"y\", which the schema requires.\nThe file does not have \"x\", which the closest of 2 forms in the schema requires."),
+        // Names that are not allowed
+        (r#"{"properties": {"k": {"const": "a"}, "x": true}, "additionalProperties": false}"#, r#"{"properties": {"x": true, "k": {"const": "b"}}, "additionalProperties": false}"#, r#"{"k": "a", "n": 1}"#, "invalid\nLine 1: .n is not allowed by the schema, which takes only \"k\" and \"x\"."),
+        (r#"{"properties": {"k": {"const": "a"}, "x": true}, "additionalProperties": false}"#, r#"{"properties": {"y": true, "k": {"const": "b"}}, "additionalProperties": false}"#, r#"{"k": "a", "n": 1}"#, "invalid\nLine 1: .n is not allowed by the closest of 2 forms in the schema, which takes only \"k\" and \"x\"."),
+    ] { assert says("{\"anyOf\": [$one, $other]}", data) == want }
+    // In draft 4, the limit itself can be allowed or not
+    let limits = "{\"$$schema\": \"http://json-schema.org/draft-04/schema#\", \"anyOf\": [{\"properties\": {\"k\": {\"enum\": [\"a\"]}, \"n\": {\"minimum\": 2}}}, {\"properties\": {\"k\": {\"enum\": [\"b\"]}, \"n\": {\"minimum\": 2, \"exclusiveMinimum\": true}}}]}"
+    assert says(limits, r#"{"k": "a", "n": 1}"#) == "invalid\nLine 1: .n is 1, and the closest of 2 forms in the schema takes a number of at least 2."
+    // The same link leads to another rule in a schema with its own address
+    let link = r##"{"not": {"$ref": "#/$defs/n"}}"##
+    let schema = "{\"anyOf\": [${form("a", link)}, {\"$$id\": \"http://x.y/b\", \"$$defs\": {\"n\": {\"type\": \"null\"}}, ${form("b", link)[1..]}], \"$$defs\": {\"n\": {\"type\": \"number\"}}}"
+    assert says(schema, r#"{"k": "a", "n": 1}"#).contains("the closest of 2 forms in the schema")
+    // A third form that fits less of the value, and does not ask for it
+    assert says("{\"anyOf\": [${form("a", string)}, ${form("b", string)}, {\"properties\": {\"m\": {\"type\": \"null\"}}}]}", r#"{"k": "a", "n": 1, "m": 1}"#) == "invalid\nLine 1: .n is 1, and the closest of 3 forms in the schema takes a string."
+}
+
+test "what is a guess inside a part that several forms share stays one" {
+    let part = r#"{"anyOf": [{"required": ["port"], "properties": {"port": {"type": "integer"}}}, OTHER]}"#
+    for (one, other, want) in [
+        (r#"{"required": ["url"]}"#, r#"{"required": ["url"]}"#, "the closest of 2 forms in the schema"),
+        // Only one form can be meant, in each of the forms around it or in the closest one
+        (r#"{"type": "null"}"#, r#"{"type": "null"}"#, "the schema"),
+        (r#"{"type": "null"}"#, r#"{"type": "object"}"#, "the closest of 2 forms in the schema"),
+    ] { assert says("{\"anyOf\": [${form("a", part.replace("OTHER", one))}, ${form("b", part.replace("OTHER", other))}]}", r#"{"k": "a", "n": {"port": "80"}}"#) == "invalid\nLine 1: .n.port is \"80\", and $want takes a whole number." }
+}
+
+test "comparing the closest form with the others has a limit, and takes nothing from the check" {
+    // Only the other form and the last rule put this one to `n`, which takes more steps than the sentences have
+    let long = "{\"properties\": {\"l\": {\"items\": {\"allOf\": [${std.text.join(["{\"not\": {\"const\": -$i}}" for i in 1..200], ", ")}]}}}}"
+    let other = form("b", "{\"allOf\": [{\"required\": [\"q\"]}, {\"if\": {\"$$ref\": \"#/$$defs/long\"}}]}")
+    let schema = "{\"allOf\": [{\"anyOf\": [${form("a", "{\"required\": [\"q\"]}")}, $other]}, {\"properties\": {\"n\": {\"if\": {\"$$ref\": \"#/$$defs/long\"}, \"then\": {\"required\": [\"z\"]}}}}], \"$$defs\": {\"long\": $long}}"
+    for (items, want) in [
+        (10u64, "Line 1: .n does not have \"q\", which the schema requires.\nLine 1: .n does not have \"z\", which the schema requires."),
+        (20_000, "Line 1: .n does not have \"z\", which the schema requires.\nLine 1: .n does not have \"q\", which the closest of 2 forms in the schema requires."),
+    ] { assert says(schema, "{\"k\": \"a\", \"n\": {\"l\": [${std.text.join(["$i" for i in 0..items], ", ")}]}}") == "invalid\n$want" }
+}

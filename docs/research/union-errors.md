@@ -15,7 +15,14 @@ A GitHub workflow job has two forms. When a job misspells `runs-on`, only one fo
 
 ## The choice
 
-The server chooses the closest form, reports its errors as jsonschema words them, and says that this is a guess:
+This page describes the check in Python, with its tests and limits. [The program in Blood](blood.md#the-second-part) took over the idea of the closest form. It calls it a guess too, unless each other form asks for the same, or can never fit this value, whatever changes inside it. It differs in these points:
+
+- It writes sentences of its own.
+- It leaves out a form that fixes a value with `const` or `enum`, if another form fixes the value that the file has for the same key. Of the other forms, the one with the most right fixed values comes first. Then the counts of step 2 decide. The fixed value can be the mistake, so the message is still a guess.
+- If each form fixes the value of the same key, and the file has none of these values, it names only that key and the values.
+- If forms are still equal, it names them as alternatives.
+
+The Python check chose the closest form, reported its errors as jsonschema words them, and said that this is a guess:
 
 1. Leave out the forms that do not take the value's type. If no form takes it, keep them all, each with the types or values that it wants.
 2. Take the form that describes most of the value. These counts decide, in this order: whether the form lists the value itself, the keys whose value fits, and the keys that the form names. Each key counts once. A key that only `additionalProperties` allows does not count, and neither does a key that jsonschema reports as forbidden.

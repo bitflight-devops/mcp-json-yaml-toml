@@ -1,0 +1,681 @@
+/// What a check answers about files in memory.
+namespace jyt.verdict
+
+priv const PERSON: str = "{\"type\": \"object\", \"required\": [\"name\"], \"properties\": {\"name\": {\"type\": \"string\"}, \"age\": {\"minimum\": 0}, \"tags\": {\"items\": {\"enum\": [\"a\", \"b\"]}}}, \"additionalProperties\": false}"
+
+/// The answer about a file with this text, against a schema if there is one. `ask.before` holds the text of the
+/// older version, and not its path
+priv fn checked(name: str, text: str, schema: str, move ask: Ask = Ask { file: "" }, linked: str = "") -> Answer fails { Refused, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/old")?
+        for (path, holds) in [(name.clone(), text.clone()), ("/b.json", "{\"$$ref\": \"d.json\"}"), ("/d.json", "{\"type\": \"string\"}"), ("/e.json", "{"), ("/w.json", linked.clone())] { std.sys.Fs.write(path, std.bytes.of_str(holds))? }
+        if !schema.is_empty() { std.sys.Fs.write("/s.json", std.bytes.of_str(schema))?; ask.schema = .Some("/s.json") }
+        if ask.before is .Some(old) { std.sys.Fs.write("/old$name", std.bytes.of_str(old))?; ask.before = .Some("/old$name") }
+        ask.file = name.clone()
+        check(ask)?
+    }
+}
+
+/// What is new in `text` since `old`, for a file that is checked against `PERSON`
+priv fn since(name: str, old: str, text: str) -> Answer fails { Refused, std.sys.IoError } { checked(name, text, PERSON, Ask { file: "", before: .Some(old.clone()) })? }
+
+test "a file is only valid if all of it was read and decided" {
+    for (name, text, verdict, summary) in [
+        ("/a.json", "{\"name\": \"x\"}", "valid", ""),
+        ("/a.json", "{\"name\": 1}", "invalid", ""),
+        ("/a.jsonl", "{\"name\": \"x\"}\n{\"name\": \"y\"}\n", "valid", ""),
+        ("/a.jsonl", "{\"name\": \"x\"}\n{}\nx\n", "invalid", "Of 3 lines, 1 does not fit the schema and 1 cannot be read."),
+        ("/a.jsonl", "{\"name\": \"x\"}\nx\n", "not checked", "Of 2 lines, 1 cannot be read."),
+        ("/a.yaml", "name: x\n---\nname: y\n", "valid", ""),
+        ("/a.yaml", "name: !t x\n---\nname: 1\n---\nname: [2]\n", "invalid", "Of 3 documents, 2 do not fit the schema and 1 was not fully checked."),
+        ("/a.toml", "name = 2020-01-01\n", "not checked", ""),
+        ("/a.toml", "name = 'x'\n", "valid", ""),
+    ] {
+        let a = checked(name, text, PERSON)?
+        assert (a.verdict ?? "") == verdict
+        assert a.summary == summary
+    }
+}
+
+test "in draft 4, an integer is one in the spelling of each format" {
+    let schema = "{\"$$schema\": \"http://json-schema.org/draft-04/schema#\", \"additionalProperties\": {\"type\": \"integer\"}}"
+    for (name, text, verdict) in [
+        ("/a.toml", "a = 0xee\nb = 1_000\nc = +3\nd = 0o17\n", "valid"), ("/a.toml", "a = 1_0.0\n", "invalid"), ("/a.toml", "a = inf\n", "invalid"), ("/a.toml", "a = nan\n", "not checked"),
+        ("/a.yaml", "a: 0xEE\nb: -3\n", "valid"), ("/a.yaml", "a: 1e3\n", "invalid"), ("/a.yaml", "a: 3.\n", "invalid"),
+    ] { assert "$text ${checked(name, text, schema)?.verdict ?? ""}" == "$text $verdict" }
+}
+
+test "without a value, there is no verdict, and without a schema nothing is checked" {
+    for (name, text, empty, broken) in [
+        ("/a.json", "", true, "The file is empty."), ("/a.json", " \n", true, "The file is empty."), ("/a.json", "{\"name\": 1,}x", false, "Line 1 cannot be read: expected the end of the file after its first value, at column 13."),
+        ("/a.jsonl", "\n", true, ""), ("/a.jsonl", "x\n", false, "Line 1 cannot be read: expected a value, at column 1."),
+        ("/a.yaml", "a: 1\n b: 2\n", false, "Line 2 cannot be read: "),
+        ("/a.toml", "a = 1\na = 2\n", false, "Line 2 cannot be read: "),
+    ] {
+        let a = checked(name, text, PERSON)?
+        assert a.verdict == .None
+        assert a.empty == empty
+        assert a.faults.is_empty() && a.undecided.is_empty()
+        assert std.text.join(a.broken, "|").starts_with(broken) && a.broken.is_empty() == broken.is_empty()
+    }
+    let a = checked("/a.json", "{\"name\": 1}", "")?
+    assert a.verdict == .Some("not checked") && a.faults.is_empty() && !a.empty
+    assert checked("/a.yaml", "name: 1\n---\n", "")?.summary.is_empty()
+    // Nothing is listed, because the line was there before
+    assert !since("/a.jsonl", "x\n", "x\n")?.empty
+}
+
+test "YAML or TOML without a value is checked as what its readers make of it, and the sentence says what the file has" {
+    for (name, text, has) in [("/a.yaml", "", "is empty"), ("/a.yaml", " \n\n", "is empty"), ("/a.yaml", "# why\n", "has only comments"), ("/a.yaml", "---\n# a: 1\n", "has only comments"), ("/a.yaml", "---\n---\n", "has no value")] {
+        let a = checked(name, text, PERSON)?
+        assert a.empty == (has == "is empty") && a.broken.is_empty() && a.verdict == .Some("invalid") && a.faults == ["The file $has, and the schema takes an object."]
+        assert checked(name, text, "{\"type\": [\"object\", \"null\"]}")?.verdict == .Some("valid") && checked(name, text, "")?.verdict == .Some("not checked")
+    }
+    for (text, has) in [(" \n", "is empty"), ("# name = 'x'\n", "has only comments")] {
+        let a = checked("/a.toml", text, PERSON)?
+        assert a.empty == (has == "is empty") && a.faults == ["The file does not have \"name\", which the schema requires."]
+        assert checked("/a.toml", text, "{\"type\": \"array\"}")?.faults == ["The file $has, and the schema takes a list."]
+    }
+    for name in ["/a.json", "/a.jsonc"] {
+        let a = checked(name, "// why\n", PERSON)?
+        assert !a.empty && a.verdict == .None && a.broken == ["The file has only comments."]
+    }
+}
+
+test "a broken file still names its schema, if that is clear before the fault" {
+    for (name, text) in [("/a.yaml", "# yaml-language-server: $$schema=./b.json\na: [\n"), ("/a.toml", "#:schema ./b.json\na = \n")] { assert checked(name, text, "")?.schema_named == .Some("./b.json") }
+}
+
+test "a fault of YAML or TOML has its line and column" {
+    for (name, text, want) in [
+        ("/a.yaml", "\u{e9}: \"\u{e9}\" x\n", "Line 1 cannot be read: unexpected trailing content on line, at column 8."), ("/a.yaml", "\u{feff}a: \"b\" x\n", "Line 1 cannot be read: unexpected trailing content on line, at column 8."),
+        // The reader gives the last line more spaces
+        ("/a.yaml", "x:\n  a: \"one\ntwo\" z\n", "Line 3 cannot be read: unexpected trailing content on line, at column 6."), ("/a.toml", "a = 1\nb = 2\na = 3\n", "Line 3 cannot be read: duplicate key, at column 1."),
+    ] { assert checked(name, text, "")?.broken == [want.clone()] }
+}
+
+test "a quote or bracket that is never closed is named where it stands, and not at the end of the file" {
+    for (name, text, want) in [
+        ("/a.yaml", "b: 1\na: \"x\n  it's\n\nz: 1\n", "Line 2 cannot be read: the \" at column 4"), ("/a.yaml", "a: it's\nb: 'x''\n  \"y\n", "Line 2 cannot be read: the ' at column 4"),
+        ("/a.yaml", "a: [1,\n 2, {b: ']', c: [3]},\n\n", "Line 1 cannot be read: the [ at column 4"), ("/a.yaml", "a: [1,\n  {b: 2, c: it's, # }\n\n", "Line 2 cannot be read: the { at column 3"),
+        // Neither a comment nor a text without quotes starts anything
+        ("/a.yaml", "# an \"odd [ one\na: |\n  x [ y \"\nb: {c: 1\n", "Line 4 cannot be read: the { at column 4"), ("/a.yaml", "x:\n  a: \"one\ntwo\"\n  b: [\n\"three\", [\n", "Line 5 cannot be read: the [ at column 10"),
+        ("/a.toml", "a = \"[\" # [\nb = \"\"\"x\n\\\"\"\"\n\nc = 1\n", "Line 2 cannot be read: the \"\"\" at column 5"), ("/a.toml", "[t]\na = [ '''\n]''', [1], {b = ']'},\n", "Line 2 cannot be read: the [ at column 5"), ("/a.toml", "a = [{b = 1}, {b = 1,\n", "Line 1 cannot be read: the { at column 15"),
+    ] { assert checked(name, text, "")?.broken == ["$want is never closed."] }
+}
+
+test "a file that cannot be opened, or asked for what it has not, has no answer" {
+    for (name, document, want) in [("/a.txt", 0u64, "has no extension that this program reads"), ("/a.json", 1, "Only a YAML file has documents."), ("/a.yaml", 2, "it has 2 documents, and they count from 0")] {
+        let told = try { checked(name, "a\n---\nb\n", "", Ask { file: "", document: if document > 0 { .Some(document) } else { .None } })?.fingerprint } catch { Refused { text } => move text, _ => ? }
+        assert told.contains(want)
+    }
+}
+
+test "a document is named by its number, and one that holds nothing is not checked" {
+    let text = "---\n# a template can leave one that is empty\n---\nname: x\n---\n\nname: y\nage: -1\n"
+    let a = checked("/a.yaml", text, PERSON)?
+    assert a.faults == ["Document 2, line 8: .age is -1, and the schema takes a number of at least 0."]
+    assert a.summary == "Of 3 documents, 1 does not fit the schema and 1 is empty and was not checked."
+    for (n, verdict, open) in [(0u64, "", ""), (1, "not checked", "Only document 1 of 3 was checked, and it fits the schema."), (2, "invalid", "Only document 2 of 3 was checked.")] {
+        let a = checked("/a.yaml", text, PERSON, Ask { file: "", document: .Some(n) })?
+        assert (a.verdict ?? "") == verdict && !a.empty && a.summary.is_empty() && std.text.join(a.undecided, "|") == open
+        assert a.faults == if n == 2 { ["Line 8: .age is -1, and the schema takes a number of at least 0."] } else { [] }
+    }
+    assert checked("/a.yaml", "name: x\n", PERSON, Ask { file: "", document: .Some(0) })?.verdict == .Some("valid")
+    // What is missing at its top is not missing in the file
+    assert checked("/a.yaml", "$text---\n{}\n", PERSON, Ask { file: "", document: .Some(3) })?.faults == ["Document 3 does not have \"name\", which the schema requires."]
+}
+
+test "what the file names, and what is odd about it" {
+    let a = checked("/a.yaml", "# yaml-language-server: $$schema=./b.json\nx:\n  name: \"one\ntwo\"\n", "")?
+    assert a.schema_named == .Some("./b.json") && a.notes.len() == 1 && a.notes[0].contains("line 4")
+    let names = std.text.join(["\"n$i\": {\"k\": 1, \"k\": 2}" for i in 0..20], ",\n")
+    let a = checked("/a.json", "{\"$$schema\": \"none\", $names, \"n3\": 1}", "")?
+    assert a.schema_named == .Some("none") && a.notes.len() == 6 && a.notes[0] == ".n0.k is there twice in one object: see line 1." && a.notes[1] == ".n1.k is there twice in one object: see line 2." && a.notes[5] == "16 further keys are twice in one object."
+}
+
+test "what was as odd in the older version is not said again" {
+    let twice = "{\"name\": \"x\", \"name\": \"y\"}"
+    assert since("/a.json", "{\"name\": \"x\"}", twice)?.notes == [".name is there twice in one object: see line 1."]
+    assert since("/a.json", twice, "\n$twice")?.notes.is_empty()
+    let odd = "name: \"one\ntwo\"\n"
+    assert since("/a.yaml", "name: x\n", odd)?.notes.len() == 1
+    assert since("/a.yaml", odd, "\n$odd")?.notes.is_empty()
+    // Another thing that is odd is new
+    assert since("/a.yaml", "{{ a }}: 1\n", odd)?.notes[0].starts_with("Not indented enough for YAML 1.2")
+    assert since("/a.yaml", "a: \"one\ntwo\"\n", "{{ a }}: 1\n")?.notes[0].starts_with("A key {...}")
+    // So is one in another line
+    let (comma, both) = ("a = {b = 1,}\n", "a = {b = 1,}\nc = 07:32\n")
+    assert since("/a.toml", "", comma)?.notes == ["TOML 1.1 allows a comma before the } of {...}, and TOML 1.0 does not: line 1."]
+    assert since("/a.toml", comma, both)?.notes == ["TOML 1.1 allows a time without seconds, and TOML 1.0 does not: line 2."]
+    assert since("/a.toml", both, "\n$both")?.notes.is_empty()
+    // Of several under the same key, the new one is the one whose item had none
+    assert since("/a.toml", "a = [1, 07:32]\n", "a = [07:32,\n07:32]\n")?.notes[0].ends_with(": line 1.")
+    assert since("/a.yaml", "- k: 1\n- k: [1,\n2]\n", "- k: [1,\n2]\n- k: [1,\n2]\n")?.notes[0].ends_with(": line 2.")
+}
+
+test "a value with a tag that YAML defines is checked, and one with another tag is not" {
+    for (tag, verdict) in [("!!binary", "invalid"), ("!!str", "invalid"), ("!Ref", "not checked")] { assert (checked("/a.yaml", "name: $tag aGk=\nage: $tag aGk=\n", PERSON.replace("\"minimum\": 0", "\"type\": \"number\""))?.verdict ?? "") == verdict }
+}
+
+test "a key that is there twice is new if the older version has another one twice, or has it elsewhere" {
+    for (old, text, path, line) in [
+        ("a: 1\na: 2\nb: 1\n", "a: 1\nb: 1\nb: 2\n", ".b", 3u64), ("a: 1\na: 2\nb: 1\n", "a: 1\na: 2\nb: 1\nb: 2\n", ".b", 4), ("a: 1\na: 2\n", "a: 1\na: 2\na: 3\n", ".a", 3),
+        ("- {a: 1}\n- {a: 1, a: 2}\n", "- {a: 1,\n a: 2}\n- {a: 1, a: 2}\n", ".[0].a", 2), ("- {a: 1, a: 2}\n", "- {b: 1}\n- {a: 1, a: 2}\n", "", 0),
+        ("x: {<<: {}, <<: {}}\n", "x: {<<: {}, <<: {}}\ny:\n  <<: {}\n  <<: {}\n", ".y[\"<<\"]", 4),
+    ] {
+        let a = since("/a.yaml", old, text)?
+        assert a.broken == if path.is_empty() { [] } else { ["$path is there twice in one object: see line $line.", "YAML allows a key only once in an object."] }
+        assert a.verdict != .Some("valid")
+    }
+    for (old, text, path, line) in [
+        ("{\"a\": 1, \"a\": 2}", "{\"b\": 1,\n\"b\": 2}", ".b", 2u64), ("[{\"a\": 1}, {\"a\": 1, \"a\": 2}]", "[{\"a\": 1,\n\"a\": 2},\n{\"a\": 1, \"a\": 2}]", ".[0].a", 2), ("{\"a\": 1, \"a\": 2}", "{\"c\": [], \"a\": 1, \"a\": 2}", "", 0),
+    ] {
+        assert since("/a.json", old, text)?.notes == if path.is_empty() { [] } else { ["$path is there twice in one object: see line $line."] }
+    }
+}
+
+test "the fingerprint tells which keys of YAML are there twice, and not in which line" {
+    let fingerprints = [checked("/a.yaml", text, "")?.fingerprint.clone() for text in ["a: 1\na: 2\nb: 1\nc: 1\n", "a: 1\nb: 1\nb: 2\nc: 1\n", "\n\na: 1\na: 2\nb: 1\nc: 1\n"]]
+    assert fingerprints[0] != fingerprints[1] && fingerprints[0] == fingerprints[2]
+}
+
+test "a document has the same keys twice whether it is asked for or not" {
+    let text = "name: x\ntags:\n  <<: {}\n  <<: {}\n"
+    for document in [Option<u64>.None, .Some(0)] {
+        let a = checked("/a.yaml", text, PERSON.replace("\"age\"", "\"more\""), Ask { file: "", document })?
+        assert a.broken == [".tags[\"<<\"] is there twice in one object: see line 4.", "YAML allows a key only once in an object."] && a.verdict == .Some("not checked")
+    }
+    assert checked("/a.yaml", "$text---\nname: y\n", PERSON, Ask { file: "", document: .Some(1) })?.broken.is_empty()
+}
+
+test "a << whose value cannot be merged is a key, and that is said with its line" {
+    for (text, line) in [("a:\n  <<:\n  b: 1\n", 2u64), ("a:\n  b: 1\n  <<: 1\n", 3), ("a:\n  <<: [{}, 1]\n", 2), ("x: &x 1\na:\n  <<: *x\n", 3)] {
+        let a = checked("/a.yaml", text, "{\"properties\": {\"a\": {\"required\": [\"<<\"]}}}")?
+        assert a.notes == ["The value of a << is neither an object nor a list of objects, so nothing is merged there: line $line. It is read here as the value of a key with the name <<."]
+        assert a.verdict == .Some("valid") && a.broken.is_empty()
+    }
+    assert checked("/a.yaml", "x: &x {b: 1}\na:\n  <<: [*x, {c: 1}]\n", "")?.notes.is_empty()
+}
+
+test "a date in TOML is the text that a format for dates asks for" {
+    let asks = r#"{"type": "string", "format": "F", "pattern": "^\\S+( \\S+)?$"}"#
+    for (date, format) in [("2024-01-02", "date"), ("2024-01-02T03:04:05Z", "date-time"), ("2024-01-02 03:04:05", "date-time"), ("03:04:05", "time")] {
+        for other in ["date", "date-time", "time", "uri"] {
+            let a = checked("/a.toml", "v = $date\n", "{\"properties\": {\"v\": ${asks.replace("F", other)}}}")?
+            assert a.verdict == .Some(if format == other { "valid" } else { "not checked" })
+        }
+        // It may be something else to the program that the file is for, so nobody is blamed if the text is one too many
+        let d = asks.replace("F", format)
+        for (rule, verdict) in [("\"oneOf\": [$d, {\"type\": \"integer\"}]", "valid"), ("\"oneOf\": [$d, {\"minLength\": 1}]", "not checked"), ("\"oneOf\": [$d, $d]", "not checked"), ("\"not\": $d", "not checked"), ("\"if\": $d, \"then\": false", "not checked"), ("\"anyOf\": [false, $d]", "valid")] {
+            let a = checked("/a.toml", "v = $date\n", "{\"properties\": {\"v\": {$rule}}}")?
+            assert a.verdict == .Some(verdict.clone()) && a.undecided.len() == if verdict == "valid" { 0 } else { 1 }
+        }
+        for (least, most, verdict) in [(0u64, 0u64, "not checked"), (0, 1, "valid"), (1, 1, "valid"), (2, 2, "invalid")] {
+            assert checked("/a.toml", "v = [$date]\n", "{\"properties\": {\"v\": {\"contains\": $d, \"minContains\": $least, \"maxContains\": $most}}}")?.verdict == .Some(verdict.clone())
+        }
+    }
+    // Of two formats, the last one counts
+    for (one, two, verdict) in [("time", "date", "valid"), ("date", "time", "not checked")] { assert checked("/a.toml", "v = 2024-01-02\n", "{\"properties\": {\"v\": {\"format\": \"$one\", \"type\": \"string\", \"format\": \"$two\"}}}")?.verdict == .Some(verdict.clone()) }
+    // Also where the answer for a large value was found before
+    let twice = "{\"$$defs\": {\"d\": {\"items\": {\"type\": \"string\", \"format\": \"time\"}}}, \"properties\": {\"v\": {\"allOf\": [{\"$$ref\": \"#/$$defs/d\"}, {\"not\": {\"$$ref\": \"#/$$defs/d\"}}]}}}"
+    assert checked("/a.toml", "v = [${"03:04:05, ".repeat(40)}]\n", twice)?.verdict == .Some("not checked")
+}
+
+test "a table of TOML inside a list may come after another table, and is checked" {
+    let schema = "{\"properties\": {\"a\": {\"items\": {\"properties\": {\"b\": {\"items\": {\"properties\": {\"n\": {\"type\": \"string\"}, \"day\": {\"type\": \"string\"}}}}}}}}}"
+    let a = checked("/a.toml", "[[a]]\nk = 1\n[other]\n[[a.b]]\nn = 2\nday = 2024-01-02\n", schema)?
+    assert a.faults == ["Line 5: .a[0].b[0].n is 2, and the schema takes a string."]
+    assert a.undecided.len() == 1 && a.undecided[0].starts_with("Line 6: .a[0].b[0].day was not fully checked")
+}
+
+test "a file named .json with a value on each line cannot be read by every program" {
+    for (text, verdict) in [("{\"name\": \"a\"}\n\n{\"name\": \"b\"}\n", "not checked"), ("\n{\"name\": \"a\"}\n  {\"name\": 1}\n", "invalid")] {
+        let a = checked("/a.json", text, PERSON)?
+        assert a.broken.len() == 1 && a.broken[0].starts_with("Line 3 has another JSON value after the first one, and the file is read as JSON Lines.") && a.notes.is_empty()
+        assert a.verdict == .Some(verdict.clone())
+        assert checked("/a.jsonl", text, PERSON)?.broken.is_empty()
+        // The older version has it, too
+        let b = since("/a.json", text, "${text}{\"name\": \"c\"}\n")?
+        assert b.broken.is_empty() && b.notes.len() == 1 && b.verdict == a.verdict
+    }
+}
+
+test "a YAML file with a key twice in one object cannot be read by every program" {
+    for (text, why) in [("name: x\nname: 1\n", ".name is there twice in one object: see line 2."), ("name: x\ntags:\n  <<: {}\n  <<: {}\n", ".tags[\"<<\"] is there twice in one object: see line 4.")] {
+        let a = checked("/a.yaml", text, "{\"type\": \"object\"}")?
+        assert a.broken == [why.clone(), "YAML allows a key only once in an object."]
+        assert a.verdict == .Some("not checked") && a.notes.is_empty()
+    }
+    assert since("/a.yaml", "", "name: 1\nname: 2\n")?.faults == ["Line 1: .name is 1, and the schema takes a string.", "Line 2: .name is 2, and the schema takes a string."]
+    // Only what the older version has not is told
+    let old = "a:\n  b: 1\n  b: 2\n"
+    assert since("/a.yaml", old, "a: 1\na: 2\nc: {d: 1, d: 2}\n")?.broken.len() == 3
+    let a = since("/a.yaml", old, "\n$old")?
+    assert a.broken.is_empty() && a.verdict == .Some("invalid")
+    assert a.summary == "Not listed, because the older version has the same: 2 faults and 1 key that is twice in one object."
+}
+
+test "comments and commas count in a file that says it is JSON, unless its schema allows them" {
+    let text = "{\"a\": 1, // why\n\"b\": [2,],\n}"
+    for (name, schema, comment, comma) in [
+        ("/a.json", "{}", 1u64, 2u64), ("/a.jsonc", "{}", 0, 0), ("/a.JSON", "{\"allowComments\": true}", 0, 2), ("/a.json", "{\"allowTrailingCommas\": true}", 1, 0),
+        ("/a.json", "{\"allOf\": [{\"allowComments\": false}, {\"allowComments\": true, \"allowsTrailingCommas\": true}]}", 1, 0),
+    ] {
+        let a = checked(name, text, schema)?
+        assert (a.comment ?? 0, a.comma ?? 0) == (comment, comma)
+    }
+    let a = checked("/a.json", text, "")?
+    assert (a.comment ?? 0, a.comma ?? 0) == (1, 2)
+    // The older version has a comment, and the comma is new
+    let a = checked("/a.json", text, "", Ask { file: "", before: .Some("/* x */ {}") })?
+    assert (a.comment ?? 0, a.comma ?? 0) == (0, 2)
+    let a = checked("/a.json", text, "", Ask { file: "", before: .Some("[1,]") })?
+    assert (a.comment ?? 0, a.comma ?? 0) == (1, 0)
+}
+
+test "a schema that cannot be used is said before anything is checked" {
+    for (schema, want) in [
+        ("[1]", "The schema cannot be used. It is not a schema: a schema is an object, true, or false."),
+        ("{\"a\":\n", "The schema cannot be used. Line 2 cannot be read: expected a value, at column 1."),
+        (" ", "The schema cannot be used. The schema is empty."),
+        ("{\"message\": \"Not Found\"}", "The schema cannot be used. It has no rule that a file could break."),
+        ("{\"type\": \"object\",\n\"properties\": {\"name\": {\"type\": \"text\"}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 2 of the schema: .properties.name.type is \"text\", and JSON Schema takes \"array\", \"boolean\", \"integer\", \"null\", \"number\", \"object\", \"string\", or a list."),
+        ("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"required\": true}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .required is true, and JSON Schema takes a list."),
+        ("{\"$$schema\": \"https://json-schema.org/draft-04/schema#\", \"exclusiveMinimum\": 1}", "The schema cannot be used, because it breaks the rules of JSON Schema.|The schema does not have \"minimum\", which JSON Schema requires beside \"exclusiveMinimum\".|Line 1 of the schema: .exclusiveMinimum is 1, and JSON Schema takes true or false."),
+        ("{\"$$schema\": \"http://json-schema.org/draft-06/schema#\", \"minimum\": 1, \"exclusiveMinimum\": true}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .exclusiveMinimum is true, and JSON Schema takes a number."),
+        ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"properties\": {\"a\": {\"minLength\": -1}}}", "The schema cannot be used, because it breaks the rules of JSON Schema.|Line 1 of the schema: .properties.a.minLength is -1, and JSON Schema takes a number of at least 0."),
+    ] {
+        let a = checked("/a.json", "{\"name\": 1}", schema)?
+        assert a.verdict == .Some("not checked") && a.faults.is_empty()
+        assert std.text.join(a.undecided, "|") == want
+        // One with an address is a copy, and the fault can be that of the copy
+        let saved = checked("/a.json", "{\"name\": 1}", schema, Ask { file: "", address: at("s") })?
+        assert std.text.join(saved.undecided, "|") == "$want|The saved copy of the schema is /s.json."
+    }
+}
+
+priv fn at(name: str) -> str { "http://x.y/$name.json" }
+
+/// What a schema leads to that is not given, whatever is in the file. Each line of `schemas` is a name and the schema
+/// with it. The first one is for the file, and it can link to the others
+priv fn needs(schemas: str) -> str fails { Refused, std.sys.IoError, std.NotFound } {
+    let all: Vec<str> = []
+    for text in ["{\"a\": 1, \"b\": [2, \"x\"]}", "[1, \"a\", {\"c\": {}}]", "\"a\"", "", "{", "no file"] {
+        let a = provide { std.sys.MemFs } {
+            let ask = Ask { file: "/data.json", schema: .Some("/schema.json"), address: at("schema") }
+            if text != "no file" { std.sys.Fs.write(ask.file, std.bytes.of_str(text))? }
+            for line in schemas.lines() {
+                let named = line.split_once(" ")?
+                let path = "/${named.before}.json"
+                std.sys.Fs.write(path, std.bytes.of_str(named.after))?
+                if named.before != "schema" { ask.linked.push((at(named.before), move path)) }
+            }
+            check(ask)?
+        }
+        // Nothing else is known then
+        assert a.verdict == .None && a.broken.is_empty() && a.undecided.is_empty()
+        all.push(std.text.join(a.needs, " ").replace("http://x.y/", "").replace(".json", ""))
+    }
+    for asked in all { assert asked == all[0] }
+    all[0].clone()
+}
+
+test "every schema that the schema leads to is asked for, whatever is in the file" {
+    for rule in [
+        "\"$$schema\": \"x.json\"", "\"$$ref\": \"x.json\"", "\"allOf\": [LINK]", "\"anyOf\": [true, LINK]", "\"oneOf\": [{\"type\": \"null\"}, LINK]", "\"not\": LINK", "\"if\": LINK", "\"if\": false, \"then\": LINK", "\"if\": true, \"else\": LINK",
+        "\"properties\": {\"z\": LINK}", "\"patternProperties\": {\"^z\": LINK}", "\"additionalProperties\": LINK", "\"properties\": {\"z\": true}, \"additionalProperties\": LINK", "\"propertyNames\": LINK", "\"dependentSchemas\": {\"z\": LINK}",
+        "\"items\": LINK", "\"prefixItems\": [true, true, true, true, LINK]", "\"contains\": LINK", "\"unevaluatedItems\": LINK", "\"unevaluatedProperties\": LINK",
+        "\"$$ref\": \"#/$$defs/a\", \"$$defs\": {\"a\": LINK}", "\"$$ref\": \"#a\", \"$$defs\": {\"b\": {\"$$anchor\": \"a\", \"not\": LINK}}", "\"$$ref\": \"#/x-parts/1\", \"x-parts\": [true, LINK]",
+    ] { assert "$rule: ${needs("schema {${rule.replace("LINK", "{\"$$ref\": \"x.json\"}")}}")?}" == "$rule: x" }
+    // The order is the one of the schema, and each comes once
+    assert needs("schema {\"allOf\": [{\"$$ref\": \"c.json\"}, {\"$$ref\": \"b.json#/a\"}, {\"items\": {\"$$ref\": \"a.json\"}}, {\"$$ref\": \"c.json#/b\"}]}")? == "c b a"
+}
+
+test "a schema is asked for if a link in a linked file leads to it" {
+    let (links, parts) = ("schema {\"$$ref\": \"parts.json#/$$defs/b\"}", "parts {\"$$ref\": \"one.json\", \"$$defs\": {\"a\": {\"$$ref\": \"two.json\"}, \"b\": {\"items\": {\"$$ref\": \"#/$$defs/c\"}}, \"c\": {\"$$ref\": \"three.json\"}}}")
+    assert needs(links)? == "parts"
+    assert needs("$links\n$parts")? == "three"
+    assert needs("$links\n$parts\nthree {\"$$ref\": \"parts.json\"}")? == "one"
+    // A link by scope leads to each schema with the name that a value can come through
+    let tree = "tree {\"items\": {\"$$dynamicRef\": \"#n\"}, \"$$defs\": {\"n\": {\"$$dynamicAnchor\": \"n\"}}}"
+    assert needs("schema {\"$$ref\": \"tree.json\", \"$$defs\": {\"n\": {\"$$dynamicAnchor\": \"n\", \"$$ref\": \"own.json\"}}}\n$tree")? == "own"
+    let tree = "tree {\"$$recursiveAnchor\": true, \"items\": {\"$$recursiveRef\": \"#\"}}"
+    assert needs("schema {\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$ref\": \"inner.json#/$$defs/a\", \"$$defs\": {\"i\": {\"$$id\": \"inner.json\", \"$$recursiveAnchor\": true, \"contains\": {\"$$ref\": \"own.json\"}, \"$$defs\": {\"a\": {\"$$ref\": \"tree.json\"}}}}}\n$tree")? == "own"
+}
+
+test "a schema is asked for by the address that it is given back with" {
+    for (address, link, want) in [("", "http://x.org", "http://x.org/"), ("", "b.json", "b.json"), ("", "HTTP://x.org/a b", "http://x.org/a%20b"), (at("s"), "//x.org", "http://x.org/"), (at("s"), "http://x y/", "http://x y/"), (at("s"), "http://~ ", "http://~ ")] {
+        let schema = "{\"$$ref\": \"$link#/a\"}"
+        let needs = checked("/a.json", "1", schema, Ask { file: "", address: address.clone() })?.needs
+        assert needs == [want.clone()]
+        assert checked("/a.json", "1", schema, Ask { file: "", address: address.clone(), missing: [(want.clone(), "no answer")] })?.verdict == .Some("not checked")
+    }
+    // The schema itself is there, also if its address is written in another way
+    assert checked("/a.json", "1", "{\"items\": {\"$$ref\": \"http://x.org/\"}}", Ask { file: "", address: "HTTP://x.org" })?.verdict == .Some("valid")
+}
+
+test "what only looks like a link, and a link that no rule leads to, is not asked for" {
+    let link = "{\"$$ref\": \"x.json\"}"
+    for rule in ["\"enum\": [LINK, 1]", "\"const\": LINK", "\"default\": LINK", "\"examples\": [LINK]", "\"$$defs\": {\"a\": LINK}", "\"x-parts\": LINK", "\"then\": LINK", "\"$$ref\": \"#/$$defs/a\", \"$$defs\": {\"a\": true, \"b\": LINK}", "\"type\": \"text\", \"allOf\": [LINK]"] {
+        let a = checked("/a.json", "1", "{${rule.replace("LINK", link)}}", Ask { file: "", address: at("s") })?
+        assert a.needs.is_empty() && a.verdict.is_some()
+    }
+}
+
+test "a file is checked when each linked schema is there, or the reason why it is not" {
+    let schema = "{\"properties\": {\"a\": {\"$$ref\": \"b.json\"}, \"c\": {\"$$ref\": \"c.json\"}}}"
+    for (data, linked, missing, want) in [
+        ("{\"a\": 1, \"d\": 2}", ["b", "d"].to_vec(), ["c"].to_vec(), "invalid: Line 1: .a is 1, and the schema takes a string."),
+        ("{\"a\": \"x\", \"d\": 2}", ["b", "d"].to_vec(), ["c"].to_vec(), "valid: "),
+        ("{\"a\": \"x\", \"c\": 2}", ["b", "d"].to_vec(), ["c"].to_vec(), "not checked: Line 1: .c was not fully checked: the schema links to http://x.y/c.json, which could not be used: no answer."),
+        ("{\"a\": 1, \"d\": 2}", ["c", "e"].to_vec(), ["b"].to_vec(), "not checked: Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: no answer."),
+    ] {
+        let a = checked("/a.json", data, schema, Ask { file: "", address: at("s"), linked: [(at(name), "/$name.json") for name in linked], missing: [(at(name), "no answer") for name in missing] })?
+        assert a.needs.is_empty()
+        assert "${a.verdict ?? ""}: ${std.text.join(a.faults, "|")}${std.text.join(a.undecided, "|")}" == want
+    }
+    let a = checked("/a.json", "{\"a\": 1}", schema, Ask { file: "", address: at("s"), linked: [(at("b"), "/e.json"), (at("c"), "/d.json")] })?
+    assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/b.json, which could not be used: Line 1 cannot be read: expected more, because it ends inside an object, at column 2. The saved copy of the schema is /e.json."]
+}
+
+test "a linked schema that is no correct schema is a part that was not checked" {
+    for (wrong, why) in [
+        ("{\"anyOf\": []}", "Line 1 of the schema: .anyOf is a list with 0 items, and JSON Schema takes a list with at least 1 item"),
+        ("{\"$$defs\": {\"a\": {\"minLength\": -1}}}", "Line 1 of the schema: .[\"$$defs\"].a.minLength is -1, and JSON Schema takes a number of at least 0"),
+        ("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\", \"multipleOf\": 0}", "Line 1 of the schema: .multipleOf is 0, and JSON Schema takes a number above 0"),
+    ] {
+        let a = checked("/a.json", "{\"a\": 1, \"b\": 1}", "{\"properties\": {\"a\": {\"$$ref\": \"w.json\"}, \"b\": {\"type\": \"string\"}}}", Ask { file: "", address: at("s"), linked: [(at("w"), "/w.json")] }, wrong)?
+        assert a.verdict == .Some("invalid") && a.faults == ["Line 1: .b is 1, and the schema takes a string."]
+        assert a.undecided == ["Line 1: .a was not fully checked: the schema links to http://x.y/w.json, which could not be used: it breaks the rules of JSON Schema. $why. The saved copy of the schema is /w.json."]
+    }
+    // A file without a version has the one of the schema that links to it
+    for (version, verdict) in [("http://json-schema.org/draft-04/schema#", "valid"), ("http://json-schema.org/draft-07/schema#", "not checked")] {
+        let a = checked("/a.json", "4", "{\"$$schema\": \"$version\", \"$$ref\": \"w.json\"}", Ask { file: "", address: at("s"), linked: [(at("w"), "/w.json")] }, "{\"minimum\": 3, \"exclusiveMinimum\": true}")?
+        assert a.verdict == .Some(verdict.clone())
+    }
+}
+
+test "a part of the schema that cannot be used is a gap, and a value that JSON has no type for is none" {
+    let schema = "{\"properties\": {\"a\": {\"$$ref\": \"#/nowhere\"}, \"b\": {\"type\": \"string\"}, \"c\": {\"minimum\": 0}}, \"unevaluatedProperties\": false}"
+    for (text, gap) in [("b: x\n", false), ("b: !t x\n", false), ("b: !t x\nc: .nan\n", false), ("a: 1\n", true), ("a: 1\nb: !t x\n", true), ("b: 1\n", false), ("b: x\n{{ key }}: 1\n", false)] {
+        assert checked("/a.yaml", text, schema)?.gap == gap
+    }
+    assert !checked("/a.toml", "b = 2020-01-01\n", schema)?.gap
+    assert checked("/a.yaml", "b: x\n", "{\"type\": \"txt\"}")?.gap && !checked("/a.yaml", "b: x\n", "")?.gap
+}
+
+test "thousands of links are all asked for, and take one sentence" {
+    let schema = "{\"oneOf\": [${std.text.join(["{\"$$ref\": \"$i.json\"}" for i in 0..3000], ", ")}]}"
+    let links = [at("$i") for i in 0..3000]
+    assert checked("/a.json", "1", schema, Ask { file: "", address: at("s") })?.needs == links
+    let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(link.clone(), "no answer") for link in links] })?
+    assert a.needs.is_empty() && a.undecided == ["The file was not fully checked: the schema links to http://x.y/0.json, which could not be used: no answer. This is so for other links too."]
+    // Another reason is another sentence
+    let schema = "{\"allOf\": [{\"$$ref\": \"b.json\"}, {\"$$ref\": \"c.json\"}]}"
+    let a = checked("/a.json", "1", schema, Ask { file: "", address: at("s"), missing: [(at("b"), "no answer"), (at("c"), "no JSON")] })?
+    assert a.undecided.len() == 2 && a.undecided[0].ends_with("no answer.") && a.undecided[1].ends_with("no JSON.")
+}
+
+test "what the older version had too is not told again, wherever it stands now" {
+    let old = "{\"age\": -1,\n\"tags\": [\"c\", \"a\"],\n\"x\": 1}"
+    let a = since("/a.json", old, "{\n\n\"x\": 2, \"tags\": [\"a\", \"b\", \"c\"], \"age\": -1}")?
+    assert a.faults.is_empty() && a.verdict == .Some("invalid")
+    assert a.summary == "Not listed, because the older version has the same: 4 faults."
+    // Another value, another name, and a second one like the first are new
+    for (text, want) in [
+        ("{\"age\": -2, \"tags\": [\"c\", \"a\"], \"x\": 1}", "Line 1: .age is -2, and the schema takes a number of at least 0."),
+        ("{\"age\": -1, \"tags\": [\"c\", \"a\"], \"y\": 1}", "Line 1: .y is not allowed by the schema, which takes only \"name\", \"age\", and \"tags\"."),
+        ("{\"age\": -1, \"tags\": [\"c\",\n\"c\"], \"x\": 1}", "Line 2: .tags[1] is \"c\", and the schema takes \"a\" or \"b\"."),
+    ] { assert since("/a.json", old, text)?.faults == [want.clone()] }
+}
+
+test "a value that is refused for what it holds is a new fault if it holds something else" {
+    for (rule, want) in [("{\"if\": {\"minimum\": 5}, \"then\": false}", "Line 1: .y is 6 of a form that the schema does not take."), ("false", "")] {
+        let a = checked("/a.json", "{\"y\": 6}", "{\"properties\": {\"y\": $rule}}", Ask { file: "", before: .Some("{\"y\": 5}") })?
+        assert std.text.join(a.faults, "\n") == want
+    }
+}
+
+priv fn record(i: u64) -> str { "{\"name\": \"n$i\", \"tags\": [\"c\"]}" }
+
+test "of records with the same fault, the one that changed is told" {
+    let lines = [record(i) for i in 0..50u64]
+    let old = std.text.join(lines, "\n")
+    lines[30] = "{\"name\": \"n30\", \"tags\": [\"c\"], \"age\": 1}"
+    lines[7] = "{\"name\": \"n7\", \"tags\": [\"c\", \"c\"]}"
+    let a = since("/a.jsonl", old, std.text.join(lines, "\n"))?
+    assert a.faults == ["Line 8: .tags[1] is \"c\", and the schema takes \"a\" or \"b\"."]
+    assert a.summary == "Of 50 lines, 50 do not fit the schema. Not listed, because the older version has the same: 50 faults."
+    // One was removed and another one came, so the number of faults is the same
+    lines[7] = record(7)
+    lines[20] = "{\"name\": \"n20\"}"
+    lines.push("{\"name\": \"new\", \"tags\": [\"c\"]}")
+    let a = since("/a.jsonl", old, std.text.join(lines, "\n"))?
+    assert a.faults.is_empty()
+}
+
+test "a record that came first does not take the place of one that was there" {
+    let old = [record(i) for i in 0..3u64]
+    let lines = old.clone()
+    lines.insert(0, record(9))?
+    let told = since("/a.jsonl", std.text.join(old, "\n"), std.text.join(lines, "\n"))?.faults
+    assert told == ["Line 1: .tags[0] is \"c\", and the schema takes \"a\" or \"b\"."]
+    // Records that are too large to compare are known by their place
+    let large = "{\"tags\": [${"\"a\", ".repeat(300)}\"a\"], \"name\": "
+    let told = since("/a.jsonl", "$large\"x\"}\n${large}1}", "${large}1}\n${large}1}")?.faults
+    assert told == ["Line 1: .name is 1, and the schema takes a string."]
+}
+
+test "a file of YAML or TOML that is too large is not read" {
+    for name in ["/a.yaml", "/a.toml"] {
+        let a = checked(name, "a: [${" ".repeat(jyt.source.MOST_WHOLE)}", PERSON)?
+        assert a.verdict == .Some("not checked") && a.broken.is_empty() && a.undecided == ["The file was not checked: it has more than 268435456 bytes."]
+        assert a.unread && a.notes == ["The file was not read: it has more than 268435456 bytes."]
+    }
+}
+
+/// Lines of a small file, of which each takes this many of 1000 parts of all steps, with a schema for them
+priv fn costly(parts: u64) -> (str, str) {
+    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(100 * parts)}{}]}"
+    (schema, "\"${"a".repeat(16_000)}\"\n")
+}
+
+test "a file that takes too many steps is told what was found until then" {
+    let (schema, line) = costly(38)
+    let a = checked("/a.jsonl", "1\n${line.repeat(30)}2\n", schema)?
+    assert a.verdict == .Some("invalid")
+    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 32 is 2, and the schema takes a string."]
+    assert a.undecided[0].starts_with("Line 28 was not fully checked: the check took too many steps.")
+    assert !a.summary.contains("older version")
+}
+
+test "a large file is checked to its end, also if it has an older version" {
+    // 20 steps for each byte, and real schemas need up to 11
+    let schema = "{\"type\": \"string\", \"allOf\": [${"{\"minLength\": 1}, ".repeat(320)}{}]}"
+    let old = "0\n${"\"${"a".repeat(100_000)}\"\n".repeat(60)}"
+    for before in [Option<str>.None, .Some(old.clone())] {
+        let a = checked("/a.jsonl", "${old}2\n", schema, Ask { file: "", before: before.clone() })?
+        assert a.undecided.is_empty() && a.faults[a.faults.len() - 1] == "Line 62 is 2, and the schema takes a string."
+        assert a.faults.len() == if before is .None { 2 } else { 1 }
+    }
+}
+
+test "if there are too few steps to compare two versions, the new one is still checked to its end" {
+    let (schema, line) = costly(38)
+    let a = checked("/a.jsonl", "1\n${line.repeat(20)}2\n", schema, Ask { file: "", before: .Some("${line.repeat(20)}2\n") })?
+    assert a.faults == ["Line 1 is 1, and the schema takes a string.", "Line 22 is 2, and the schema takes a string."] && a.undecided.is_empty()
+    assert a.summary == "Of 22 lines, 2 do not fit the schema. It is not known which of these faults are new, because the older version and this one take too many steps to compare."
+}
+
+test "a file that is too large to check is still read" {
+    let a = checked("/a.json", "${" ".repeat(jyt.source.MOST_WHOLE)}{\"$$schema\": \"./b.json\"}", PERSON)?
+    assert a.schema_named == .Some("./b.json") && a.verdict == .Some("not checked") && a.faults.is_empty()
+    assert a.undecided == ["The file was not checked: it has more than 268435456 bytes."]
+}
+
+/// A schema for objects that have `more` to fit if they have the name `big`, and to fit `always` in any case
+priv fn growing(more: str, always: str) -> str { "{\"allOf\": [{\"if\": {\"required\": [\"big\"]}, \"then\": $more}, $always]}" }
+
+test "a fault is known by what the schema asks for, and not by the rule that asks" {
+    for (more, always, want) in [
+        ("{\"properties\": {\"a\": {\"minimum\": 9}}}", "{\"properties\": {\"a\": {\"minimum\": 5}}}", "takes a number of at least 9."),
+        ("{\"properties\": {\"a\": {\"multipleOf\": 5}}}", "{\"properties\": {\"a\": {\"minimum\": 5}}}", "takes a multiple of 5."),
+        ("{\"properties\": {\"a\": {\"type\": \"string\"}}}", "{\"properties\": {\"a\": {\"type\": [\"object\", \"string\"]}}}", "takes a string."),
+        ("{\"required\": [\"b\"]}", "{\"required\": [\"c\"]}", "does not have \"b\", which the schema requires."),
+        ("{\"properties\": {\"a\": {\"minimum\": 5}}}", "{\"if\": {\"required\": [\"big\"]}, \"else\": {\"properties\": {\"a\": {\"minimum\": 5}}}}", ""),
+    ] {
+        let a = checked("/a.json", "{\"a\": 1, \"big\": 1}", growing(more, always), Ask { file: "", before: .Some("{\"a\": 1}") })?
+        assert a.faults.len() == if want.is_empty() { 0 } else { 1 }
+        for fault in a.faults { assert fault.ends_with(want) }
+    }
+    // The same object fits no form, and now for another reason
+    let forms = "{\"properties\": {\"a\": {\"anyOf\": [{\"properties\": {\"b\": {\"type\": \"string\"}}}, {\"properties\": {\"b\": {\"type\": \"null\"}}}]}}}"
+    let a = checked("/a.json", "{\"a\": {\"b\": 2}}", forms, Ask { file: "", before: .Some("{\"a\": {\"b\": 1}}") })?
+    assert a.faults == ["Line 1: .a.b is 2, and the schema takes a string or null."]
+}
+
+test "a line that could not be read before is not told again" {
+    let a = since("/a.jsonl", "{\"name\": \"x\"}\nx y\n{\n", "x y\n{\"name\": \"x\"}\n{\nx y\nx z\n")?
+    assert a.broken == ["Line 4 cannot be read: expected a value, at column 1.", "Line 5 cannot be read: expected a value, at column 1."]
+    assert a.verdict == .Some("not checked")
+    assert a.summary == "Of 5 lines, 4 cannot be read. Not listed, because the older version has the same: 2 lines that cannot be read."
+}
+
+test "if the older version says nothing about the faults, all are listed, and the answer says so" {
+    let fault = "Line 1: .name is 1, and the schema takes a string."
+    for (old, text, why) in [
+        ("{\"name\": 1", "{\"name\": 1}", "cannot be read"),
+        ("{\"name\": 1}", "{\"name\": 1, \"$$schema\": \"./b.json\"}", "names another schema"),
+    ] {
+        let a = since("/a.json", old, text)?
+        assert a.faults[0] == fault
+        assert a.summary == "It is not known which of these faults are new, because the older version $why."
+    }
+    // An empty file had no faults
+    let a = since("/a.json", "", "{\"name\": 1}")?
+    assert a.faults == [fault] && a.summary.is_empty()
+    assert since("/a.json", "{\"name\": 1", "{\"name\": \"x\"}")?.summary.is_empty()
+}
+
+test "an older version with too much to remember is not compared" {
+    for (line, kind) in [("x\n", "lines that cannot be read"), ("1\n", "faults")] {
+        let many = line.repeat(jyt.since.MOST)
+        let a = since("/a.jsonl", many, line)?
+        assert a.broken.is_empty() && a.faults.is_empty()
+        let a = since("/a.jsonl", "$many$line", line)?
+        assert a.broken.len() + a.faults.len() == 1
+        assert a.summary.ends_with(" are new, because the older version has more than 2000000 $kind.")
+    }
+}
+
+test "a list is short, and its last sentence counts the rest" {
+    let text = std.text.join(["{\"name\": $i, \"tags\": [\"c\"], \"z$i\": 1}" for i in 0..300], "\n")
+    let a = checked("/a.jsonl", text, PERSON)?
+    assert a.faults.len() == 21 && a.faults[20] == "880 more faults are not listed."
+    let lines = std.text.join(["{\"name\": \"$i\", \"tags\": [\"c\"]}" for i in 0..100], "\n")
+    let a = checked("/a.jsonl", lines, PERSON)?
+    assert a.faults.len() == 4 && a.faults[3] == "97 more faults of the same kinds are not listed."
+    // A sentence can be about several faults
+    let a = checked("/a.jsonl", "{}\n".repeat(5), "{\"required\": [\"a\", \"b\"]}")?
+    assert a.faults.len() == 4 && a.faults[0] == "Line 1 does not have \"a\" and \"b\", which the schema requires." && a.faults[3] == "4 more faults of the same kinds are not listed."
+    let a = checked("/a.jsonl", "x\n".repeat(8), PERSON)?
+    assert a.broken.len() == 6 && a.broken[5] == "3 more lines cannot be read."
+    let a = checked("/a.yaml", "- !a 1\n- !b 1\n- !a 1\n- !a 1\n- !a 1\n", "{\"items\": {\"type\": \"string\"}}")?
+    assert a.undecided.len() == 2 && a.undecided[0].ends_with(" This is so for other values too.") && !a.undecided[1].ends_with("other values too.")
+    let a = checked("/a.yaml", std.text.join(["- !t$i 1" for i in 0..30], "\n"), "{\"items\": {\"type\": \"string\"}}")?
+    assert a.undecided.len() == 21 && a.undecided[20] == "Other reasons are not listed."
+    // Long sentences take the place of several
+    let long = "v".repeat(70)
+    let item = "{\"items\": {\"enum\": [${std.text.join(["\"$long$i\"" for i in 0..10], ", ")}]}}"
+    let schema = "{\"prefixItems\": [${std.text.join([item.clone() for _ in 0..20], ", ")}]}"
+    let a = checked("/a.json", "[${std.text.join(["[1]" for _ in 0..20], ", ")}]", schema)?
+    assert a.faults.len() == 4 && a.faults[3] == "17 more faults are not listed."
+}
+
+/// An object with so many names, without the brackets
+priv fn names(n: u64) -> str { std.text.join(["\"k$i\": 1" for i in 0..n], ", ") }
+
+test "one kind of fault does not hide the others" {
+    let schema = "{\"properties\": {\"n\": {\"type\": \"integer\"}, \"l\": {\"items\": {\"type\": \"string\"}}}, \"additionalProperties\": false}"
+    let list = std.text.join(["$i" for i in 0..50], ", ")
+    let a = checked("/a.json", "{${names(100)}, \"n\": \"x\", \"l\": [$list]}", schema)?
+    assert a.faults.len() == 6 && a.faults[0].starts_with("The file has \"k0\", \"k1\", ") && a.faults[0].ends_with(", \"k98\", and \"k99\", which the schema does not allow: it takes only \"n\" and \"l\".")
+    assert a.faults[1] == "Line 1: .n is \"x\", and the schema takes a whole number."
+    assert a.faults[2] == "Line 1: .l[0] is 0, and the schema takes a string." && a.faults[5] == "47 more faults of the same kinds are not listed."
+    // More names than are kept
+    let a = checked("/a.json", "{${names(300)}, \"n\": \"x\"}", schema)?
+    assert a.faults[1..].to_vec() == ["Line 1: .n is \"x\", and the schema takes a whole number.", "100 more faults are not listed."]
+    // More sentences than are listed
+    let a = checked("/a.jsonl", "${std.text.join(["{\"k$i\": 1}" for i in 0..30], "\n")}\n{\"n\": \"x\"}", schema)?
+    assert a.faults.len() == 21 && a.faults[19] == "Line 31: .n is \"x\", and the schema takes a whole number." && a.faults[20] == "11 more faults are not listed."
+    // A new name beside old ones is told alone
+    let a = checked("/a.json", "{${names(101)}}", schema, Ask { file: "", before: .Some("{${names(100)}}") })?
+    assert a.faults == ["Line 1: .k100 is not allowed by the schema, which takes only \"n\" and \"l\"."]
+    assert a.summary == "Not listed, because the older version has the same: 100 faults."
+}
+
+/// So many keys that are there twice, and lines that only TOML 1.1 allows
+priv fn twice(n: u64) -> str { "{${std.text.join(["\"k$i\": {\"a\": 1, \"a\": 2}" for i in 0..n], ",\n")}}" }
+priv fn commas(n: u64) -> str { std.text.join(["k$i = {a = 1,}\n" for i in 0..n], "") }
+
+test "something odd has another name if it is something else, and not if only its line is another" {
+    for (name, one, other, same) in [
+        ("/a.json", twice(7), "\n\n${twice(7)}", true), ("/a.json", twice(7), twice(8), false),
+        ("/a.toml", commas(12), "\n\n${commas(12)}", true), ("/a.toml", commas(12), commas(13), false),
+        ("/a.yaml", "{{ a }}: 1\n", "b: 1\n{{ c }}: 1\n", true),
+        // What stands there can change, and an item of a list can move
+        ("/a.toml", "[a]\n\"\\e\" = [{at = 07:32, s = \"\\e\"}]\n", "a.\"\\x1b\" = [1, {s = \"b\\x41\", at = 08:45:00, at2 = 1}]\n", false),
+        ("/a.toml", "[a]\n\"\\e\" = [{at = 07:32, s = \"\\e\"}]\n", "a.\"\\x1b\" = [1, {s = \"b\\x41\", at = 08:45}]\n", true),
+        ("/a.toml", "[[a]]\nat = 07:32\n", "[[a]]\n[[a]]\nat = 08:45\n", true), ("/a.toml", "a = 07:32\n", "b = 07:32\n", false), ("/a.toml", "a = [07:32]\n", "a = [07:32, 07:32]\n", false),
+        ("/a.toml", "a = {\nx = 1}\n", "a = {\nx = 2,\ny = 3}\n", true), ("/a.toml", "a = {\nx = 1}\n", "a = {\nx = 1,}\n", false),
+        ("/a.yaml", "k: [1,\n2]\n", "j: 1\nk: [1,\n  4, 5,\n3]\n", true), ("/a.yaml", "k: {a: 1,\nb: 2}\n", "k: {a: 1,\nc: [3]}\n", true),
+        ("/a.yaml", "k: [1,\n2]\n", "j: [1,\n2]\n", false), ("/a.yaml", "k: [1,\n2]\n", "k: [1,\n2,\n3]\n", false), ("/a.yaml", "- k: [1,\n2]\n", "- 1\n- k: [1,\n3]\n", true),
+    ] {
+        let (a, b) = (checked(name, one, "")?, checked(name, other, "")?)
+        assert (a.odd.len() == b.odd.len() && a.odd.keys().all({ (id: str) -> bool => a.odd.lookup(id) == b.odd.lookup(id) })) == same
+        assert a.note_ids.len() == a.notes.len() && a.notes.len() > 0
+        for about in b.note_ids { assert !about.is_empty(); for id in about { assert b.odd.contains(id) } }
+    }
+}
+
+test "the fingerprint and the count of what is odd are about all of the file, whatever the older version has" {
+    let twice = "{\"n\": 1, \"n\": 2}"
+    for (name, old, text) in [
+        ("/a.json", "{\"tags\": [\"c\", \"a\"]}", "{\"tags\": [\"c\", \"c\"]}"), ("/a.jsonl", "x\n", "x\nx\n"), ("/a.yaml", "- {n: 1, n: 2}\n", "- {n: 1, n: 2}\n- {n: 1, n: 2}\n"),
+        ("/a.json", "[$twice]", "[$twice, $twice]"), ("/a.json", "[1] // why", "[1,] // why"), ("/a.toml", "a = [07:32]\n", "a = [07:32,\n07:32]\n"), ("/a.json", "{}\n{}\n", "{}\n{}\n{}\n"),
+    ] {
+        let said = [[a.fingerprint.clone(), std.json.encode(a.odd)] for a in [checked(name, old, PERSON)?, checked(name, text, PERSON)?, since(name, old, text)?]]
+        assert said[0] != said[1] && said[1] == said[2]
+    }
+}
+
+test "the fingerprint is the same for the same faults, and another for others" {
+    let first = checked("/a.json", "{\"name\": 1, \"tags\": [\"a\", \"c\"]}", PERSON)?.fingerprint
+    for (text, same) in [
+        ("{\n\n\"tags\": [\"c\", \"b\"],\n\"name\": 1}", true), ("{\"name\": 1, \"age\": 2, \"tags\": [\"c\"]}", true),
+        ("{\"name\": 2, \"tags\": [\"c\"]}", false), ("{\"name\": 1, \"tags\": [\"c\", \"c\"]}", false), ("{\"name\": 1, \"tags\": [\"d\"]}", false), ("{\"name\": 1, \"tags\": [\"c\"]} // why", true), ("{\"name\": 1}", false),
+    ] { assert (checked("/a.json", text, PERSON)?.fingerprint == first) == same }
+    for (name, one, other, same) in [
+        ("/a.jsonl", "x\n{}\n", "{}\n\nx\n", true), ("/a.jsonl", "x\n{}\n", "y\n{}\n", false),
+        ("/a.json", "{\"a\":\n1 2}", "\n\n{\"a\":\n1 2}", true), ("/a.json", "{\"a\":\n1 2}", "{\"a\":\n1 3}", false),
+        ("/a.yaml", "name: !a x\n", "\n\nname: !a y\n", true), ("/a.yaml", "name: !a x\n", "name: !b x\n", false),
+    ] {
+        let a = checked(name, one, PERSON)?
+        assert (a.fingerprint == checked(name, other, PERSON)?.fingerprint) == same
+    }
+}
+
+test "the lists share the room for their sentences, and each sentence is whole" {
+    let long = "v".repeat(70)
+    let schema = "{\"additionalProperties\": {\"items\": {\"enum\": [${std.text.join(["\"$long$i\"" for i in 0..10], ", ")}]}}}"
+    let many = std.text.join(["a$i: [1]" for i in 0..20], "\n")
+    let tags = std.text.join(["b$i: [!t$i 1]" for i in 0..30], "\n")
+    let a = checked("/a.yaml", "$many\n$tags\n", schema)?
+    let size: u64 = 0
+    for text in a.faults { size += text.len() }
+    for text in a.undecided { size += text.len() }
+    assert size > 2_000 && size < 3_100
+    assert a.faults.len() == 4 && a.faults[2].starts_with("Line 3: .a2[0] is 1, and the schema takes ") && a.faults[2].ends_with(".") && a.faults[3] == "17 more faults of the same kinds are not listed."
+    assert a.undecided.len() > 2 && a.undecided[0] == "Line 21: .b0[0] was not fully checked: it has the tag !t0, and only the program that reads the file knows what that makes of it." && a.undecided[a.undecided.len() - 1] == "Other reasons are not listed."
+}

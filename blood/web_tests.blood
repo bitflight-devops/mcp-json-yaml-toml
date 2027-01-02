@@ -139,6 +139,17 @@ test "an answer that is not whole in time comes later" {
     }
 }
 
+test "an answer that came in time is there for a caller that comes late" {
+    provide { std.sys.Host } {
+        provide { Web.Helper(python("a, b = next(addresses), next(addresses); write(b'2 200 %s\\n{}10000 200 %s\\n' % (a, b) + bytes(10_000)); next(addresses)")) } {
+            Web.ask(["http://h/a", "http://h/b"])
+            assert Web.next(after(30_000)).is_some()
+            let .Some(late) = Web.next(after(-1_000)) else { assert false; return }
+            assert late.address == "http://h/b" && late.body is .Ok(body) && body.len() == 10_000
+        }
+    }
+}
+
 test "a program that writes without end holds nobody longer than asked" {
     provide { std.sys.Host } {
         provide { Web.Helper(python("end = time.monotonic() + 10\nwhile time.monotonic() < end: write(bytes(100_000))")) } {

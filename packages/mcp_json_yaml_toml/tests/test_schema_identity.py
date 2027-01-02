@@ -9,13 +9,13 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
 from mcp_json_yaml_toml.runtime import schema_manager
 from mcp_json_yaml_toml.schemas import SchemaManager, loading
 from mcp_json_yaml_toml.schemas.manager import download_path
 from mcp_json_yaml_toml.schemas.models import UnusableSchemaError
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.services.get_operations import get_schema
+from mcp_json_yaml_toml.tests.search import find_schemas
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -32,7 +32,6 @@ EXTENSION = ".vscode/extensions/acme.tool-1.0.0"
 def home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> Path:
-    monkeypatch.setenv("YQ_BINARY_PATH", str(get_yq_binary_path()))
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.delenv("MCP_SCHEMA_CACHE_DIRS", raising=False)
     mocker.patch(
@@ -338,7 +337,7 @@ def test_schema_when_only_a_part_is_named_then_the_whole_is_not_used(
     url = schema.as_uri() if place == "file" else place
     config = save(home / "a.json", {"$schema": f"{url}#/$defs/port"})
     manager = SchemaManager()
-    [found] = manager.find_schemas(config).schemas
+    [found] = find_schemas(manager, config).schemas
 
     with pytest.raises(UnusableSchemaError, match="names a part of a schema"):
         manager.get_schema_path(found)
@@ -362,7 +361,7 @@ def test_schema_when_a_file_url_has_a_plain_hash_in_the_name_then_uses_the_file(
     schema = save(home / "c#.json", LOCAL)
     config = save(home / "a.json", {"$schema": f"file://{schema}{end}"})
     manager = SchemaManager()
-    [found] = manager.find_schemas(config).schemas
+    [found] = find_schemas(manager, config).schemas
 
     assert manager.get_schema_path(found) == schema
 
@@ -389,7 +388,7 @@ def test_schema_when_there_is_no_file_at_the_path_then_says_so(home: Path) -> No
     config = save(home / "a.json", {"$schema": "./tool.json"})
 
     manager = SchemaManager()
-    [schema] = manager.find_schemas(config).schemas
+    [schema] = find_schemas(manager, config).schemas
 
     with pytest.raises(UnusableSchemaError, match="there is no such file"):
         manager.get_schema_path(schema)

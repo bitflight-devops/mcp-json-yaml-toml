@@ -1,0 +1,1514 @@
+# The required tests of github.com/json-schema-org/JSON-Schema-Test-Suite at b66285956f2f5aa6115e2a320061a6151672c0c6.
+# scripts/update_json_schema_tests.py writes this file.
+# additionalProperties.json: additionalProperties being false does not allow other properties
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{},"bar":{}},"patternProperties":{"^v":{}},"additionalProperties":false}
+fits {"foo":1}
+breaks {"foo":1,"bar":2,"quux":"boom"}
+fits [1,2,3]
+fits "foobarbaz"
+fits 12
+fits {"foo":1,"vroom":2}
+# additionalProperties.json: non-ASCII pattern with additionalProperties
+schema {"$schema":"http://json-schema.org/draft-06/schema#","patternProperties":{"^\u00e1":{}},"additionalProperties":false}
+fits {"\u00e1rm\u00e1nyos":2}
+breaks {"\u00e9lm\u00e9ny":2}
+# additionalProperties.json: additionalProperties with schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{},"bar":{}},"additionalProperties":{"type":"boolean"}}
+fits {"foo":1}
+fits {"foo":1,"bar":2,"quux":true}
+breaks {"foo":1,"bar":2,"quux":12}
+# additionalProperties.json: additionalProperties can exist by itself
+schema {"$schema":"http://json-schema.org/draft-06/schema#","additionalProperties":{"type":"boolean"}}
+fits {"foo":true}
+breaks {"foo":1}
+# additionalProperties.json: additionalProperties are allowed by default
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{},"bar":{}}}
+fits {"foo":1,"bar":2,"quux":true}
+# additionalProperties.json: additionalProperties does not look in applicators
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"properties":{"foo":{}}}],"additionalProperties":{"type":"boolean"}}
+breaks {"foo":1,"bar":true}
+# additionalProperties.json: additionalProperties with null valued instance properties
+schema {"$schema":"http://json-schema.org/draft-06/schema#","additionalProperties":{"type":"null"}}
+fits {"foo":null}
+# additionalProperties.json: additionalProperties with propertyNames
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":{"maxLength":5},"additionalProperties":{"type":"number"}}
+fits {"apple":4}
+breaks {"fig":2,"pear":"available"}
+# additionalProperties.json: empty string property name declared in properties
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"":{}},"additionalProperties":false}
+fits {"":1}
+# additionalProperties.json: empty string property name as an additional property
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{}},"additionalProperties":{"type":"integer"}}
+fits {"foo":"bar","":1}
+breaks {"foo":"bar","":"baz"}
+# allOf.json: allOf
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"properties":{"bar":{"type":"integer"}},"required":["bar"]},{"properties":{"foo":{"type":"string"}},"required":["foo"]}]}
+fits {"foo":"baz","bar":2}
+breaks {"foo":"baz"}
+breaks {"bar":2}
+breaks {"foo":"baz","bar":"quux"}
+# allOf.json: allOf with base schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"bar":{"type":"integer"}},"required":["bar"],"allOf":[{"properties":{"foo":{"type":"string"}},"required":["foo"]},{"properties":{"baz":{"type":"null"}},"required":["baz"]}]}
+fits {"foo":"quux","bar":2,"baz":null}
+breaks {"foo":"quux","baz":null}
+breaks {"bar":2,"baz":null}
+breaks {"foo":"quux","bar":2}
+breaks {"bar":2}
+# allOf.json: allOf simple types
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"maximum":30},{"minimum":20}]}
+fits 25
+breaks 35
+# allOf.json: allOf with boolean schemas, all true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[true,true]}
+fits "foo"
+# allOf.json: allOf with boolean schemas, some false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[true,false]}
+breaks "foo"
+# allOf.json: allOf with boolean schemas, all false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[false,false]}
+breaks "foo"
+# allOf.json: allOf with one empty schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{}]}
+fits 1
+# allOf.json: allOf with two empty schemas
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{},{}]}
+fits 1
+# allOf.json: allOf with the first empty schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{},{"type":"number"}]}
+fits 1
+breaks "foo"
+# allOf.json: allOf with the last empty schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"type":"number"},{}]}
+fits 1
+breaks "foo"
+# allOf.json: nested allOf, to check validation semantics
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"allOf":[{"type":"null"}]}]}
+fits null
+breaks 123
+# allOf.json: allOf combined with anyOf, oneOf
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"multipleOf":2}],"anyOf":[{"multipleOf":3}],"oneOf":[{"multipleOf":5}]}
+breaks 1
+breaks 5
+breaks 3
+breaks 15
+breaks 2
+breaks 10
+breaks 6
+fits 30
+# anchor-legacy.json: Location-independent identifier
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"$ref":"#foo"}],"definitions":{"A":{"$id":"#foo","type":"integer"}}}
+fits 1
+breaks "a"
+# anchor-legacy.json: Location-independent identifier with base URI change in subschema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://localhost:1234/root","allOf":[{"$ref":"http://localhost:1234/nested.json#foo"}],"definitions":{"A":{"$id":"nested.json","definitions":{"B":{"$id":"#foo","type":"integer"}}}}}
+fits 1
+breaks "a"
+# anchor-legacy.json: Reference an anchor with a non-relative URI
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"https://example.com/schema-with-anchor","allOf":[{"$ref":"https://example.com/schema-with-anchor#foo"}],"definitions":{"A":{"$id":"#foo","type":"integer"}}}
+fits 1
+breaks "a"
+# anchor-legacy.json: URN base URI with URN and anchor ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"urn:uuid:deadbeef-1234-ff00-00ff-4321feebdaed","properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-ff00-00ff-4321feebdaed#something"}},"definitions":{"bar":{"$id":"#something","type":"string"}}}
+fits {"foo":"bar"}
+breaks {"foo":12}
+# anchor-legacy.json: anchor within remote ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/locationIndependentIdentifier.json#foo"}
+other http://localhost:1234/locationIndependentIdentifier.json {"definitions":{"refToInteger":{"$ref":"#foo"},"A":{"$id":"#foo","type":"integer"}}}
+fits 1
+breaks "a"
+# anchor-legacy.json: Location-independent identifier in remote ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/locationIndependentIdentifier.json#/definitions/refToInteger"}
+other http://localhost:1234/locationIndependentIdentifier.json {"definitions":{"refToInteger":{"$ref":"#foo"},"A":{"$id":"#foo","type":"integer"}}}
+fits 1
+breaks "foo"
+# anchor-legacy.json: $ref to $ref finds detached $anchor
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/detached-ref.json#/definitions/foo"}
+other http://localhost:1234/detached-ref.json {"definitions":{"foo":{"$ref":"#detached"},"detached":{"$id":"#detached","type":"integer"}}}
+fits 1
+breaks "a"
+# anyOf.json: anyOf
+schema {"$schema":"http://json-schema.org/draft-06/schema#","anyOf":[{"type":"integer"},{"minimum":2}]}
+fits 1
+fits 2.5
+fits 3
+breaks 1.5
+# anyOf.json: anyOf with base schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"string","anyOf":[{"maxLength":2},{"minLength":4}]}
+breaks 3
+fits "foobar"
+breaks "foo"
+# anyOf.json: anyOf with boolean schemas, all true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","anyOf":[true,true]}
+fits "foo"
+# anyOf.json: anyOf with boolean schemas, some true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","anyOf":[true,false]}
+fits "foo"
+# anyOf.json: anyOf with boolean schemas, all false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","anyOf":[false,false]}
+breaks "foo"
+# anyOf.json: anyOf complex types
+schema {"$schema":"http://json-schema.org/draft-06/schema#","anyOf":[{"properties":{"bar":{"type":"integer"}},"required":["bar"]},{"properties":{"foo":{"type":"string"}},"required":["foo"]}]}
+fits {"bar":2}
+fits {"foo":"baz"}
+fits {"foo":"baz","bar":2}
+breaks {"foo":2,"bar":"quux"}
+# anyOf.json: anyOf with one empty schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","anyOf":[{"type":"number"},{}]}
+fits "foo"
+fits 123
+# anyOf.json: nested anyOf, to check validation semantics
+schema {"$schema":"http://json-schema.org/draft-06/schema#","anyOf":[{"anyOf":[{"type":"null"}]}]}
+fits null
+breaks 123
+# boolean_schema.json: boolean schema 'true'
+schema true
+fits 1
+fits "foo"
+fits true
+fits false
+fits null
+fits {"foo":"bar"}
+fits {}
+fits ["foo"]
+fits []
+# boolean_schema.json: boolean schema 'false'
+schema false
+breaks 1
+breaks "foo"
+breaks true
+breaks false
+breaks null
+breaks {"foo":"bar"}
+breaks {}
+breaks ["foo"]
+breaks []
+# const.json: const validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":2}
+fits 2
+breaks 5
+breaks "a"
+# const.json: const with object
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":{"foo":"bar","baz":"bax"}}
+fits {"foo":"bar","baz":"bax"}
+fits {"baz":"bax","foo":"bar"}
+breaks {"foo":"bar"}
+breaks [1,2]
+# const.json: const with array
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":[{"foo":"bar"}]}
+fits [{"foo":"bar"}]
+breaks [2]
+breaks [1,2,3]
+# const.json: const with null
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":null}
+fits null
+breaks 0
+# const.json: const with false does not match 0
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":false}
+fits false
+breaks 0
+breaks 0.0
+# const.json: const with true does not match 1
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":true}
+fits true
+breaks 1
+breaks 1.0
+# const.json: const with [false] does not match [0]
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":[false]}
+fits [false]
+breaks [0]
+breaks [0.0]
+# const.json: const with [true] does not match [1]
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":[true]}
+fits [true]
+breaks [1]
+breaks [1.0]
+# const.json: const with {"a": false} does not match {"a": 0}
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":{"a":false}}
+fits {"a":false}
+breaks {"a":0}
+breaks {"a":0.0}
+# const.json: const with {"a": true} does not match {"a": 1}
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":{"a":true}}
+fits {"a":true}
+breaks {"a":1}
+breaks {"a":1.0}
+# const.json: const with 0 does not match other zero-like types
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":0}
+breaks false
+fits 0
+fits 0.0
+fits 0
+fits -0.0
+breaks {}
+breaks []
+breaks ""
+# const.json: const with 1 does not match true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":1}
+breaks true
+fits 1
+fits 1.0
+# const.json: const with -2.0 matches integer and float types
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":-2.0}
+fits -2
+breaks 2
+fits -2.0
+breaks 2.0
+breaks -2.00001
+# const.json: float and integers are equal up to 64-bit representation limits
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":9007199254740992}
+fits 9007199254740992
+breaks 9007199254740991
+fits 9007199254740992.0
+breaks 9007199254740991.0
+# const.json: nul characters in strings
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":"hello\u0000there"}
+fits "hello\u0000there"
+breaks "hellothere"
+# const.json: characters with the same visual representation but different codepoint
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":"\u03bc","$comment":"U+03BC"}
+fits "\u03bc"
+breaks "\u00b5"
+# const.json: characters with the same visual representation, but different number of codepoints
+schema {"$schema":"http://json-schema.org/draft-06/schema#","const":"\u00e4","$comment":"U+00E4"}
+fits "\u00e4"
+breaks "a\u0308"
+# contains.json: contains keyword validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","contains":{"minimum":5}}
+fits [3,4,5]
+fits [3,4,6]
+fits [3,4,5,6]
+breaks [2,3,4]
+breaks []
+fits {}
+fits 42
+# contains.json: contains keyword with const keyword
+schema {"$schema":"http://json-schema.org/draft-06/schema#","contains":{"const":5}}
+fits [3,4,5]
+fits [3,4,5,5]
+breaks [1,2,3,4]
+# contains.json: contains keyword with boolean schema true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","contains":true}
+fits ["foo"]
+breaks []
+# contains.json: contains keyword with boolean schema false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","contains":false}
+breaks ["foo"]
+breaks []
+fits "contains does not apply to strings"
+fits {}
+fits 42
+fits false
+fits null
+# contains.json: items + contains
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":{"multipleOf":2},"contains":{"multipleOf":3}}
+breaks [2,4,8]
+breaks [3,6,9]
+fits [6,12]
+breaks [1,5]
+# contains.json: items array + contains
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[true,{"type":"number"}],"contains":{"const":"admin"}}
+breaks []
+breaks ["user"]
+fits ["admin"]
+breaks ["user",1,"guest"]
+fits ["user",1,"admin"]
+# contains.json: contains evaluates nested arrays independently
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":{"contains":{"type":"number"}}}
+breaks [[1],[]]
+fits [[1],[2]]
+breaks [[1],["x"]]
+# contains.json: contains with null instance elements
+schema {"$schema":"http://json-schema.org/draft-06/schema#","contains":{"type":"null"}}
+fits [null]
+# default.json: invalid type for default
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{"type":"integer","default":[]}}}
+fits {"foo":13}
+fits {}
+# default.json: invalid string value for default
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"bar":{"type":"string","minLength":4,"default":"bad"}}}
+fits {"bar":"good"}
+fits {}
+# default.json: the default keyword does not do anything if the property is missing
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"object","properties":{"alpha":{"type":"number","maximum":3,"default":5}}}
+fits {"alpha":1}
+breaks {"alpha":5}
+fits {}
+# dependentRequired.json: single dependency (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"bar":["foo"]}}
+fits {}
+fits {"foo":1}
+fits {"foo":1,"bar":2}
+breaks {"bar":2}
+breaks {"bar":null}
+fits {"bar":2,"foo":null}
+fits ["bar"]
+fits "foobar"
+fits 12
+# dependentRequired.json: empty dependents (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"bar":[]}}
+fits {}
+fits {"bar":2}
+fits 1
+# dependentRequired.json: multiple dependents required (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"quux":["foo","bar"]}}
+fits {}
+fits {"foo":1,"bar":2}
+fits {"foo":1,"bar":2,"quux":3}
+breaks {"foo":1,"quux":2}
+breaks {"bar":1,"quux":2}
+breaks {"quux":1}
+# dependentRequired.json: dependencies with escaped characters (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"foo\nbar":["foo\rbar"],"foo\"bar":["foo'bar"]}}
+fits {"foo\nbar":1,"foo\rbar":2}
+fits {"foo'bar":1,"foo\"bar":2}
+breaks {"foo\nbar":1,"foo":2}
+breaks {"foo\"bar":2}
+# dependentRequired.json: every member of dependencies is checked
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"foo":["bar"],"baz":["qux"]}}
+fits {"foo":1,"bar":2,"baz":3,"qux":4}
+breaks {"foo":1,"bar":2,"baz":3}
+# dependentRequired.json: dependencies with an empty string property name (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"":["foo"],"bar":[""]}}
+fits {"":1,"foo":2}
+breaks {"":1}
+fits {"bar":1,"":2,"foo":3}
+breaks {"bar":1}
+# dependentSchemas.json: single dependency (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"bar":{"properties":{"foo":{"type":"integer"},"bar":{"type":"integer"}}}}}
+fits {"foo":1,"bar":2}
+fits {"foo":"quux"}
+breaks {"foo":"quux","bar":2}
+breaks {"foo":2,"bar":"quux"}
+breaks {"foo":"quux","bar":"quux"}
+# dependentSchemas.json: boolean subschemas (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"foo":true,"bar":false}}
+fits {"foo":1}
+breaks {"bar":2}
+breaks {"foo":1,"bar":2}
+fits {}
+# dependentSchemas.json: dependents with escaped characters (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"foo\nbar":["foo\rbar"],"foo\tbar":{"minProperties":4},"foo'bar":{"required":["foo\"bar"]},"foo\"bar":["foo'bar"]}}
+fits {"foo\nbar":1,"foo\rbar":2}
+fits {"foo\tbar":1,"a":2,"b":3,"c":4}
+fits {"foo'bar":1,"foo\"bar":2}
+breaks {"foo\nbar":1,"foo":2}
+breaks {"foo\tbar":1,"a":2}
+breaks {"foo'bar":1}
+breaks {"foo\"bar":2}
+# dependentSchemas.json: dependent subschema incompatible with root (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{}},"dependencies":{"foo":{"properties":{"bar":{}},"additionalProperties":false}}}
+breaks {"foo":1}
+fits {"bar":1}
+breaks {"foo":1,"bar":2}
+fits {"baz":1}
+# dependentSchemas.json: dependentSchemas with an empty string property name (dependencies)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","dependencies":{"":{"properties":{"foo":{"type":"integer"}}}}}
+fits {"":1,"foo":2}
+breaks {"":1,"foo":"bar"}
+# enum.json: simple enum validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[1,2,3]}
+fits 1
+breaks 4
+# enum.json: heterogeneous enum validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[6,"foo",[],true,{"foo":12}]}
+fits []
+breaks null
+breaks {"foo":false}
+fits {"foo":12}
+breaks {"foo":12,"boo":42}
+# enum.json: heterogeneous enum-with-null validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[6,null]}
+fits null
+fits 6
+breaks "test"
+# enum.json: enums in properties
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"object","properties":{"foo":{"enum":["foo"]},"bar":{"enum":["bar"]}},"required":["bar"]}
+fits {"foo":"foo","bar":"bar"}
+breaks {"foo":"foot","bar":"bar"}
+breaks {"foo":"foo","bar":"bart"}
+fits {"bar":"bar"}
+breaks {"foo":"foo"}
+breaks {}
+# enum.json: enum with escaped characters
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":["foo\nbar","foo\rbar"]}
+fits "foo\nbar"
+fits "foo\rbar"
+breaks "abc"
+# enum.json: enum with false does not match 0
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[false]}
+fits false
+breaks 0
+breaks 0.0
+# enum.json: enum with [false] does not match [0]
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[[false]]}
+fits [false]
+breaks [0]
+breaks [0.0]
+# enum.json: enum with true does not match 1
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[true]}
+fits true
+breaks 1
+breaks 1.0
+# enum.json: enum with [true] does not match [1]
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[[true]]}
+fits [true]
+breaks [1]
+breaks [1.0]
+# enum.json: enum with 0 does not match false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[0]}
+breaks false
+fits 0
+fits 0.0
+fits 0
+fits -0.0
+# enum.json: enum with [0] does not match [false]
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[[0]]}
+breaks [false]
+fits [0]
+fits [0.0]
+# enum.json: enum with 1 does not match true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[1]}
+breaks true
+fits 1
+fits 1.0
+# enum.json: enum with [1] does not match [true]
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":[[1]]}
+breaks [true]
+fits [1]
+fits [1.0]
+# enum.json: nul characters in strings
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":["hello\u0000there"]}
+fits "hello\u0000there"
+breaks "hellothere"
+# enum.json: characters with the same visual representation but different codepoint
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":["\u03bc"]}
+fits "\u03bc"
+breaks "\u00b5"
+# enum.json: characters with the same visual representation, but different number of codepoints
+schema {"$schema":"http://json-schema.org/draft-06/schema#","enum":["\u00e4"]}
+fits "\u00e4"
+breaks "a\u0308"
+# enum.json: enum alongside type
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"integer","enum":[1,2]}
+fits 1
+breaks 3
+# format-date-time.json: validation of non-string date-time values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"date-time"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-date-time.json: date-time annotation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"date-time"}
+fits "1990-02-31T15:59:60.123-08:00"
+# format-email.json: validation of non-string email values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"email"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-email.json: email format annotation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"email"}
+fits "2962"
+# format-hostname.json: validation of non-string hostname values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"hostname"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-hostname.json: hostname format annotation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"hostname"}
+fits "-a-host-name-that-starts-with--"
+# format-ipv4.json: validation of non-string IP addresses
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"ipv4"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-ipv4.json: ipv4 format annotation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"ipv4"}
+fits "127.0.0.0.1"
+# format-ipv6.json: validation of non-string ipv6 values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"ipv6"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-ipv6.json: ipv6 format
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"ipv6"}
+fits "12345::"
+# format-json-pointer.json: validation of non-string json-pointer values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"json-pointer"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-json-pointer.json: json-pointer format
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"json-pointer"}
+fits "/foo/bar~"
+# format-unknown.json: unknown format
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"unknown"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+fits "string"
+# format-uri-reference.json: validation of non-string uri-reference values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"uri-reference"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-uri-reference.json: uri-reference format annotation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"uri-reference"}
+fits "\\\\WINDOWS\\fileshare"
+# format-uri-template.json: validation of non-string uri-template values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"uri-template"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-uri-template.json: uri-template format annotation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"uri-template"}
+fits "http://example.com/dictionary/{term:1}/{term"
+# format-uri.json: validation of non-string uri values
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"uri"}
+fits 12
+fits 13.7
+fits {}
+fits []
+fits false
+fits null
+# format-uri.json: uri format annotation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","format":"uri"}
+fits "//foo.bar/?baz=qux#quux"
+# id-legacy.json: base URI change - change folder
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://localhost:1234/scope_change_defs1.json","type":"object","properties":{"list":{"$ref":"#/definitions/baz"}},"definitions":{"baz":{"$id":"baseUriChangeFolder/","type":"array","items":{"$ref":"folderInteger.json"}}}}
+other http://localhost:1234/baseUriChangeFolder/folderInteger.json {"type":"integer"}
+fits {"list":[1]}
+breaks {"list":["a"]}
+# id-legacy.json: base URI change - change folder in subschema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://localhost:1234/scope_change_defs2.json","type":"object","properties":{"list":{"$ref":"#/definitions/baz/definitions/bar"}},"definitions":{"baz":{"$id":"baseUriChangeFolderInSubschema/","definitions":{"bar":{"type":"array","items":{"$ref":"folderInteger.json"}}}}}}
+other http://localhost:1234/baseUriChangeFolderInSubschema/folderInteger.json {"type":"integer"}
+fits {"list":[1]}
+breaks {"list":["a"]}
+# id-legacy.json: $ref prevents a sibling $id from changing the base uri
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://localhost:1234/sibling_id/base/","definitions":{"foo":{"$id":"http://localhost:1234/sibling_id/foo.json","type":"string"},"base_foo":{"$comment":"this canonical uri is http://localhost:1234/sibling_id/base/foo.json","$id":"foo.json","type":"number"}},"allOf":[{"$comment":"$ref resolves to http://localhost:1234/sibling_id/base/foo.json, not http://localhost:1234/sibling_id/foo.json","$id":"http://localhost:1234/sibling_id/","$ref":"foo.json"}]}
+breaks "a"
+fits 1
+# id-legacy.json: refs with relative uris and defs
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/schema-relative-uri-defs1.json","properties":{"foo":{"$id":"schema-relative-uri-defs2.json","definitions":{"inner":{"properties":{"bar":{"type":"string"}}}},"allOf":[{"$ref":"#/definitions/inner"}]}},"allOf":[{"$ref":"schema-relative-uri-defs2.json"}]}
+breaks {"foo":{"bar":1},"bar":"a"}
+breaks {"foo":{"bar":"a"},"bar":1}
+fits {"foo":{"bar":"a"},"bar":"a"}
+# id-legacy.json: relative refs with absolute uris and defs
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/schema-refs-absolute-uris-defs1.json","properties":{"foo":{"$id":"http://example.com/schema-refs-absolute-uris-defs2.json","definitions":{"inner":{"properties":{"bar":{"type":"string"}}}},"allOf":[{"$ref":"#/definitions/inner"}]}},"allOf":[{"$ref":"schema-refs-absolute-uris-defs2.json"}]}
+breaks {"foo":{"bar":1},"bar":"a"}
+breaks {"foo":{"bar":"a"},"bar":1}
+fits {"foo":{"bar":"a"},"bar":"a"}
+# id-legacy.json: $id must be resolved against nearest parent, not just immediate parent
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/a.json","definitions":{"x":{"$id":"http://example.com/b/c.json","not":{"definitions":{"y":{"$id":"d.json","type":"number"}}}}},"allOf":[{"$ref":"http://example.com/b/d.json"}]}
+fits 1
+breaks "a"
+# id-legacy.json: simple URN base URI with JSON pointer
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$comment":"URIs do not have to have HTTP(s) schemes","$id":"urn:uuid:deadbeef-1234-00ff-ff00-4321feebdaed","properties":{"foo":{"$ref":"#/definitions/bar"}},"definitions":{"bar":{"type":"string"}}}
+fits {"foo":"bar"}
+breaks {"foo":12}
+# id-legacy.json: URN base URI with NSS
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$comment":"RFC 8141 \u00a72.2","$id":"urn:example:1/406/47452/2","properties":{"foo":{"$ref":"#/definitions/bar"}},"definitions":{"bar":{"type":"string"}}}
+fits {"foo":"bar"}
+breaks {"foo":12}
+# id-legacy.json: URN base URI with r-component
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$comment":"RFC 8141 \u00a72.3.1","$id":"urn:example:foo-bar-baz-qux?+CCResolve:cc=uk","properties":{"foo":{"$ref":"#/definitions/bar"}},"definitions":{"bar":{"type":"string"}}}
+fits {"foo":"bar"}
+breaks {"foo":12}
+# id-legacy.json: URN base URI with q-component
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$comment":"RFC 8141 \u00a72.3.2","$id":"urn:example:weather?=op=map&lat=39.56&lon=-104.85&datetime=1969-07-21T02:56:15Z","properties":{"foo":{"$ref":"#/definitions/bar"}},"definitions":{"bar":{"type":"string"}}}
+fits {"foo":"bar"}
+breaks {"foo":12}
+# id-legacy.json: URN base URI with URN and JSON pointer ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"urn:uuid:deadbeef-1234-0000-0000-4321feebdaed","properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-0000-0000-4321feebdaed#/definitions/bar"}},"definitions":{"bar":{"type":"string"}}}
+fits {"foo":"bar"}
+breaks {"foo":12}
+# id-legacy.json: ref with absolute-path-reference
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/ref/absref.json","definitions":{"a":{"$id":"http://example.com/ref/absref/foobar.json","type":"number"},"b":{"$id":"http://example.com/absref/foobar.json","type":"string"}},"allOf":[{"$ref":"/absref/foobar.json"}]}
+fits "foo"
+breaks 12
+# id-legacy.json: $id with file URI still resolves pointers - *nix
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"file:///folder/file.json","definitions":{"foo":{"type":"number"}},"allOf":[{"$ref":"#/definitions/foo"}]}
+fits 1
+breaks "a"
+# id-legacy.json: $id with file URI still resolves pointers - windows
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"file:///c:/folder/file.json","definitions":{"foo":{"type":"number"}},"allOf":[{"$ref":"#/definitions/foo"}]}
+fits 1
+breaks "a"
+# id-legacy.json: URN ref with nested pointer ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"$ref":"urn:uuid:deadbeef-4321-ffff-ffff-1234feebdaed"}],"definitions":{"foo":{"$id":"urn:uuid:deadbeef-4321-ffff-ffff-1234feebdaed","definitions":{"bar":{"type":"string"}},"allOf":[{"$ref":"#/definitions/bar"}]}}}
+fits "bar"
+breaks 12
+# id-legacy.json: remote HTTP ref with different $id
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/different-id-ref-string.json"}
+other http://localhost:1234/different-id-ref-string.json {"$id":"http://localhost:1234/real-id-ref-string.json","definitions":{"bar":{"type":"string"}},"allOf":[{"$ref":"#/definitions/bar"}]}
+breaks 1
+fits "foo"
+# id-legacy.json: remote HTTP ref with different URN $id
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/urn-ref-string.json"}
+other http://localhost:1234/urn-ref-string.json {"$id":"urn:uuid:feebdaed-ffff-0000-2020-1200deadbeef","definitions":{"bar":{"type":"string"}},"allOf":[{"$ref":"#/definitions/bar"}]}
+breaks 1
+fits "foo"
+# id-legacy.json: remote HTTP ref with nested absolute ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/nested-absolute-ref-to-string.json"}
+other http://localhost:1234/nested-absolute-ref-to-string.json {"definitions":{"bar":{"$id":"http://localhost:1234/the-nested-id.json","type":"string"}},"allOf":[{"$ref":"http://localhost:1234/the-nested-id.json"}]}
+breaks 1
+fits "foo"
+# id-legacy.json: $ref with a parent directory segment
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/a/b/c.json","allOf":[{"$ref":"../d.json"}],"definitions":{"target":{"$id":"http://example.com/a/d.json","type":"string"}}}
+fits "foo"
+breaks 1
+# id-legacy.json: $ref with two parent directory segments
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/a/b/c.json","allOf":[{"$ref":"../../d.json"}],"definitions":{"target":{"$id":"http://example.com/d.json","type":"string"}}}
+fits "foo"
+breaks 1
+# id-legacy.json: $ref ending in a parent directory segment
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/a/b/c.json","allOf":[{"$ref":"x/.."}],"definitions":{"target":{"$id":"http://example.com/a/b/","type":"string"}}}
+fits "foo"
+breaks 1
+# id-legacy.json: $ref ending in a current directory segment
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/a.json","allOf":[{"$ref":"x/."}],"definitions":{"target":{"$id":"http://example.com/x/","type":"string"}}}
+fits "foo"
+breaks 1
+# id-legacy.json: $ref with only a query
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/a.json?x","allOf":[{"$ref":"?y"}],"definitions":{"target":{"$id":"http://example.com/a.json?y","type":"string"}}}
+fits "foo"
+breaks 1
+# id-legacy.json: $ref with a network-path reference
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com/a.json","allOf":[{"$ref":"//other.example.com/b.json"}],"definitions":{"target":{"$id":"http://other.example.com/b.json","type":"string"}}}
+fits "foo"
+breaks 1
+# id-legacy.json: $ref against a base URI with an authority and an empty path
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://example.com","allOf":[{"$ref":"foo.json"}],"definitions":{"target":{"$id":"http://example.com/foo.json","type":"string"}}}
+fits "foo"
+breaks 1
+# id.json: base URI change
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://localhost:1234/","items":{"$id":"baseUriChange/","items":{"$ref":"folderInteger.json"}}}
+other http://localhost:1234/baseUriChange/folderInteger.json {"type":"integer"}
+fits [[1]]
+breaks [["a"]]
+# id.json: simple URN base URI with $ref via the URN
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$comment":"URIs do not have to have HTTP(s) schemes","$id":"urn:uuid:deadbeef-1234-ffff-ffff-4321feebdaed","minimum":30,"properties":{"foo":{"$ref":"urn:uuid:deadbeef-1234-ffff-ffff-4321feebdaed"}}}
+fits {"foo":37}
+breaks {"foo":12}
+# id.json: simple tag URI base URI with $ref via the tag URI
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$comment":"URIs do not have to have HTTP(s) schemes","$id":"tag:foo.example,2025:bar/baz","minimum":30,"properties":{"foo":{"$ref":"tag:foo.example,2025:bar/baz"}}}
+fits {"foo":37}
+breaks {"foo":12}
+# id.json: simple base URI using an arbitrary URI scheme with $ref to that URI
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$comment":"URIs do not have to have HTTP(s) schemes","$id":"foo:bar/baz","minimum":30,"properties":{"foo":{"$ref":"foo:bar/baz"}}}
+fits {"foo":37}
+breaks {"foo":12}
+# id.json: retrieved nested refs resolve relative to their URI not $id
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$id":"http://localhost:1234/some-id","properties":{"name":{"$ref":"nested/foo-ref-string.json"}}}
+other http://localhost:1234/nested/foo-ref-string.json {"type":"object","properties":{"foo":{"$ref":"string.json"}}}
+other http://localhost:1234/nested/string.json {"type":"string"}
+breaks {"name":{"foo":1}}
+fits {"name":{"foo":"a"}}
+# infinite-loop-detection-legacy.json: evaluating the same schema location against the same data location twice is not a sign of an infinite loop
+schema {"$schema":"http://json-schema.org/draft-06/schema#","definitions":{"int":{"type":"integer"}},"allOf":[{"properties":{"foo":{"$ref":"#/definitions/int"}}},{"additionalProperties":{"$ref":"#/definitions/int"}}]}
+fits {"foo":1}
+breaks {"foo":"a string"}
+# items.json: a schema given for items
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":{"type":"integer"}}
+fits [1,2,3]
+breaks [1,"x"]
+fits {"foo":"bar"}
+fits {"0":"invalid","length":1}
+# items.json: an array of schemas for items
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"integer"},{"type":"string"}]}
+fits [1,"foo"]
+breaks ["foo",1]
+fits [1]
+fits [1,"foo",true]
+fits []
+fits {"0":"invalid","1":"valid","length":2}
+# items.json: items with boolean schema (true)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":true}
+fits [1,"foo",true]
+fits []
+# items.json: items with boolean schema (false)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":false}
+breaks [1,"foo",true]
+fits []
+# items.json: items as array with boolean schemas
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[true,false]}
+fits [1]
+breaks [1,"foo"]
+fits []
+# items.json: items and subitems (7)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","definitions":{"item":{"type":"array","additionalItems":false,"items":[{"$ref":"#/definitions/sub-item"},{"$ref":"#/definitions/sub-item"}]},"sub-item":{"type":"object","properties":{"foo":{"type":"null"}}}},"type":"array","additionalItems":false,"items":[{"$ref":"#/definitions/item"},{"$ref":"#/definitions/item"},{"$ref":"#/definitions/item"}]}
+fits [[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]
+breaks [[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]
+breaks [[{"foo":null},{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]
+breaks [{"foo":null},[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]
+breaks [[{"foo":1},{"foo":null}],[{"foo":null},{"foo":null}],[{"foo":null},{"foo":null}]]
+fits [[{"foo":null}],[{"foo":null}]]
+# items.json: nested items
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"array","items":{"type":"number"}}}}}
+fits [[[[1]],[[2],[3]]],[[[4],[5],[6]]]]
+breaks [[[["1"]],[[2],[3]]],[[[4],[5],[6]]]]
+breaks [[[1],[2],[3]],[[4],[5],[6]]]
+# items.json: items with null instance elements
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":{"type":"null"}}
+fits [null]
+# items.json: array-form items with null instance elements
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"null"}]}
+fits [null]
+# items.json: when items is schema, additionalItems does nothing
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":{"type":"integer"},"additionalItems":{"type":"string"}}
+fits [1,2,3]
+breaks [1,"2","3"]
+# items.json: when items is schema, boolean additionalItems does nothing
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":{},"additionalItems":false}
+fits [1,2,3,4,5]
+# items.json: array of items with no additional items permitted
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{},{},{}],"additionalItems":false}
+fits []
+fits [1]
+fits [1,2]
+fits [1,2,3]
+breaks [1,2,3,4]
+# items.json: additionalItems as false without items
+schema {"$schema":"http://json-schema.org/draft-06/schema#","additionalItems":false}
+fits [1,2,3,4,5]
+fits {"foo":"bar"}
+# items.json: additional items are allowed by default (2019)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"integer"}]}
+fits [1,"foo",false]
+# items.json: additionalItems does not look in applicators, invalid case
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"items":[{"type":"integer"},{"type":"string"}]}],"items":[{"type":"integer"}],"additionalItems":{"type":"boolean"}}
+breaks [1,"hello"]
+# items.json: items validation adjusts the starting index for additionalItems
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"string"}],"additionalItems":{"type":"integer"}}
+fits ["x",2,3]
+breaks ["x","y"]
+# items.json: additionalItems with heterogeneous array
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{}],"additionalItems":false}
+breaks ["foo","bar",37]
+fits [null]
+# items.json: additionalItems with null instance elements
+schema {"$schema":"http://json-schema.org/draft-06/schema#","additionalItems":{"type":"null"}}
+fits [null]
+# maxItems.json: maxItems validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maxItems":2}
+fits [1]
+fits [1,2]
+breaks [1,2,3]
+fits "foobar"
+# maxItems.json: maxItems validation with a decimal
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maxItems":2.0}
+fits [1]
+breaks [1,2,3]
+# maxLength.json: maxLength validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maxLength":2}
+fits "f"
+fits "fo"
+breaks "foo"
+fits 100
+fits "\ud83d\udca9\ud83d\udca9"
+# maxLength.json: maxLength validation with a decimal
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maxLength":2.0}
+fits "f"
+breaks "foo"
+# maxProperties.json: maxProperties validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maxProperties":2}
+fits {"foo":1}
+fits {"foo":1,"bar":2}
+breaks {"foo":1,"bar":2,"baz":3}
+fits [1,2,3]
+fits "foobar"
+fits 12
+# maxProperties.json: maxProperties validation with a decimal
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maxProperties":2.0}
+fits {"foo":1}
+breaks {"foo":1,"bar":2,"baz":3}
+# maxProperties.json: maxProperties = 0 means the object is empty
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maxProperties":0}
+fits {}
+breaks {"foo":1}
+# maximum.json: maximum validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maximum":3.0}
+fits 2.6
+fits 3.0
+breaks 3.5
+fits "x"
+# maximum.json: maximum validation with unsigned integer
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maximum":300}
+fits 299.97
+fits 300
+fits 300.00
+breaks 300.5
+# maximum.json: exclusiveMaximum validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","exclusiveMaximum":3.0}
+fits 2.2
+breaks 3.0
+breaks 3.5
+fits "x"
+# maximum.json: exclusiveMaximum alongside a larger maximum
+schema {"$schema":"http://json-schema.org/draft-06/schema#","maximum":10,"exclusiveMaximum":5}
+fits 4
+breaks 7
+# minItems.json: minItems validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minItems":1}
+fits [1,2]
+fits [1]
+breaks []
+fits ""
+# minItems.json: minItems validation with a decimal
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minItems":1.0}
+fits [1,2]
+breaks []
+# minLength.json: minLength validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minLength":2}
+fits "foo"
+fits "fo"
+breaks "f"
+fits 1
+breaks "\ud83d\udca9"
+# minLength.json: minLength validation with a decimal
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minLength":2.0}
+fits "foo"
+breaks "f"
+# minProperties.json: minProperties validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minProperties":1}
+fits {"foo":1,"bar":2}
+fits {"foo":1}
+breaks {}
+fits []
+fits ""
+fits 12
+fits null
+fits true
+# minProperties.json: minProperties validation with a decimal
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minProperties":1.0}
+fits {"foo":1,"bar":2}
+breaks {}
+# minimum.json: minimum validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minimum":1.1}
+fits 2.6
+fits 1.1
+breaks 0.6
+fits "x"
+# minimum.json: minimum validation with signed integer
+schema {"$schema":"http://json-schema.org/draft-06/schema#","minimum":-2}
+fits -1
+fits 0
+fits -2
+fits -2.0
+breaks -2.0001
+breaks -3
+fits "x"
+# minimum.json: exclusiveMinimum validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","exclusiveMinimum":1.1}
+fits 1.2
+breaks 1.1
+breaks 0.6
+fits "x"
+# multipleOf.json: multipleOf int
+schema {"$schema":"http://json-schema.org/draft-06/schema#","multipleOf":2}
+fits 10
+breaks 7
+fits "foo"
+# multipleOf.json: multipleOf number
+schema {"$schema":"http://json-schema.org/draft-06/schema#","multipleOf":1.5}
+fits 0
+fits 4.5
+fits -4.5
+breaks 35
+# multipleOf.json: multipleOf small number
+schema {"$schema":"http://json-schema.org/draft-06/schema#","multipleOf":0.0001}
+fits 0.0075
+breaks 0.00751
+# multipleOf.json: multipleOf very small number
+schema {"$schema":"http://json-schema.org/draft-06/schema#","multipleOf":1e-8}
+fits 4e-8
+breaks 1.5e-8
+# multipleOf.json: multipleOf instance very close to a multiple
+schema {"$schema":"http://json-schema.org/draft-06/schema#","multipleOf":0.25}
+fits 8.75
+breaks 8.75000000000001
+# multipleOf.json: multipleOf when float division = inf
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"integer","multipleOf":0.123456789}
+breaks 1e308
+# multipleOf.json: small multiple of large integer
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"integer","multipleOf":1e-8}
+fits 12391239123
+# multipleOf.json: multipleOf instance much smaller than the divisor
+schema {"$schema":"http://json-schema.org/draft-06/schema#","multipleOf":1}
+breaks 1e-20
+# not.json: not
+schema {"$schema":"http://json-schema.org/draft-06/schema#","not":{"type":"integer"}}
+fits "foo"
+breaks 1
+# not.json: not multiple types
+schema {"$schema":"http://json-schema.org/draft-06/schema#","not":{"type":["integer","boolean"]}}
+fits "foo"
+breaks 1
+breaks true
+# not.json: not more complex schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","not":{"type":"object","properties":{"foo":{"type":"string"}}}}
+fits 1
+fits {"foo":1}
+breaks {"foo":"bar"}
+# not.json: forbidden property
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{"not":{}}}}
+breaks {"foo":1,"bar":2}
+fits {"bar":1,"baz":2}
+# not.json: forbid everything with empty schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","not":{}}
+breaks 1
+breaks "foo"
+breaks true
+breaks false
+breaks null
+breaks {"foo":"bar"}
+breaks {}
+breaks ["foo"]
+breaks []
+# not.json: forbid everything with boolean schema true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","not":true}
+breaks 1
+breaks "foo"
+breaks true
+breaks false
+breaks null
+breaks {"foo":"bar"}
+breaks {}
+breaks ["foo"]
+breaks []
+# not.json: allow everything with boolean schema false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","not":false}
+fits 1
+fits "foo"
+fits true
+fits false
+fits null
+fits {"foo":"bar"}
+fits {}
+fits ["foo"]
+fits []
+# not.json: double negation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","not":{"not":{}}}
+fits "foo"
+# oneOf.json: oneOf
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[{"type":"integer"},{"minimum":2}]}
+fits 1
+fits 2.5
+breaks 3
+breaks 1.5
+# oneOf.json: oneOf with base schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"string","oneOf":[{"minLength":2},{"maxLength":4}]}
+breaks 3
+fits "foobar"
+breaks "foo"
+# oneOf.json: oneOf with boolean schemas, all true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[true,true,true]}
+breaks "foo"
+# oneOf.json: oneOf with boolean schemas, one true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[true,false,false]}
+fits "foo"
+# oneOf.json: oneOf with boolean schemas, more than one true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[true,true,false]}
+breaks "foo"
+# oneOf.json: oneOf with boolean schemas, all false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[false,false,false]}
+breaks "foo"
+# oneOf.json: oneOf complex types
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[{"properties":{"bar":{"type":"integer"}},"required":["bar"]},{"properties":{"foo":{"type":"string"}},"required":["foo"]}]}
+fits {"bar":2}
+fits {"foo":"baz"}
+breaks {"foo":"baz","bar":2}
+breaks {"foo":2,"bar":"quux"}
+# oneOf.json: oneOf with empty schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[{"type":"number"},{}]}
+fits "foo"
+breaks 123
+# oneOf.json: oneOf with required
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"object","oneOf":[{"required":["foo","bar"]},{"required":["foo","baz"]}]}
+breaks {"bar":2}
+fits {"foo":1,"bar":2}
+fits {"foo":1,"baz":3}
+breaks {"foo":1,"bar":2,"baz":3}
+# oneOf.json: oneOf with missing optional property
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[{"properties":{"bar":{},"baz":{}},"required":["bar"]},{"properties":{"foo":{}},"required":["foo"]}]}
+fits {"bar":8}
+fits {"foo":"foo"}
+breaks {"foo":"foo","bar":8}
+breaks {"baz":"quux"}
+# oneOf.json: nested oneOf, to check validation semantics
+schema {"$schema":"http://json-schema.org/draft-06/schema#","oneOf":[{"oneOf":[{"type":"null"}]}]}
+fits null
+breaks 123
+# pattern.json: pattern validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","pattern":"^a*$"}
+fits "aaa"
+breaks "abc"
+fits true
+fits 123
+fits 1.0
+fits {}
+fits []
+fits null
+# pattern.json: pattern is not anchored
+schema {"$schema":"http://json-schema.org/draft-06/schema#","pattern":"a+"}
+fits "xxaayy"
+# patternProperties.json: patternProperties validates properties matching a regex
+schema {"$schema":"http://json-schema.org/draft-06/schema#","patternProperties":{"f.*o":{"type":"integer"}}}
+fits {"foo":1}
+fits {"foo":1,"foooooo":2}
+breaks {"foo":"bar","fooooo":2}
+breaks {"foo":"bar","foooooo":"baz"}
+fits ["foo"]
+fits "foo"
+fits 12
+# patternProperties.json: multiple simultaneous patternProperties are validated
+schema {"$schema":"http://json-schema.org/draft-06/schema#","patternProperties":{"a*":{"type":"integer"},"aaa*":{"maximum":20}}}
+fits {"a":21}
+fits {"aaaa":18}
+fits {"a":21,"aaaa":18}
+breaks {"a":"bar"}
+breaks {"aaaa":31}
+breaks {"aaa":"foo","aaaa":31}
+# patternProperties.json: regexes are not anchored by default and are case sensitive
+schema {"$schema":"http://json-schema.org/draft-06/schema#","patternProperties":{"[0-9]{2,}":{"type":"boolean"},"X_":{"type":"string"}}}
+fits {"answer 1":"42"}
+breaks {"a31b":null}
+fits {"a_x_3":3}
+breaks {"a_X_3":3}
+# patternProperties.json: patternProperties with boolean schemas
+schema {"$schema":"http://json-schema.org/draft-06/schema#","patternProperties":{"f.*":true,"b.*":false}}
+fits {"foo":1}
+breaks {"bar":2}
+breaks {"foo":1,"bar":2}
+breaks {"foobar":1}
+fits {}
+# patternProperties.json: patternProperties with null valued instance properties
+schema {"$schema":"http://json-schema.org/draft-06/schema#","patternProperties":{"^.*bar$":{"type":"null"}}}
+fits {"foobar":null}
+# patternProperties.json: patternProperties with an empty pattern
+schema {"$schema":"http://json-schema.org/draft-06/schema#","patternProperties":{"":{"type":"integer"}}}
+fits {"foo":1,"":2}
+breaks {"foo":"bar"}
+breaks {"":"foo"}
+# properties.json: object properties validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{"type":"integer"},"bar":{"type":"string"}}}
+fits {"foo":1,"bar":"baz"}
+breaks {"foo":1,"bar":{}}
+breaks {"foo":[],"bar":{}}
+fits {"quux":[]}
+fits []
+fits 12
+# properties.json: properties, patternProperties, additionalProperties interaction
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{"type":"array","maxItems":3},"bar":{"type":"array"}},"patternProperties":{"f.o":{"minItems":2}},"additionalProperties":{"type":"integer"}}
+fits {"foo":[1,2]}
+breaks {"foo":[1,2,3,4]}
+breaks {"foo":[]}
+fits {"fxo":[1,2]}
+breaks {"fxo":[]}
+fits {"bar":[]}
+fits {"quux":3}
+breaks {"quux":"foo"}
+# properties.json: properties with boolean schema
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":true,"bar":false}}
+fits {}
+fits {"foo":1}
+breaks {"bar":2}
+breaks {"foo":1,"bar":2}
+# properties.json: properties with escaped characters
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo\nbar":{"type":"number"},"foo\"bar":{"type":"number"},"foo\\bar":{"type":"number"},"foo\rbar":{"type":"number"},"foo\tbar":{"type":"number"},"foo\fbar":{"type":"number"}}}
+fits {"foo\nbar":1,"foo\"bar":1,"foo\\bar":1,"foo\rbar":1,"foo\tbar":1,"foo\fbar":1}
+breaks {"foo\nbar":"1","foo\"bar":"1","foo\\bar":"1","foo\rbar":"1","foo\tbar":"1","foo\fbar":"1"}
+# properties.json: properties with null valued instance properties
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{"type":"null"}}}
+fits {"foo":null}
+# properties.json: properties whose names are Javascript object property names
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"__proto__":{"type":"number"},"toString":{"properties":{"length":{"type":"string"}}},"constructor":{"type":"number"}}}
+fits []
+fits 12
+fits {}
+breaks {"__proto__":"foo"}
+breaks {"toString":{"length":37}}
+breaks {"constructor":{"length":37}}
+fits {"__proto__":12,"toString":{"length":"foo"},"constructor":37}
+# properties.json: properties with an empty string property name
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"":{"type":"integer"}}}
+fits {"":1}
+breaks {"":"foo"}
+# propertyNames.json: propertyNames validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":{"maxLength":3}}
+fits {"f":{},"foo":{}}
+breaks {"foo":{},"foobar":{}}
+fits {}
+fits [1,2,3,4]
+fits "foobar"
+fits 12
+fits null
+fits true
+# propertyNames.json: propertyNames validation with pattern
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":{"pattern":"^a+$"}}
+fits {"a":{},"aa":{},"aaa":{}}
+breaks {"aaA":{}}
+fits {}
+# propertyNames.json: propertyNames with boolean schema true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":true}
+fits {"foo":1}
+fits {}
+# propertyNames.json: propertyNames with boolean schema false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":false}
+breaks {"foo":1}
+fits {}
+# propertyNames.json: propertyNames with const
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":{"const":"foo"}}
+fits {"foo":1}
+breaks {"bar":1}
+fits {}
+# propertyNames.json: propertyNames with enum
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":{"enum":["foo","bar"]}}
+fits {"foo":1}
+fits {"foo":1,"bar":1}
+breaks {"baz":1}
+fits {}
+# propertyNames.json: propertyNames with an empty string property name
+schema {"$schema":"http://json-schema.org/draft-06/schema#","propertyNames":{"minLength":1}}
+breaks {"":1}
+# ref-legacy.json: relative pointer ref to array
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"integer"},{"$ref":"#/items/0"}]}
+fits [1,2]
+breaks [1,"foo"]
+# ref-legacy.json: escaped pointer ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","definitions":{"tilde~field":{"type":"integer"},"slash/field":{"type":"integer"},"percent%field":{"type":"integer"}},"properties":{"tilde":{"$ref":"#/definitions/tilde~0field"},"slash":{"$ref":"#/definitions/slash~1field"},"percent":{"$ref":"#/definitions/percent%25field"}}}
+breaks {"slash":"aoeu"}
+breaks {"tilde":"aoeu"}
+breaks {"percent":"aoeu"}
+fits {"slash":123}
+fits {"tilde":123}
+fits {"percent":123}
+# ref-legacy.json: nested refs
+schema {"$schema":"http://json-schema.org/draft-06/schema#","definitions":{"a":{"type":"integer"},"b":{"$ref":"#/definitions/a"},"c":{"$ref":"#/definitions/b"}},"properties":{"foo":{"$ref":"#/definitions/c"}}}
+fits {"foo":5}
+breaks {"foo":"a"}
+# ref-legacy.json: ref overrides any sibling keywords
+schema {"$schema":"http://json-schema.org/draft-06/schema#","definitions":{"reffed":{"type":"array"}},"properties":{"foo":{"$ref":"#/definitions/reffed","maxItems":2}}}
+fits {"foo":[]}
+fits {"foo":[1,2,3]}
+breaks {"foo":"string"}
+# ref-legacy.json: property named $ref, containing an actual $ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"$ref":{"$ref":"#/definitions/is-string"}},"definitions":{"is-string":{"type":"string"}}}
+fits {"$ref":"a"}
+breaks {"$ref":2}
+# ref-legacy.json: naive replacement of $ref with its destination is not correct
+schema {"$schema":"http://json-schema.org/draft-06/schema#","definitions":{"a_string":{"type":"string"}},"enum":[{"$ref":"#/definitions/a_string"}]}
+breaks "this is a string"
+breaks {"type":"string"}
+fits {"$ref":"#/definitions/a_string"}
+# ref-legacy.json: $ref to boolean schema true
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"$ref":"#/definitions/bool"}],"definitions":{"bool":true}}
+fits "foo"
+# ref-legacy.json: $ref to boolean schema false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"$ref":"#/definitions/bool"}],"definitions":{"bool":false}}
+breaks "foo"
+# ref-legacy.json: refs with quote
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo\"bar":{"$ref":"#/definitions/foo%22bar"}},"definitions":{"foo\"bar":{"type":"number"}}}
+fits {"foo\"bar":1}
+breaks {"foo\"bar":"1"}
+# ref-legacy.json: empty tokens in $ref json-pointer
+schema {"$schema":"http://json-schema.org/draft-06/schema#","definitions":{"":{"definitions":{"":{"type":"number"}}}},"properties":{"foo":{"$ref":"#/definitions//definitions/"}}}
+fits {"foo":1}
+breaks {"foo":"a"}
+# ref-legacy.json: fragment within remote ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/subSchemas.json#/definitions/integer"}
+other http://localhost:1234/subSchemas.json {"definitions":{"integer":{"type":"integer"}}}
+fits 1
+breaks "a"
+# ref-legacy.json: ref within remote ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/subSchemas.json#/definitions/refToInteger"}
+other http://localhost:1234/subSchemas.json {"definitions":{"integer":{"type":"integer"},"refToInteger":{"$ref":"#/definitions/integer"}}}
+fits 1
+breaks "a"
+# ref-legacy.json: root ref in remote ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"object","properties":{"name":{"$ref":"http://localhost:1234/name.json#/definitions/orNull"}}}
+other http://localhost:1234/name.json {"definitions":{"orNull":{"anyOf":[{"type":"null"},{"$ref":"#"}]}},"type":"string"}
+fits {"name":"foo"}
+fits {"name":null}
+breaks {"name":{"name":null}}
+# ref-legacy.json: remote ref with ref to definitions
+schema {"$schema":"http://json-schema.org/draft-06/schema#","allOf":[{"$ref":"http://localhost:1234/ref-and-definitions.json"}]}
+other http://localhost:1234/ref-and-definitions.json {"definitions":{"inner":{"properties":{"bar":{"type":"string"}}}},"allOf":[{"$ref":"#/definitions/inner"}]}
+breaks {"bar":1}
+fits {"bar":"a"}
+# ref.json: root pointer ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{"$ref":"#"}},"additionalProperties":false}
+fits {"foo":false}
+fits {"foo":{"foo":false}}
+breaks {"bar":false}
+breaks {"foo":{"bar":false}}
+# ref.json: relative pointer ref to object
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{"type":"integer"},"bar":{"$ref":"#/properties/foo"}}}
+fits {"bar":3}
+breaks {"bar":true}
+# ref.json: property named $ref that is not a reference
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"$ref":{"type":"string"}}}
+fits {"$ref":"a"}
+breaks {"$ref":2}
+# ref.json: Recursive references between schemas
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/tree"}
+other http://localhost:1234/tree {"description":"tree of nodes","type":"object","properties":{"meta":{"type":"string"},"nodes":{"type":"array","items":{"$ref":"node"}}}}
+other http://localhost:1234/node {"description":"node","type":"object","properties":{"value":{"type":"number"},"subtree":{"$ref":"tree"}}}
+fits {"meta":"root","nodes":[{"value":1,"subtree":{"meta":"child","nodes":[{"value":1.1},{"value":1.2}]}},{"value":2,"subtree":{"meta":"child","nodes":[{"value":2.1},{"value":2.2}]}}]}
+breaks {"meta":"root","nodes":[{"value":1,"subtree":{"meta":"child","nodes":[{"value":"string is invalid"},{"value":1.2}]}},{"value":2,"subtree":{"meta":"child","nodes":[{"value":2.1},{"value":2.2}]}}]}
+# ref.json: remote ref
+schema {"$schema":"http://json-schema.org/draft-06/schema#","$ref":"http://localhost:1234/integer.json"}
+other http://localhost:1234/integer.json {"type":"integer"}
+fits 1
+breaks "a"
+# required.json: required validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{},"bar":{}},"required":["foo"]}
+fits {"foo":1}
+breaks {"bar":1}
+fits []
+fits ""
+fits 12
+fits null
+fits true
+# required.json: required default validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{}}}
+fits {}
+# required.json: required with empty array
+schema {"$schema":"http://json-schema.org/draft-06/schema#","properties":{"foo":{}},"required":[]}
+fits {}
+# required.json: required with escaped characters
+schema {"$schema":"http://json-schema.org/draft-06/schema#","required":["foo\nbar","foo\"bar","foo\\bar","foo\rbar","foo\tbar","foo\fbar"]}
+fits {"foo\nbar":1,"foo\"bar":1,"foo\\bar":1,"foo\rbar":1,"foo\tbar":1,"foo\fbar":1}
+breaks {"foo\nbar":"1","foo\"bar":"1"}
+# required.json: required properties whose names are Javascript object property names
+schema {"$schema":"http://json-schema.org/draft-06/schema#","required":["__proto__","toString","constructor"]}
+fits []
+fits 12
+breaks {}
+breaks {"__proto__":"foo"}
+breaks {"toString":{"length":37}}
+breaks {"constructor":{"length":37}}
+fits {"__proto__":12,"toString":{"length":"foo"},"constructor":37}
+# required.json: required with an empty string property name
+schema {"$schema":"http://json-schema.org/draft-06/schema#","required":[""]}
+fits {"":1}
+breaks {"foo":1}
+# type.json: integer type matches integers
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"integer"}
+fits 1
+breaks 1.1
+breaks "foo"
+breaks "1"
+breaks {}
+breaks []
+breaks true
+breaks null
+# type.json: integer type matches integers (6)
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"integer"}
+fits 1.0
+# type.json: number type matches numbers
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"number"}
+fits 1
+fits 1.0
+fits 1.1
+breaks "foo"
+breaks "1"
+breaks {}
+breaks []
+breaks true
+breaks null
+# type.json: string type matches strings
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"string"}
+breaks 1
+breaks 1.1
+fits "foo"
+fits "1"
+fits ""
+breaks {}
+breaks []
+breaks true
+breaks null
+# type.json: object type matches objects
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"object"}
+breaks 1
+breaks 1.1
+breaks "foo"
+fits {}
+breaks []
+breaks true
+breaks null
+# type.json: array type matches arrays
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"array"}
+breaks 1
+breaks 1.1
+breaks "foo"
+breaks {}
+fits []
+breaks true
+breaks null
+# type.json: boolean type matches booleans
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"boolean"}
+breaks 1
+breaks 0
+breaks 1.1
+breaks "foo"
+breaks ""
+breaks {}
+breaks []
+fits true
+fits false
+breaks null
+# type.json: null type matches only the null object
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":"null"}
+breaks 1
+breaks 1.1
+breaks 0
+breaks "foo"
+breaks ""
+breaks {}
+breaks []
+breaks true
+breaks false
+fits null
+# type.json: type as array with one item
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":["string"]}
+fits "foo"
+breaks 123
+# type.json: multiple types can be specified in an array
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":["integer","string"]}
+fits 1
+fits "foo"
+breaks 1.1
+breaks {}
+breaks []
+breaks true
+breaks null
+# type.json: type: array or object
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":["array","object"]}
+fits [1,2,3]
+fits {"foo":123}
+breaks 123
+breaks "foo"
+breaks null
+# type.json: type: array, object or null
+schema {"$schema":"http://json-schema.org/draft-06/schema#","type":["array","object","null"]}
+fits [1,2,3]
+fits {"foo":123}
+fits null
+breaks 123
+breaks "foo"
+# uniqueItems.json: uniqueItems validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","uniqueItems":true}
+fits [1,2]
+breaks [1,1]
+breaks [1,2,1]
+breaks [1.0,1.00,1]
+breaks [0,-0.0]
+breaks [0,0]
+breaks [{"a":0},{"a":-0.0}]
+fits [0,false]
+fits [1,true]
+fits ["foo","bar","baz"]
+breaks ["foo","bar","foo"]
+fits [{"foo":"bar"},{"foo":"baz"}]
+breaks [{"foo":"bar"},{"foo":"bar"}]
+breaks [{"foo":"bar","bar":"foo"},{"bar":"foo","foo":"bar"}]
+fits [{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":false}}}]
+breaks [{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":true}}}]
+fits [["foo"],["bar"]]
+breaks [["foo"],["foo"]]
+breaks [["foo"],["bar"],["foo"]]
+fits [[1],[true]]
+fits [[0],[false]]
+fits [[[1],"foo"],[[true],"foo"]]
+fits [[[0],"foo"],[[false],"foo"]]
+fits [{},[1],true,null,1,"{}"]
+breaks [{},[1],true,null,{},1]
+fits [{"a":1,"b":2},{"a":2,"b":1}]
+breaks [{"a":1,"b":2},{"b":2,"a":1}]
+fits [{"a":false},{"a":0}]
+fits [{"a":true},{"a":1}]
+fits {"a":"x","b":"x"}
+# uniqueItems.json: uniqueItems=false validation
+schema {"$schema":"http://json-schema.org/draft-06/schema#","uniqueItems":false}
+fits [1,2]
+fits [1,1]
+fits [1.0,1.00,1]
+fits [0,-0.0]
+fits [0,0]
+fits [{"a":0},{"a":-0.0}]
+fits [0,false]
+fits [1,true]
+fits [{"foo":"bar"},{"foo":"baz"}]
+fits [{"foo":"bar"},{"foo":"bar"}]
+fits [{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":false}}}]
+fits [{"foo":{"bar":{"baz":true}}},{"foo":{"bar":{"baz":true}}}]
+fits [["foo"],["bar"]]
+fits [["foo"],["foo"]]
+fits [{},[1],true,null,1]
+fits [{},[1],true,null,{},1]
+# uniqueItems.json: uniqueItems with strings that are JavaScript object property names
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":{"type":"string"},"uniqueItems":true}
+breaks ["__proto__","__proto__"]
+breaks ["toString","toString"]
+fits ["__proto__","toString","constructor"]
+# uniqueItems.json: uniqueItems with an array of items
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true}
+fits [false,true]
+fits [true,false]
+breaks [false,false]
+breaks [true,true]
+fits [false,true,"foo","bar"]
+fits [true,false,"foo","bar"]
+breaks [false,true,"foo","foo"]
+breaks [true,false,"foo","foo"]
+# uniqueItems.json: uniqueItems with an array of items and additionalItems=false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":true,"additionalItems":false}
+fits [false,true]
+fits [true,false]
+breaks [false,false]
+breaks [true,true]
+breaks [false,true,null]
+# uniqueItems.json: uniqueItems=false with an array of items
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false}
+fits [false,true]
+fits [true,false]
+fits [false,false]
+fits [true,true]
+fits [false,true,"foo","bar"]
+fits [true,false,"foo","bar"]
+fits [false,true,"foo","foo"]
+fits [true,false,"foo","foo"]
+# uniqueItems.json: uniqueItems=false with an array of items and additionalItems=false
+schema {"$schema":"http://json-schema.org/draft-06/schema#","items":[{"type":"boolean"},{"type":"boolean"}],"uniqueItems":false,"additionalItems":false}
+fits [false,true]
+fits [true,false]
+fits [false,false]
+fits [true,true]
+breaks [false,true,null]

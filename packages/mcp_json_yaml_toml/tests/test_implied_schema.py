@@ -46,7 +46,7 @@ PUBLIC = [
 PUBLIC[0]["description"] = "The version of a project"
 SCHEMA = {"type": "string"}
 LINKED = {"properties": {"a": {"$ref": f"{STORE}/gone.json"}, "b": {"type": "string"}}}
-BROKEN = "$: {} is not of type 'string'"
+BROKEN = "The file is an object, and the schema takes a string."
 
 
 @pytest.fixture(autouse=True)
@@ -101,15 +101,11 @@ def test_file_when_it_breaks_an_implied_schema_then_each_reader_gets_the_same_no
     validated = data_schema("validate", path)
     printed = check_output(path, capsys)
 
-    # The report after an edit is cut at its end
-    assert told == f"{note}\n{path} breaks its implied schema: {BROKEN}."
-    assert validated["schema_message"] == f"{BROKEN}.\n{note}"
+    assert validated["schema_message"] == f"{BROKEN}\n{note}"
     assert "not_searched" not in validated
     below = note.replace("\n", "\n  ")
-    assert printed == (
-        f"{path}: breaks its implied schema: {BROKEN}.\n  {below}\n"
-        "1 file: 1 invalid for an implied schema.\n"
-    )
+    assert told == f"{path}: breaks its implied schema: {BROKEN}\n  {below}"
+    assert printed == f"{told}\n1 file: 1 invalid for an implied schema.\n"
 
 
 def test_file_when_it_fits_an_implied_schema_then_only_validate_has_the_note(
@@ -171,10 +167,10 @@ def test_note_when_an_extension_implies_the_schema_then_names_the_extension(
     schema = Path(write(extensions / "acme.tool-1.0.0/tool.schema.json", "false"))
     path = write(project / "app.json", "{}")
 
-    first, second, *_ = hook_report(path).splitlines()
+    _, first, second, _ = hook_report(path).splitlines()
 
     assert "schema acme.tool is implied by the pattern app.json. There are 0" in first
-    assert second == f"From the editor extension acme.tool: file://{schema}"
+    assert second == f"  From the editor extension acme.tool: file://{schema}"
 
 
 def test_note_when_a_list_cannot_be_read_then_the_number_is_a_minimum_and_says_why(
@@ -191,7 +187,7 @@ def test_note_when_a_list_cannot_be_read_then_the_number_is_a_minimum_and_says_w
     unread = "https://...@team.example/catalog.json?...: no route to the server"
     for text in (told, validated["schema_message"]):
         assert "There are at least 0 other possible schema it matches." in text
-    assert f"so the file can have another schema: {unread}\n" in told
+    assert told.endswith(f"so the file can have another schema: {unread}")
     assert validated["not_searched"] == unread
     # No list of this computer counts for the command
     assert "There are 0 other possible schema it matches." in printed
@@ -204,23 +200,23 @@ def test_report_when_it_is_cut_then_still_says_what_the_schema_is_and_how_to_fin
 ) -> None:
     long = entry("long", f"{STORE}/{'x' * 200}.json", "data.json")
     write(manager.catalog_path, catalog(long | {"description": "about " * 1000}))
-    schema = json.dumps({"additionalProperties": {"pattern": "y" * 400}})
+    values = {letter * 300: "x" for letter in "abcdefghijklmnopqrst"}
+    integers = {key: {"type": "integer"} for key in values}
+    schema = json.dumps({"properties": integers})
     write(download_path(manager.cache_dir, long["url"]), schema)
     for n in range(9):
         data_schema("add_catalog", name=f"{n}", uri=f"https://team{n}.example/c.json")
-    values = {f"k{n}": "x" * 500 for n in range(30)}
     path = write(project / "data.json", json.dumps(values))
 
     told = hook_report(path)
 
-    assert told.endswith("... (cut)")
-    first, second, third, fourth, last = told.splitlines()
+    *faults, first, second, third, fourth = told.splitlines()
+    assert faults[-1].endswith("more faults are not listed.")
     assert first.endswith("There are at least 0 other possible schema it matches.")
     assert second.endswith(f": {long['url']}")
     assert third.endswith(f'file_path="{path}"')
     assert fourth.count("https://team") == 3
     assert fourth.endswith("; and 6 more")
-    assert "$.k0: 'xxx" in last
 
 
 def test_report_when_an_edit_changes_several_files_then_each_has_its_own_note(
@@ -234,9 +230,9 @@ def test_report_when_an_edit_changes_several_files_then_each_has_its_own_note(
 
     assert len(lines) == 8
     for start, path in zip((0, 4), paths, strict=True):
-        assert lines[start].startswith(f"The file {path} associated schema ")
-        assert lines[start + 2].endswith(f'file_path="{path}"')
-        assert lines[start + 3].startswith(f"{path} breaks its implied schema: ")
+        assert lines[start].startswith(f"{path}: breaks its implied schema: ")
+        assert lines[start + 1].startswith(f"  The file {path} associated schema ")
+        assert lines[start + 3].endswith(f'file_path="{path}"')
 
 
 def test_report_when_only_the_note_changes_then_it_is_not_sent_again(
@@ -290,8 +286,8 @@ def test_report_when_much_comes_before_the_errors_then_still_names_the_first_one
 
     report = hook_report(path)
 
-    assert "was not fully checked" in report
-    assert "document 0: $.b: 1 is not of type 'string'" in report
+    assert ".a was not fully checked" in report
+    assert "Document 0, line 1: .b is 1, and the schema takes a string." in report
 
 
 def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
@@ -307,17 +303,26 @@ def test_note_when_two_lists_differ_only_in_what_is_hidden_then_both_are_named(
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize("name", ["other-name.json", "without-an-ending"])
 @pytest.mark.parametrize("path", ["version.json", "data/../version.json"])
-def test_report_when_a_link_leads_to_the_file_then_find_lists_the_same_schema(
-    project: Path, path: str
+def test_file_when_a_link_leads_to_it_then_each_reader_goes_by_the_name_of_the_link(
+    project: Path, capsys: pytest.CaptureFixture[str], path: str, name: str
 ) -> None:
     link = project / path
     (project / "data").mkdir()
-    link.symlink_to(write(project / "without-an-ending", "{}"))
+    link.symlink_to(write(project / name, "{}"))
 
     told = hook_report(str(link))
+    printed = check_output(str(link), capsys)
+    validated = data_schema("validate", str(link))
+    shown = data(str(link), data_type="schema")
 
-    assert told.startswith(f"The file {link} associated schema version.json is implied")
+    for text in (told, printed):
+        assert text.startswith(f"{link}: breaks its implied schema: ")
+    for text in (told, printed, validated["schema_message"]):
+        assert f"The file {link} associated schema version.json is implied" in text
+    assert validated["file"] == str(link)
+    assert shown["schema_info"].name == "version.json"
     [found] = data_schema("find", str(link))["schemas"]
     assert found["used"]
 
@@ -381,15 +386,12 @@ def test_report_when_the_schema_has_a_dead_link_and_errors_then_the_note_is_ther
 ) -> None:
     path = write(project / "linked.yaml", "b: 1\n---\na: 1\n")
 
-    first, _, _, *findings = hook_report(path).splitlines()
+    told = hook_report(path)
 
-    assert first.startswith(f"The file {path} associated schema linked is implied by")
-    [gap, errors] = findings
-    assert gap.startswith(
-        f"{path} was not fully checked. Its implied schema could not check all of it: "
-        "Cannot resolve"
-    )
-    assert errors.startswith(f"{path} breaks its implied schema: document 0: $.b: 1")
+    assert told.startswith(f"{path}: breaks its implied schema: ")
+    assert "Document 0, line 1: .b is 1, and the schema takes a string." in told
+    assert "Document 1, line 3: .a was not fully checked: the schema links to" in told
+    assert told.count(f"The file {path} associated schema linked is implied by") == 1
 
 
 def test_file_when_its_implied_schema_cannot_be_used_then_each_reader_gets_the_note(
@@ -410,7 +412,6 @@ def test_file_when_its_implied_schema_cannot_be_used_then_each_reader_gets_the_n
         assert text.count(f"{STORE}/gone.json") == 1
         assert "could not be used or looked up: no route to the server" in text
         assert 'action="associate"' not in text
-    assert told.splitlines()[-1].startswith(f"{path} was not checked. Its implied")
 
 
 def test_file_when_its_schema_is_explicit_then_no_reader_gets_the_note(
@@ -423,8 +424,8 @@ def test_file_when_its_schema_is_explicit_then_no_reader_gets_the_note(
 
     validated = data_schema("validate", path)
 
-    assert hook_report(path) == f"{path} breaks its schema ({url}): {BROKEN}."
     assert validated["schema_message"] == BROKEN
     assert check_files([path]) == 1
     printed, _ = capsys.readouterr().out.splitlines()
     assert printed == f"{path}: breaks its schema ({url}): {BROKEN}"
+    assert hook_report(path) == printed
