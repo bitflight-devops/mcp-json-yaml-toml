@@ -230,17 +230,21 @@ def test_package_when_pip_installs_it_from_a_release_then_the_program_can_run(
     assert os.access(program, os.X_OK)
 
 
-def test_package_when_uv_installs_it_from_a_git_address_then_has_the_program(
+def test_package_when_only_uv_gets_an_answer_then_the_next_install_has_the_program(
     project: Path, system: str, tmp_path: Path
 ) -> None:
     publish(project, *STARTS)
-    there = tmp_path / "there"
+    there, nowhere = tmp_path / "there", tmp_path / "nowhere"
 
     settings = ("--offline", "--no-deps", "--python", sys.executable, "--target", there)
-    address = f"git+{project.as_uri()}@v7.9.0"
-    result = run(project, UV, "pip", "install", *settings, address)
+    command = (UV, "pip", "install", *settings, f"git+{project.as_uri()}@v7.9.0")
+    first = run(nowhere, *command)
+    # uv keeps each package that it builds, and would take it again here
+    second = run(project, *command)
 
-    assert result.returncode == 0, result.stderr
+    assert first.returncode != 0
+    assert f"'{nowhere.as_posix()}' does not appear to be a git" in first.stderr
+    assert second.returncode == 0, second.stderr
     assert (there / in_package(system)).read_bytes() == STARTS[system]
 
 
@@ -394,40 +398,20 @@ def test_package_when_its_repository_is_somewhere_else_then_has_no_program(
     assert built_program(project, source, **VERSION) is None
 
 
-def test_package_when_nothing_answers_for_a_release_then_the_build_says_why(
-    project: Path,
+@pytest.mark.parametrize("revision", ["v7.9.0", "main"])
+def test_package_when_nothing_answers_then_the_build_stops_and_names_the_way_out(
+    project: Path, revision: str
 ) -> None:
-    source = clone(project, "v7.9.0")
+    source = clone(project, revision)
+    git(source, "switch", "-q", "-c", "work")
     project.rename(project.with_name("moved"))
 
     result = build(project, source)
 
     assert result.returncode != 0
     assert f"'{project.as_posix()}' does not appear to be a git" in result.stderr
-    assert "`git switch --create " in result.stderr
-
-
-def test_package_when_a_person_builds_their_branch_then_needs_no_answer(
-    project: Path,
-) -> None:
-    source = clone(project, "main")
-    git(source, "switch", "-q", "-c", "work")
-    project.rename(project.with_name("moved"))
-
-    assert built_program(project, source) is None
-
-
-def test_package_when_a_person_builds_their_branch_then_asks_only_this_project(
-    project: Path, tmp_path: Path
-) -> None:
-    copy = tmp_path / "copy"
-    git(tmp_path, "clone", "-q", "--mirror", project.as_uri(), str(copy))
-    publish(copy, *STARTS)
-    source = clone(copy, "v7.9.0")
-    git(source, "switch", "-q", "-c", "work")
-
-    # The server of a person can ask for a login, so its answer must not count
-    assert built_program(project, source) is None
+    assert "HATCH_BUILD_NO_HOOKS=true" in result.stderr
+    assert built_program(project, source, HATCH_BUILD_NO_HOOKS="true") is None
 
 
 def test_package_when_a_release_is_installed_as_editable_then_asks_for_no_program(

@@ -106,28 +106,24 @@ def find_kept(root: Path) -> list[Path]:
     """Get the program that the release of this commit keeps for this system.
 
     Raises:
-        SystemExit: If nothing answers, and no branch is checked out. A runner then builds the hook
-            again next time. It would keep a package without the program, which checks no file.
+        SystemExit: If nothing has it, and this project on GitHub did not answer. uv and the
+            runners keep what they build, and a package without the program reads no file.
     """
     try:
-        head = ask_git(root, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
+        commit = ask_git(root, "rev-parse", "HEAD").decode().strip()
     except OSError:
         return []
-    commit, branch = head.decode().split()
-    # prek, pre-commit, and pip check out a commit. On a branch, a person works on the source, and
-    # their `origin` can ask for a login. uv makes a branch too, and its `origin` is its cache
-    on_branch = branch != "HEAD"
     # A company can have a copy of the repository, and block GitHub
-    for remote in (PROJECT,) if on_branch else ("origin", PROJECT):
+    for remote in ("origin", PROJECT):
         try:
             if programs := fetch_program(root, remote, commit):
                 return programs
         except OSError as error:
             print(error, file=sys.stderr)
-            if remote == PROJECT and not on_branch:
+            if remote == PROJECT:
                 msg = (
-                    f"The build could not ask {PROJECT} for the jyt-core of this commit. On a "
-                    "branch, such as after `git switch --create try`, it goes on without an answer."
+                    f"The build could not ask {PROJECT} for the jyt-core of this commit. Without "
+                    "it, the package reads no file. HATCH_BUILD_NO_HOOKS=true builds that package."
                 )
                 raise SystemExit(msg) from error
     return []
