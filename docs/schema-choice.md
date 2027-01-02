@@ -111,10 +111,9 @@ An address leads to a file if the schema in it has the address as its `$id`, or 
 
 #### Mistakes in a schema
 
-JSON Schema has a schema for schemas, the metaschema. If the schema of a file does not fit it, such as with `"type": "objekt"`, the file is `not checked`, and `schema_message` says what is wrong. How to write a schema is up to its author. The standard allows words that it does not know, so the server does not name a misspelled rule such as `requird`.
+If the server cannot use the schema of a file, such as one with `"type": "objekt"`, the file is `not checked`, and `schema_message` says why. To check a schema itself, call `validate` with the path of the schema file. If its `$schema` key names a draft of JSON Schema, the server checks it against the rules of that draft.
 
-- [Getting started step by step](https://json-schema.org/learn/getting-started-step-by-step) of the JSON Schema project shows people and agents how to write a schema.
-- [`jsonschema lint --only unknown_keywords_prefix schema.json`](https://github.com/sourcemeta/jsonschema/blob/main/docs/lint.markdown) of Sourcemeta names words that are not rules of the draft in `$schema`. That can be a misspelled rule, or a harmless addition for an editor.
+How to write a schema is up to its author. [Getting started step by step](https://json-schema.org/learn/getting-started-step-by-step) of the JSON Schema project shows people and agents how to do it.
 
 ### Schemas in other repositories
 
