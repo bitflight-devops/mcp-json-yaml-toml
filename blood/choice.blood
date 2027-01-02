@@ -30,7 +30,10 @@ priv fn decide(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.
     if assigned(mut walk, known, mut told)? is .Some(found) {
         return match found {
             .Broken { schema, why } => .{ outcome: .Unusable { schema: schema.clone(), why: why.clone() } },
-            .Counts { all, fitting } => if all.len() == 1 { usable(all[0].clone(), fitting, upto, near, known, mut told)? } else { .{ outcome: .Several { schemas: [m.schema.clone() for m in all] }, fitting } },
+            .Counts { all, fitting } => {
+                let schemas = once(each(all) { m => try m.followed(known) }?)
+                if schemas.len() == 1 { usable(schemas[0].clone(), fitting, upto, near, known, mut told)? } else { .{ outcome: .Several { schemas: [m.schema.clone() for m in schemas] }, fitting } }
+            },
         }
     }
     if reach is .Everyone {
@@ -82,7 +85,8 @@ priv fn once(all: Vec<Placed>) -> Vec<Placed> {
 }
 
 priv enum Assigned {
-    /// The schemas that fit most closely, and how many fit
+    /// The schemas that fit most closely, and how many fit. Nobody has looked up where a tag or branch leads, because
+    /// one that does not count is named without that
     Counts { all: Vec<Placed>, fitting: u64 }
     /// A catalog cannot be read, so nobody knows
     Broken { schema: jyt.search.Schema, why: str }
@@ -113,7 +117,7 @@ priv fn assigned(mut walk: Walk, known: Facts, mut told: Told) -> Option<Assigne
         if all.is_empty() { continue }
         let fitting = once(all).len()
         if all.any({ m => m.closer }) { all = all.filter() { m => m.closer } }
-        return .Some(.Counts { all: once(each(all) { m => try m.followed(known) }?), fitting })
+        return .Some(.Counts { all: once(all), fitting })
     }
     .None
 }

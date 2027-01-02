@@ -203,6 +203,12 @@ test "nothing takes the place of another repository that nobody can get to" {
     assert answer("path", known)? == "${TOP}parts/order.json, follows v1, by $TOP.schemas/catalog.json: the server did not answer"
 }
 
+test "what a folder outside the project assigns is named, and nobody asks its repository" {
+    let known = known_of(.{})
+    known.give_catalog("/home/me/.schemas/catalog.json", .Holds(.{ folder: "/home/me/.schemas", entries: [entry("git+https://h/far.git#v1:a.json", "**")] }))
+    assert said(choose(.{ path: "/p/d/path.json" }, .Everyone, .Text, known)?) == "nothing  (Topic.LeftOut git+https://h/far.git#v1:a.json: /home/me/.schemas/catalog.json)"
+}
+
 test "without its text, a schema in a commit has the file in the commit and none on this disk" {
     let known = known_of(full())
     for (name, path) in [("path", "${TOP}parts/order.json"), ("source", "${TOP}c/x.json")] {
