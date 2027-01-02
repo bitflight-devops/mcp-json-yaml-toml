@@ -47,7 +47,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Text for an agent says only what the agent does not know. Test the text before you claim that it helps.
 - Do not wrap prose by hand in pull requests, commits, issues, and docs. Write each paragraph and each list item as one line.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
-- Write the description of a pull request by a writing skill, such as `technical-writing` of the plugin pstack.
+- Write the description of a pull request by a writing skill. When the maintainer has started `/pstack:poteto-mode`, that is its `technical-writing`.
 - Start the body of a pull request from `.github/pull_request_template.md`. The release prints its `## Why` section to people who have not seen the code. It comes from the squash commit, so finish it before the merge.
 
 ## Workflow
