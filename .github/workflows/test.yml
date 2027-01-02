@@ -104,6 +104,9 @@ jobs:
       - name: Check Formatting (oxfmt)
         run: uv run prek run oxfmt --all-files --show-diff-on-failure
 
+      - name: Check the Syntax of JSON and YAML
+        run: uv run prek run check-json check-yaml --all-files
+
       - name: ShellCheck
         run: |
           if [ -d "scripts" ]; then
