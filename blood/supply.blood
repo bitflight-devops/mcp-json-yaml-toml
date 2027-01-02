@@ -1,0 +1,55 @@
+/// Gives the facts that the choices lack. What this computer has is a fact at once. The rest has to be fetched,
+/// and only `jyt.gather` waits for that.
+namespace jyt.supply
+
+pub struct Supply {
+    pub known: jyt.choice.Facts
+    /// The addresses that nobody has asked for yet
+    priv web: Vec<str> = []
+}
+
+pub fn open() -> Supply needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.home_dir()
+    if home is .Some(path) { home = .Some(jyt.disk.real(path)) }
+    Supply { known: jyt.choice.Facts.new(home) }
+}
+
+/// Says whether the fact is known now. If not, what it needs is in the next `orders`.
+pub fn Supply.give(mut s: Supply, fact: jyt.choice.Fact) -> bool needs { jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    match fact {
+        .At(path) => s.known.give_at(path, .{ real: jyt.disk.real(path), thing: jyt.disk.at(path) }),
+        .Folder(path) => s.known.give_folder(path, folder(path)),
+        .Catalog(path) => s.known.give_catalog(path, jyt.disk.read(path) { p => try jyt.catalog.read(p) }),
+        .Side(path) => s.known.give_side(path, jyt.disk.read(path) { p => try jyt.side.read(p) }),
+        .Beside(path) => s.known.give_beside(path, jyt.beside.read(path)),
+        .Text(address) => {
+            let .Some(saved) = jyt.store.look(address) else { s.web.push(address.clone()); return false }
+            s.known.give_text(address, saved)
+        },
+        .Tip(version) => s.known.give_tip(version, .Err("it is in another Git repository, and this program reads none yet")),
+    }
+    true
+}
+
+/// What to ask the web for, each address once
+pub fn Supply.orders(mut s: Supply) -> Vec<str> { std.mem.take(mut s.web) }
+
+/// Gives the fact that an address was asked for
+pub fn Supply.take_download(mut s: Supply, came: jyt.web.Answer) -> jyt.choice.Fact needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    s.known.give_text(came.address, jyt.store.keep(came.address, came.body.clone()))
+    .Text(came.address.clone())
+}
+
+priv fn folder(path: str) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.Fs } {
+    let git = jyt.place.under(path, ".git")
+    let side = jyt.place.under(path, jyt.side.PATH)
+    let schemas = jyt.place.above(side) ?? ""
+    let found = jyt.choice.Folder { has_git: jyt.disk.at(git) is .File | .Folder, shared: jyt.users.Users.share(path) }
+    if found.has_git { found.git_of = jyt.users.Users.other(git) }
+    // Nobody knows what is in a folder that this user may not enter, such as the home folder of another one
+    if (try std.sys.Fs.lstat(schemas)) is .Err(_) { return found }
+    found.has_catalog = !(jyt.disk.at(jyt.place.under(path, jyt.catalog.PATH)) is .Absent)
+    found.has_side = !(jyt.disk.at(side) is .Absent)
+    found.schemas_of = jyt.users.Users.other(schemas)
+    found
+}

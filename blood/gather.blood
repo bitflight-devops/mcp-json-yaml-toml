@@ -1,66 +1,36 @@
-/// Gets the facts that the choices lack, for all files at once. Only this waits, and only this asks `Web`.
+/// Gets what the choices lack, for all files at once. Only this waits, and only this asks `Web`.
 namespace jyt.gather
 
 pub fn answers(subjects: Vec<jyt.search.Subject>, reach: jyt.search.Reach, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    let home = std.sys.home_dir()
-    if home is .Some(path) { home = .Some(jyt.disk.real(path)) }
-    let known = jyt.choice.Facts.new(home)
+    let supply = jyt.supply.open()
     let found: Vec<Option<jyt.search.Answer>> = [.None for _ in subjects]
     // The files whose choice can go on. The first one is the last here
     let ready = [subjects.len() - 1 - i for i in 0..subjects.len()]
-    // The files that wait for an address
-    let open: Map<str, Vec<u64>> = Map.new()
+    // The files that wait for a fact
+    let open: Map<jyt.choice.Fact, Vec<u64>> = Map.new()
+    // The addresses without an answer
+    let asked: Set<str> = Set.new()
     loop {
-        let asked: Vec<str> = []
         loop {
             let i = ready.pop() catch { std.NotFound { .. } => { break } }
-            try { found[i] = .Some(jyt.choice.choose(subjects[i], reach, upto, known)?) } catch { jyt.choice.Wants { facts, .. } => {
+            try { found[i] = .Some(jyt.choice.choose(subjects[i], reach, upto, supply.known)?) } catch { jyt.choice.Wants { facts, .. } => {
                 let waits = false
-                for fact in facts {
-                    match fact {
-                        .At(path) => known.give_at(path, .{ real: jyt.disk.real(path), thing: jyt.disk.at(path) }),
-                        .Folder(path) => known.give_folder(path, folder(path)),
-                        .Catalog(path) => known.give_catalog(path, jyt.disk.read(path) { p => try jyt.catalog.read(p) }),
-                        .Side(path) => known.give_side(path, jyt.disk.read(path) { p => try jyt.side.read(p) }),
-                        .Beside(path) => known.give_beside(path, jyt.beside.read(path)),
-                        .Text(address) => {
-                            if !open.contains(address) {
-                                if jyt.store.look(address) is .Some(saved) { known.give_text(address, saved.clone()); continue }
-                                asked.push(address.clone())
-                            }
-                            open.push_entry(address.clone(), i)
-                            waits = true
-                        },
-                        .Tip(version) => known.give_tip(version, .Err("it is in another Git repository, and this program reads none yet")),
-                    }
-                }
+                for fact in facts { if open.contains(fact) || !supply.give(fact) { open.push_entry(fact.clone(), i); waits = true } }
                 if !waits { ready.push(i) }
             } }
         }
         if open.is_empty() { return [f.clone() for f in found if f is .Some(f)] }
-        if !asked.is_empty() { jyt.web.Web.ask(asked) }
+        let orders = supply.orders()
+        if !orders.is_empty() { jyt.web.Web.ask(orders) }
+        for address in orders { asked.insert(address.clone()) }
         let came: Vec<jyt.web.Answer> = []
         match jyt.web.Web.next(until) {
             .Some(answer) => came.push(answer),
-            .None => for address in open.keys() { came.push(.{ address: address.clone(), body: .Err("it took too long") }) },
+            .None => for address in asked.items_view() { came.push(.{ address: address.clone(), body: .Err("it took too long") }) },
         }
         for c in came {
-            known.give_text(c.address, jyt.store.keep(c.address, c.body.clone()))
-            ready.append_move(open.take_or(c.address, []))
+            asked.remove(c.address)
+            ready.append_move(open.take_or(supply.take_download(c), []))
         }
     }
-}
-
-priv fn folder(path: str) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.Fs } {
-    let git = jyt.place.under(path, ".git")
-    let side = jyt.place.under(path, jyt.side.PATH)
-    let schemas = jyt.place.above(side) ?? ""
-    let found = jyt.choice.Folder { has_git: jyt.disk.at(git) is .File | .Folder, shared: jyt.users.Users.share(path) }
-    if found.has_git { found.git_of = jyt.users.Users.other(git) }
-    // Nobody knows what is in a folder that this user may not enter, such as the home folder of another one
-    if (try std.sys.Fs.lstat(schemas)) is .Err(_) { return found }
-    found.has_catalog = !(jyt.disk.at(jyt.place.under(path, jyt.catalog.PATH)) is .Absent)
-    found.has_side = !(jyt.disk.at(side) is .Absent)
-    found.schemas_of = jyt.users.Users.other(schemas)
-    found
 }

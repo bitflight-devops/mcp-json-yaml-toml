@@ -2,7 +2,7 @@
 namespace jyt.choice
 
 /// Something outside that a choice can depend on
-@derive(std.Eq)
+@derive(std.Eq, std.Hash)
 pub enum Fact {
     /// What is at a path
     At(str)
