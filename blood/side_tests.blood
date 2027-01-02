@@ -362,6 +362,26 @@ test "a shared catalog that cannot be read does not end the search for an addres
     }
 }
 
+test "a catalog that a side file names and that cannot be read has nothing for an address, and a note names it" {
+    for (side, file) in [(r#"{"sources": {"https://h/": "../c"}}"#, "/p/a/c/s.json"), ("{}", "/p/a/.schemas/s.json"), (r#"{"extends": ["../../b"]}"#, "/p/b/.schemas/s.json")] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+            put("/p/.git/HEAD", "")?
+            put("/p/x.json", r#"{"$schema": "https://h/s.json"}"#)?
+            put("/p/a/x.json", r#"{"$schema": "https://h/s.json"}"#)?
+            put("/p/.schemas/config.json", r#"{"extends": ["../a"]}"#)?
+            holds("/p/b", [])?
+            holds("/p/a", [], side.clone())?
+            put(file, r#"{"$id": "https://h/s.json"}"#)?
+            assert file_of(search(["/p/x.json"])?.first) == file
+            put("/p/a/.schemas/catalog.json", "[]")?
+            let seen = search(["/p/x.json"])?
+            assert seen.asked == "https://h/s.json" && seen.answers.contains("(Topic.NotRead /p/a/.schemas/catalog.json: This file is not a catalog")
+            // The user can correct the catalog of the project itself, so what is beside it still counts
+            assert file_of(search(["/p/a/x.json"])?.first) == file
+        }
+    }
+}
+
 test "a search for a side file names what nobody can use of it" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?

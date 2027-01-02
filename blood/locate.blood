@@ -115,9 +115,7 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
     known.all(tips_for(side, .None))?
     for i in 0..side.extends.len() {
         let shelf = named(side, i, at, "", known)?
-        let why = shelf.missing(known)?
-        if why is .None && known.catalog(shelf.file)? is .Broken(text) { why = .Some(text.clone()) }
-        if why is .Some(why) { told.note(.NotRead, shelf.file, why) }
+        if shelf.missing(known)? is .Some(why) { told.note(.NotRead, shelf.file, why) }
     }
     for source in side.sources {
         let folder = known.meant(source.folder)?

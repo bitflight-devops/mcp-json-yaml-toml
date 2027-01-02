@@ -113,7 +113,7 @@ test "each way to a schema in another repository, and each way out of it" {
         ("source", "https://s/c/x.json in /cache/x of ${TOP}c/x.json, follows , $by"),
         ("id", "https://s/own in /cache/own of $TOP.schemas/own.json, follows , $by"),
         ("further", ", follows v1, by ${TOP}more/.schemas/catalog.json: it is a symbolic link, and links are not followed"),
-        ("gone", "https://s/gone, follows , $by: the web does not have it. No source and no readable JSON file has this address in /p/.schemas, $TOP.schemas, ${TOP}more/.schemas"),
+        ("gone", "https://s/gone, follows , $by: the web does not have it. No source and no readable JSON file has this address in /p/.schemas, $TOP.schemas (Topic.NotRead ${TOP}more/.schemas/catalog.json: it is a symbolic link, and links are not followed)"),
     ] { assert about(name, known) == expected }
 }
 

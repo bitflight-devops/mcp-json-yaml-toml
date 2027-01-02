@@ -90,12 +90,13 @@ fn Walk.kept_away(w: Walk) -> Option<str> {
 /// What the catalogs of this distance bring in for the file, each catalog once
 priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> fails { Wants } {
     let found: Vec<Shelf> = []
-    let sides = [at.clone() for at in [s.main_side() for s in w.level] if at is .Some(at)]
+    let there = w.level.filter() { s => s.missing(known)? is .None }
+    let sides = [at.clone() for at in [s.main_side() for s in there] if at is .Some(at)]
     known.all([.Side(at.clone()) for at in sides])?
     let tips: Vec<Fact> = []
     for at in sides { if known.side(at)? is .Holds(side) { tips.append_move(tips_for(side, .Some(w.near().path.clone()))) } }
     known.all(tips)?
-    for from in w.level.clone() {
+    for from in there {
         let .Some(at) = from.main_side() else { continue }
         told.unknown_keys(at, known)?
         match known.side(at)? {
@@ -145,12 +146,15 @@ priv fn named(side: view jyt.side.Side, i: u64, at: str, follows: str, known: Fa
 /// catalog in the same folder shares its own entries and nothing else.
 fn Shelf.main_side(s: Shelf) -> Option<str> { if s.lost.is_empty() && s.file.ends_with("/catalog.json") { jyt.side.of(s.file) } else { .None } }
 
-/// Why there is no such catalog, or nothing. One can have only a side file, and then it has no entries.
+/// Why the catalog brings in nothing, or nothing. One can have only a side file, and then it has no entries. The user
+/// can correct the catalog of a folder above the file, so what is beside that one counts also if it cannot be read
 fn Shelf.missing(s: Shelf, known: Facts) -> Option<str> fails { Wants } {
     if !s.lost.is_empty() { return .Some(s.lost.clone()) }
-    if !(known.catalog(s.file)? is .Absent) { return .None }
-    if s.main_side() is .Some(at) && !(known.side(at)? is .Absent) { return .None }
-    .Some("there is no such file")
+    match known.catalog(s.file)? {
+        .Holds(_) => .None,
+        .Broken(why) => if s.extended_by.is_empty() { .None } else { .Some(why.clone()) },
+        .Absent => if s.main_side() is .Some(at) && !(known.side(at)? is .Absent) { .None } else { .Some("there is no such file") },
+    }
 }
 
 /// The pattern that fits a file most closely: one that also names a folder, or else the first
