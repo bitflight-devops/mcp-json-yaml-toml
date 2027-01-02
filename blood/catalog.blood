@@ -12,10 +12,12 @@ pub struct Catalog { pub folder: str, pub entries: Vec<Entry> }
 pub fn read(path: str) -> Catalog needs { std.sys.Fs } fails { jyt.source.Fault } {
     jyt.source.whole(.{ path: path.clone() }) { t =>
         let .Some(found) = entries(t) else { return .Err(jyt.source.Fault { text: "This file is not a catalog in the format of SchemaStore.org." }) }
-        .Ok(Catalog { folder: std.path.parent_in(std.path.host_flavor(), path) ?? "", entries: found })
+        .Ok(Catalog { folder: jyt.place.above(path) ?? "", entries: found })
     }?
 }
 
+/// Nothing if one of them has another form. If only that one were left out, a schema further away could take
+/// its place, and nobody would see the mistake.
 priv fn entries(t: jyt.tape.Tape) -> Option<Vec<Entry>> {
     let list = t.member(0, "schemas")?
     if !(t.rows[list].type is .List) { return .None }
@@ -24,8 +26,9 @@ priv fn entries(t: jyt.tape.Tape) -> Option<Vec<Entry>> {
         let url = text(t, at, "url")
         if url.is_empty() { return .None }
         let patterns: Vec<str> = []
-        if t.member(at, "fileMatch") is .Some(all) && t.rows[all].type is .List {
-            for i in t.items(all) { if t.string(i) is .Some(pattern) { patterns.push(pattern.clone()) } }
+        if t.member(at, "fileMatch") is .Some(all) {
+            if !(t.rows[all].type is .List) { return .None }
+            for i in t.items(all) { patterns.push(t.string(i)?) }
         }
         if !patterns.is_empty() { out.push(Entry { url, name: text(t, at, "name"), description: text(t, at, "description"), patterns }) }
     }

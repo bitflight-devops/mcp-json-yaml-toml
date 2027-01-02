@@ -213,12 +213,23 @@ test "a catalog that cannot be read is the answer of the files that need it" {
             ("{\"schemas\": {}}", "This file is not a catalog in the format of SchemaStore.org."),
             ("{\"schemas\": []}\n{\"schemas\": []}\n", "The file has more than one value."),
             ("{\"schemas\": [{\"fileMatch\": [\"*\"]}]}", "This file is not a catalog in the format of SchemaStore.org."),
+            (r#"{"schemas": [{"url": "../s.json", "fileMatch": "q.json"}]}"#, "This file is not a catalog in the format of SchemaStore.org."),
+            (r#"{"schemas": [{"url": "../s.json", "fileMatch": ["x.json", 5]}]}"#, "This file is not a catalog in the format of SchemaStore.org."),
         ] {
             put("/p/.schemas/catalog.json", text)?
             assert search(["/p/x.json", "/p/y.json", "/p/a/z.json"])?.answers == " by /p/.schemas/catalog.json: $why
 file:///p/s.json by /p/y.json
 file:///p/s.json by /p/a/.schemas/catalog.json"
         }
+    }
+}
+
+test "an entry without patterns fits no file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        project("/p/x.json", [])?
+        put("/p/.schemas/catalog.json", r#"{"schemas": [{"url": "r.json"}, {"url": "s.json", "fileMatch": ["x.json"]}]}"#)?
+        put("/p/.schemas/s.json", "{}")?
+        assert search(["/p/x.json"])?.answers == "file:///p/.schemas/s.json by /p/.schemas/catalog.json"
     }
 }
 
