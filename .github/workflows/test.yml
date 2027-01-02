@@ -81,7 +81,7 @@ jobs:
         run: uv run ty check packages/
 
   lint-extra:
-    name: Extra Lints (Markdown, Prettier, Shell)
+    name: Extra Lints (Markdown, JavaScript, Shell)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -101,8 +101,11 @@ jobs:
       - name: Lint Markdown
         run: npx -y markdownlint-cli2
 
-      - name: Check Formatting (Prettier)
-        run: npx -y prettier --check "**/*.{md,json,yaml,yml,js}" --ignore-path .gitignore --ignore-path .prettierignore
+      - name: Check Formatting (oxfmt)
+        run: uv run prek run oxfmt --all-files --show-diff-on-failure
+
+      - name: Check the Syntax of JSON and YAML
+        run: uv run prek run check-json check-yaml --all-files
 
       - name: ShellCheck
         run: |

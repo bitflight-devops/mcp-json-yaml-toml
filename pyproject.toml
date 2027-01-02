@@ -132,7 +132,7 @@ unsafe-fixes = true
 
 [tool.ruff.format]
 docstring-code-format = true
-exclude = ["*.md"] # Prettier formats Markdown
+exclude = ["*.md"] # ruff would format the Python examples in them
 line-ending = "lf"
 preview = true
 quote-style = "double"

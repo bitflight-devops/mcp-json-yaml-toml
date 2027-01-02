@@ -72,15 +72,11 @@ repos:
     hooks:
       - id: markdownlint-cli2
 
-  # YAML/JSON formatting
-  - repo: https://github.com/pre-commit/mirrors-prettier
-    rev: v4.0.0-alpha.8
+  # JavaScript and TypeScript formatting
+  - repo: https://github.com/oxc-project/mirrors-oxfmt
+    rev: v0.85.0
     hooks:
-      - id: prettier
-        name: Format YAML, JSON, Markdown, and JavaScript files
-        types_or: [yaml, json, markdown, javascript]
-        args: [--ignore-path, .prettierignore]
-        exclude: (\.lock$|mkdocs\.yml|docs/generated/)
+      - id: oxfmt
 
   # Shell formatting
   - repo: https://github.com/pecigonzalo/pre-commit-shfmt

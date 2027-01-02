@@ -52,7 +52,8 @@ if [ "${system}" = windows-x86_64 ]; then
         chmod +x bin/blood
     }
 else
-    # An installed Blood finds the version that a package pins, so leave its default alone
+    # An installed Blood starts the version that a package pins, or says that the pin is too old for it.
+    # So leave its default alone
     [ -e default ] || ln -s "toolchains/v${version}" default
     [ -e bin/blood ] || ln -s ../default/blood bin/blood
 fi
