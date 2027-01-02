@@ -24,7 +24,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - When you find an architectural problem, open a pull request that corrects it. Do not work around it, and do not copy it because the code around it does the same.
 - Prove the problem first, with a failing test or a list of the callers it affects. In the pull request, say who meets the problem, what happens to them, and what it costs to leave it. Without evidence for all three, do not open it. A cancelled run or an odd-looking setting is not a problem until someone loses something by it.
-- Correct one problem in each pull request, apart from feature work.
+- Correct one problem in each pull request, apart from feature work. Say which behavior changes. If none does, show how you checked.
 - Read the open pull requests first.
 - Before you settle the design of a hard part, compare how other projects solve it. `docs/agents/compare-projects.md` says how to find them, and a pull request with the type `feat` names them.
 - Before you choose a library or a tool for new or redesigned code, also one that is installed already, look up who maintains it now, whether it has a successor, and what else does the job. Run the candidates on the real task, and say under `## Tradeoffs` in the pull request why you rejected the others.
