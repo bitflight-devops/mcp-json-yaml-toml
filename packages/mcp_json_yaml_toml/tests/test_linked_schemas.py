@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,14 +55,22 @@ class SchemaAnswer(BaseHTTPRequestHandler):
         """Keep the requests out of the output of the tests."""
 
 
+@contextlib.contextmanager
+def start_web_host() -> Generator[SchemaServer]:
+    with SchemaServer() as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+
+
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> Generator[SchemaServer]:
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
-    with SchemaServer() as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    with start_web_host() as server:
         yield server
-        server.shutdown()
 
 
 @pytest.fixture

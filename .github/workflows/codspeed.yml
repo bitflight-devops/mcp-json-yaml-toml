@@ -68,11 +68,11 @@ jobs:
       - name: Run benchmarks
         uses: CodSpeedHQ/action@v5.8.3
         env:
-          # jyt-core does most of the work. Without this setting, its time is missing
+          # Without this setting, the work of jyt-core and of Git is missing
           CODSPEED_SIMULATION_TRACK_SUBPROCESS: "true"
         with:
           mode: simulation
-          run: uv run pytest benchmarks/test_tools.py --codspeed --no-cov -n 0
+          run: uv run pytest benchmarks/test_tools.py benchmarks/test_catalogs.py --codspeed --no-cov -n 0
 
   start:
     name: Start of the program (${{ matrix.program }})
