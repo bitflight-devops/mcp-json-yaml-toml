@@ -42,6 +42,16 @@ Code that needs a file from the web asks the service `Web` in `web.blood`. `Web.
 - `fetch.py` imports nothing that it does not need, because a check waits for its start. The rules for certificates are in `certificates.py`, which `downloads.py` uses too.
 - `web_tests.blood` tests the pipe to a program of a few lines, and `test_fetch.py` tests `fetch.py` against a server on this computer.
 
+## Other repositories
+
+Only `commits.blood` knows what is saved of other Git repositories, and only `git.blood` starts Git. `git_tests.blood` searches with the Git of this computer, and its `Bed` has the repositories, the settings of Git, and a record of what Git was asked for.
+
+After a fetch with a filter, Git fetches with that filter from the same address again, unless the next call says `--no-filter`.
+
+## Other systems
+
+Only `system.blood` asks which system it runs on. What is only so on one of them is in `windows.blood` or `posix.blood`. To see whether the program compiles for another system, run `blood build --target windows-x64 --emit ir -o <folder>` or the same with `macos-arm64`. This needs no linker for that system.
+
 ## Memory
 
 A JSON file is read in pieces of 1 MB, so that a log of 1 GB needs 14 MB of memory. Everything that grows with the file has a limit: `MOST_…` in `describe.blood`, `distinct.blood`, and `repeats.blood`. Give a new table one too, and say in the outline when it was reached.

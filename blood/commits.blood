@@ -75,7 +75,8 @@ priv fn Commits.fetched(c: Commits, ask: Ask, saved: Option<jyt.commit.Commit>, 
     commit
 }
 
-/// The schemas beside the catalogs. Whoever needs the address of one needs all of them
+/// The files in each `.schemas`. Whoever needs the address of one schema there needs all of them, and a side file can
+/// lead to another catalog of its repository
 priv fn shared(commit: jyt.commit.Commit) -> Vec<str> {
     commit.paths() { _, name =>
         if !name.contains(".schemas/") || jyt.beside.stem_of(name) is .None { return false }

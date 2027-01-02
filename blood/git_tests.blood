@@ -73,7 +73,7 @@ priv fn Bed.ran(b: Bed) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { std
     for line in std.text.from_utf8_lossy(std.sys.Fs.read("${b.top}/trace")?).lines() {
         if line.contains("trace: built-in: git ") {
             let command = line.split("trace: built-in: git ")[1].clone()
-            if ["fetch ", "diff-tree ", "cat-file ", "ls-remote "].to_vec().any({ c => command.starts_with(c) }) { commands.push(command) }
+            if ["fetch ", "diff-tree ", "cat-file ", "ls-remote ", "maintenance ", "gc "].to_vec().any({ c => command.starts_with(c) }) { commands.push(command) }
         }
         if line.contains("fetch> want ") { wants.push(line.split("fetch> ")[1].clone()) }
     }
@@ -338,7 +338,7 @@ test "SSH is told to ask nobody, and what it says is in the reason" {
         let bed = bed()?
         defer bed.remove()
         put("${bed.top}/p/x.json", r#"{"$schema": "git+ssh://git@h/r.git#v1:a.json"}"#)?
-        let ssh = "echo Denied: $$GIT_TERMINAL_PROMPT $$SSH_ASKPASS_REQUIRE $$GCM_INTERACTIVE >&2; false"
+        let ssh = "echo Denied: $$GIT_TERMINAL_PROMPT $$SSH_ASKPASS_REQUIRE $$GCM_INTERACTIVE $${GIT_ASKPASS-a window} >&2; false"
         provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "ssh"), ("GIT_SSH_COMMAND", ssh), ("GIT_TERMINAL_PROMPT", "1"), ("SSH_ASKPASS_REQUIRE", "force")])) } {
             let why = bed.check()?.answers
             assert why.contains(": Denied: 0 never never; fatal: ")
@@ -440,6 +440,22 @@ test "files that need the same repository get it in one connection" {
     }
 }
 
+test "only the files that are needed, and those in its folders .schemas, come from a repository" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        bed.orders()?
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1", "git+https://h/other.git#v1:parts/catalog.json"]}"#)?
+        bed.publish("orders", [("parts/catalog.json", catalog([])), (".schemas/more/order.json", "{}")])?
+        bed.publish("other", [("parts/catalog.json", catalog([("../settings", "y.json")])), (".schemas/catalog.json", catalog([])), ("settings", "{}")])?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            assert text_of(bed.check()?) == "{\"title\": \"one\"}"
+            // The catalog and the schema of one, and both catalogs of the other
+            assert bed.saved()?.filter({ path => path.ends_with(".json") }).len() == 4
+        }
+    }
+}
+
 test "a project can name many repositories, and the search goes on when it has all of them" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
@@ -453,16 +469,14 @@ test "a project can name many repositories, and the search goes on when it has a
     }
 }
 
-/// An address that is asked for while Git runs. It is answered as soon as the server of `orders` is at work
+/// An address that is asked for while Git runs. It is answered as soon as there is a file `git`
 priv layer jyt.web.Web.Beside(top: str): jyt.web.Web needs { std.sys.Fs, std.sys.Clock } {
     let open: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
-    fn ask(addresses: Vec<str>) {
-        let _ = try std.sys.Fs.write("$top/web", [])
-        std.sync.Shared.with_mutex(open) { mut o => o.append_cloned(addresses) }
-    }
+    fn ask(addresses: Vec<str>) { std.sync.Shared.with_mutex(open) { mut o => o.append_cloned(addresses) } }
     fn next(until: std.time.Timestamp) -> Option<jyt.web.Answer> {
         while std.time.between(std.sys.Clock.wall(), until).ns > 0 {
             if std.sys.Fs.exists("$top/git") ?? false {
+                let _ = try std.sys.Fs.write("$top/web", [])
                 let address: Option<str> = std.sync.Shared.with_mutex(open) { mut o => try o.pop() }
                 return address.map({ move a => .{ address: a, body: .Ok(std.bytes.Bytes.from_vec(std.bytes.of_str("{}"))) } })
             }
@@ -479,12 +493,15 @@ test "a download and a repository are fetched at the same time" {
         let _ = bed.orders()?
         // In the project of `x.json`, the address could be in the shared catalog, so nobody would ask the web yet
         put("${bed.top}/q/y.json", r#"{"$schema": "https://w/s.json"}"#)?
-        // The server of each side waits until somebody has asked the other one
-        bed.serve("echo > git; for i in `seq 100`; do test -e web && break; sleep 0.05; done; test -e web")?
+        // The first repository leads to the second one
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/product.git#v1"]}"#)?
+        bed.publish("product", [(".schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)])?
+        // The download is only there when Git gets the second one, and Git does not go on until the download was taken
+        bed.serve("echo >> asked; test `wc -l < asked` -lt 3 || { echo > git; for i in `seq 100`; do test -e web && break; sleep 0.05; done; test -e web; }")?
         provide { std.sys.Env.Fixed(bed.variables()) } {
             let subjects = [Subject { path: path.clone(), given: "", names: jyt.source.named(path)? } for path in ["${bed.top}/p/x.json", "${bed.top}/q/y.json"]]
             provide { jyt.web.Web.Beside(bed.top), jyt.users.Users.Told([]) } {
-                let found = find(subjects, .Computer, .Text, std.time.add(std.sys.Clock.wall(), std.time.seconds(30))?)
+                let found = find(subjects, .Computer, .Text, std.time.add(std.sys.Clock.wall(), std.time.seconds(20))?)
                 assert found[0].outcome is .One { .. } && found[1].outcome is .One { .. }
             }
         }

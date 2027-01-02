@@ -91,7 +91,7 @@ priv fn Git.empty_repository(g: Git, long: bool) -> str needs { std.sys.Fs, std.
 
 /// Fetches with one connection what the names lead to
 priv fn Run.fetch(r: Run, options: Vec<str>, names: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Stopped } {
-    let args: Vec<str> = ["fetch", "-q", "--depth=1", "--no-tags"]
+    let args: Vec<str> = ["fetch", "-q", "--depth=1"]
     for o in options { args.push(o.clone()) }
     args.push("--end-of-options")
     args.push(r.url.clone())
