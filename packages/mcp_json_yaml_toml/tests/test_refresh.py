@@ -11,11 +11,12 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -49,6 +50,7 @@ from mcp_json_yaml_toml.tests.test_schema_choice import write
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from concurrent.futures import Future
 
     from pytest_mock import MockerFixture
 
@@ -606,6 +608,147 @@ def test_refresh_when_it_follows_another_then_a_tag_that_moved_since_is_new(
     assert new in reply["new"][V2]
     assert validate(shop)["schema_message"] == breaks("null")
     assert refresh()["unchanged"] == 1
+
+
+def by_a_shared_catalog(shop: Path) -> None:
+    extend(shop, V2)
+
+
+def by_its_address(shop: Path) -> None:
+    in_the_file(shop, ORDER)
+
+
+def by_an_added_catalog(_: Path) -> None:
+    add_catalog()
+
+
+@pytest.mark.parametrize(
+    "choose", [by_a_shared_catalog, by_its_address, by_an_added_catalog]
+)
+def test_refresh_when_a_check_came_before_the_release_then_the_next_check_uses_it(
+    host: GitHost, shop: Path, web: Web, choose: Callable[[Path], None]
+) -> None:
+    choose(shop)
+    too_early = validate(shop)
+    host.publish("orders", ORDERS, "v2")
+    web.texts |= {
+        CATALOG: catalog(entry("Order", ORDER, "a.json")),
+        ORDER: id_is("string"),
+    }
+
+    refresh()
+
+    assert too_early["schema_check"] == "not checked"
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+@pytest.mark.parametrize(
+    ("choose", "address"), [(by_its_address, ORDER), (by_an_added_catalog, CATALOG)]
+)
+def test_refresh_when_a_check_still_waits_for_the_web_then_its_failure_does_not_count(
+    shop: Path, web: Web, choose: Callable[[Path], None], address: str
+) -> None:
+    asked, answered = threading.Event(), threading.Event()
+    web.first[address] = lambda: (asked.set(), answered.wait(20))
+    with ThreadPoolExecutor() as executor:
+        too_early = executor.submit(choose, shop)
+        assert asked.wait(20)
+        del web.first[address]
+        web.texts |= {
+            CATALOG: catalog(entry("Order", ORDER, "a.json")),
+            ORDER: id_is("string"),
+        }
+
+        refresh()
+        answered.set()
+        too_early.result()
+
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+@pytest.mark.parametrize(
+    ("seconds", "then", "reason"),
+    [(30, "exit 1", "fatal: "), (3, "sleep 5", "the Git server took too long")],
+)
+def test_refresh_when_a_check_still_waits_for_git_then_its_failure_does_not_count(
+    host: GitHost,
+    shop: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: float,
+    then: str,
+    reason: str,
+) -> None:
+    monkeypatch.setattr("mcp_json_yaml_toml.schemas.manager.FETCH_SECONDS", seconds)
+    host.publish("orders", ORDERS, "v2")
+    extend(shop, V2)
+    asked, answered = tmp_path / "asked", tmp_path / "answered"
+    wait = f"touch {asked}; until [ -e {answered} ]; do sleep 0.01; done; {then} #"
+    write(host.settings, f'{SETTINGS}packObjectsHook = "{wait}"')
+    with ThreadPoolExecutor() as executor:
+        too_early = executor.submit(validate, shop)
+        while not (asked.exists() or too_early.done()):
+            time.sleep(0.01)
+        write(host.settings, SETTINGS)
+
+        refresh()
+        write(answered, "")
+
+    assert reason in too_early.result()["schema_message"]
+    assert validate(shop)["schema_message"] == breaks("string")
+
+
+def write_when_read(pipe: Path, check: Future[dict[str, Any]]) -> IO[bytes]:
+    """Open a pipe once a check reads it. The check goes on when this is closed."""
+    while not check.done():
+        with suppress(OSError):  # Nobody reads it yet
+            return os.fdopen(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK), "wb")
+        time.sleep(0.01)
+    pytest.fail(f"The check ended without a look at the saved copy: {check.result()}")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no os.mkfifo")
+def test_refresh_when_a_check_just_heard_of_a_failure_then_it_still_says_why(
+    shop: Path, manager: SchemaManager
+) -> None:
+    add_catalog()
+    refresh()
+    # After the server refused, a check looks for a saved copy. A pipe makes it wait there
+    saved = download_path(manager.cache_dir, CATALOG)
+    os.mkfifo(saved)
+    os.utime(saved, (0, 0))
+    with ThreadPoolExecutor() as executor:
+        check = executor.submit(validate, shop)
+        with write_when_read(saved, check):
+            saved.unlink()
+            refresh()
+
+    message = check.result()["schema_message"]
+    assert f"{CATALOG}: the server answered HTTP 404" in message
+
+
+def test_add_catalog_when_a_refresh_comes_meanwhile_then_it_still_says_that_it_failed(
+    web: Web,
+) -> None:
+    web.texts[CATALOG] = catalog()
+    add_catalog()
+    web.texts.clear()
+    web.first[CATALOG] = lambda: (web.first.clear(), refresh())
+
+    message = add_catalog()["message"]
+
+    assert message.endswith("the saved copy counts: the server answered HTTP 404")
+
+
+@pytest.mark.parametrize("choose", [by_a_shared_catalog, by_its_address])
+def test_check_when_an_address_failed_then_its_message_names_what_ends_the_wait(
+    shop: Path, choose: Callable[[Path], None]
+) -> None:
+    choose(shop)
+
+    message = validate(shop)["schema_message"]
+
+    assert 'in the first check after it gets data_schema action="refresh"' in message
 
 
 def test_refresh_when_a_repository_failed_a_moment_ago_then_it_is_asked_again(
