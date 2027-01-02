@@ -747,7 +747,7 @@ def test_check_when_an_address_failed_then_its_message_names_what_ends_the_wait(
 
     message = validate(shop)["schema_message"]
 
-    assert 'after it gets a data_schema call with action="refresh")' in message
+    assert 'in the first check after it gets data_schema action="refresh"' in message
 
 
 def test_refresh_when_a_repository_failed_a_moment_ago_then_it_is_asked_again(
