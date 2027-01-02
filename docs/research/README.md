@@ -4,7 +4,7 @@ These pages say what we measured before we chose a behavior, what we chose, and 
 
 AI agents ran the experiments, wrote the labels, and did the second readings. Where a page says "a reader", it means such an agent and not a person. A second reader is another agent, which did not run the first experiment. The maintainer agreed to the choices on the decision pages.
 
-All measurements date from December 2026. Other tools change, so check a claim about a tool against the version that the page names.
+The measurements date from December 2026 and January 2027. Other tools change, so check a claim about a tool against the version that the page names.
 
 ## The choices
 
@@ -30,7 +30,7 @@ This decision is not made:
 
 - **AWS functions in their long form, without a tag.** `{"Ref": "Name"}` and `{"Fn::Sub": "..."}` are blamed by the public AWS schemas. A rule for them would serve one vendor. See [YAML tags](yaml-tags.md#what-stays-open).
 
-Comments and trailing commas in `.json` files are decided. The server reads them, checks the file against its schema, and reports them in a note, unless the schema or `.gitattributes` allows them. The choice is left to the agent. See [broken files](broken-files.md#comments-and-trailing-commas).
+Comments and trailing commas in `.json` files are decided. We chose to read them, to check the file against its schema, to report them in a note, and to let the agent decide whether they stay. See [broken files](broken-files.md#comments-and-trailing-commas).
 
 Each page also lists what we do not know about its own choice.
 
