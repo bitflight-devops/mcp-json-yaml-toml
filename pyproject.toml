@@ -51,6 +51,7 @@ telemetry = [
 ]
 
 [project.scripts]
+jyt = "mcp_json_yaml_toml.cli:main"
 mcp-json-yaml-toml = "mcp_json_yaml_toml.cli:main"
 
 [project.urls]

@@ -46,6 +46,13 @@ This line checks the files on the disk. If you add only a part of a file to a co
 uvx mcp-json-yaml-toml@latest check config.yaml package.json
 ```
 
+If you run it often, install it once. The command then also has the short name `jyt`:
+
+```bash
+uv tool install mcp-json-yaml-toml
+jyt check config.yaml package.json
+```
+
 The output has a line for each problem, and a last line that counts the files:
 
 ```text

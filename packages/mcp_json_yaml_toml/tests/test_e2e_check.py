@@ -41,14 +41,15 @@ def run(folder: Path, *command: str, **env: str) -> subprocess.CompletedProcess[
     )
 
 
+@pytest.mark.parametrize("name", ["jyt", "mcp-json-yaml-toml"])
 @pytest.mark.parametrize("argument", ["--hoo", "chekc"])
 def test_command_when_an_argument_is_unknown_then_starts_no_server(
-    tmp_path: Path, argument: str
+    tmp_path: Path, name: str, argument: str
 ) -> None:
-    result = run(tmp_path, *server_command(), argument)
+    result = run(tmp_path, *server_command(name), argument)
 
     assert result.returncode == 2
-    assert "usage: mcp-json-yaml-toml " in result.stderr
+    assert f"usage: {name} " in result.stderr
     assert argument in result.stderr
 
 
