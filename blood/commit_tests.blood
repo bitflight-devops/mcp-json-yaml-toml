@@ -104,6 +104,13 @@ priv fn said(answer: jyt.search.Answer) -> str {
 
 priv fn answer(name: str, known: Facts) -> str fails { Wants } { said(choose(.{ path: "/p/d/$name.json" }, .Computer, .Text, known)?) }
 
+priv fn for_everyone(known: Facts) -> str fails { Wants } {
+    let file = jyt.search.Subject { path: "/p/d/path.json" }
+    let answer = choose(file, .Everyone, .Text, known)?
+    answer.notes.append_move(left_out(file, answer, known)?)
+    said(answer)
+}
+
 test "each way to a schema in another repository, and each way out of it" {
     let known = known_of(full())
     let by = "by $TOP.schemas/catalog.json"
@@ -168,7 +175,7 @@ test "what the side file of another repository says stays in its commit" {
         (Other { entries: [("https://s/c/link.json", "**")], side: .{ folder: "", sources: [.{ start: "https://s/c/", folder: written("${TOP}parts") }] } }, "https://s/c/link.json, follows , by $TOP.schemas/catalog.json: sources in $side leads to ${TOP}parts/link.json, and it is a symbolic link, and links are not followed"),
     ] { assert answer("path", known_of(other))? == expected }
     let known = known_of(.{ side: .{ folder: "", explicit_only: ["d/*"] } })
-    assert said(choose(.{ path: "/p/d/path.json" }, .Everyone, .Text, known)?) == "nothing explicitOnly in $side has the pattern d/*, so no schema from a public list or an editor extension counts (Topic.LeftOut ${HOME}s.json: /home/me/.schemas/catalog.json)"
+    assert for_everyone(known)? == "nothing explicitOnly in $side has the pattern d/*, so no schema from a public list or an editor extension counts (Topic.LeftOut ${HOME}s.json: /home/me/.schemas/catalog.json)"
 }
 
 test "if a side file in another repository is at fault, the answer has the file that extends its catalog" {
@@ -204,7 +211,7 @@ test "nothing takes the place of another repository that nobody can get to" {
 test "what a folder outside the project assigns is named, and nobody asks its repository" {
     let known = known_of(.{})
     known.give_catalog("/home/me/.schemas/catalog.json", .Holds(.{ folder: "/home/me/.schemas", entries: [entry("git+https://h/far.git#v1:a.json", "**")] }))
-    assert said(choose(.{ path: "/p/d/path.json" }, .Everyone, .Text, known)?) == "nothing  (Topic.LeftOut git+https://h/far.git#v1:a.json: /home/me/.schemas/catalog.json)"
+    assert for_everyone(known)? == "nothing  (Topic.LeftOut git+https://h/far.git#v1:a.json: /home/me/.schemas/catalog.json)"
 }
 
 test "without its text, a schema in a commit has the file in the commit and none on this disk" {

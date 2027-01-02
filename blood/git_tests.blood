@@ -651,6 +651,26 @@ test "two processes that start at once give one answer" {
     }
 }
 
+test "nobody asks Git for what a check for everyone leaves out, and it is named as soon as it is saved" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        let id = bed.orders()?
+        std.sys.Fs.make_dir_all("${bed.top}/home/.schemas")?
+        std.sys.Fs.rename("${bed.top}/p/.schemas/config.json", "${bed.top}/home/.schemas/config.json")?
+        let x = "${bed.top}/p/x.json"
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            assert search([x.clone()], reach: .Everyone)?.answers == "nothing " && bed.names()? == ""
+            assert text_of(bed.check()?) == "{\"title\": \"one\"}"
+            let _ = bed.ran()?
+            provide { Later(4000) } {
+                assert search([x.clone()], reach: .Everyone)?.answers == "nothing  (Topic.LeftOut git+https://h/orders.git#$id:.schemas/order.json: git+https://h/orders.git#$id:.schemas/catalog.json)"
+                assert bed.names()? == ""
+            }
+        }
+    }
+}
+
 test "a file beside a catalog at the top of a repository can have the address" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?

@@ -103,7 +103,8 @@ test "a file can turn its schema off, but not the one of the call" {
         project("/p/x.json", [("x.schema.json", "**")])?
         put("/p/x.json", r#"{"$schema": "None"}"#)?
         put("/p/call.schema.json", "{}")?
-        assert search(["/p/x.json"])?.answers == "nothing the file turns its schema off with $$schema=none"
+        put("/home/me/.schemas/catalog.json", catalog([("s.json", "**")]))?
+        for reach in [Reach.Computer, .Everyone] { assert search(["/p/x.json"], reach: reach)?.answers == "nothing the file turns its schema off with $$schema=none" }
         assert search(["/p/x.json"], given: "call.schema.json")?.answers == "file:///p/call.schema.json by "
     }
 }

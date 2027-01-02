@@ -10,6 +10,17 @@ pub fn choose(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.U
     answer
 }
 
+/// Names what folders outside the project assign to a file for which `choose` found nothing for everyone. It is not in
+/// `choose`, because nobody has to wait for a note
+pub fn left_out(s: jyt.search.Subject, answer: jyt.search.Answer, known: Facts) -> Vec<jyt.search.Note> fails { Wants } {
+    // A file with `none` wants no schema
+    if !(answer.outcome is .Nothing { .. }) || s.names is .Some(_) { return [] }
+    // What these folders say about other things is of no use to somebody who does not have them
+    let unheard = Told { notes: [], read: Set.new() }
+    let walk = Walk.new(nears(known.at(s.path)?.real, .Computer, known)?)
+    if assigned(mut walk, known, mut unheard)? is .Some(.Counts { all, .. }) { [.{ topic: .LeftOut, about: m.schema.address.clone(), text: m.schema.named_by.clone() } for m in all] } else { [] }
+}
+
 priv fn decide(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.Upto, known: Facts, mut told: Told) -> jyt.search.Answer fails { Wants } {
     let path = known.at(s.path)?.real.clone()
     let folder = jyt.place.above(path) ?? ""
@@ -35,12 +46,6 @@ priv fn decide(s: jyt.search.Subject, reach: jyt.search.Reach, upto: jyt.search.
                 if schemas.len() == 1 { usable(schemas[0].clone(), fitting, upto, near, known, mut told)? } else { .{ outcome: .Several { schemas: [m.schema.clone() for m in schemas] }, fitting } }
             },
         }
-    }
-    if reach is .Everyone {
-        // What these folders say about other things is of no use to somebody who does not have them
-        let unheard = Told { notes: [], read: Set.new() }
-        let further = Walk.new(nears(path, .Computer, known)?)
-        if assigned(mut further, known, mut unheard)? is .Some(.Counts { all, .. }) { for m in all { told.note(.LeftOut, m.schema.address, m.schema.named_by) } }
     }
     let why = [w.clone() for w in [explicit_only(near, known, mut told)?, walk.kept_away()] if w is .Some(w)]
     .{ outcome: .Nothing { stop: std.text.join(why, ". ") } }

@@ -99,7 +99,8 @@ priv fn Commits.forget(c: Commits, exact: jyt.place.Version) needs { std.sys.Fs 
     let _ = try std.sys.Fs.remove(c.list(exact))
 }
 
-priv fn Commits.saved(c: Commits, version: jyt.place.Version) -> Option<jyt.commit.Commit> needs { std.sys.Fs } {
+/// The commit to which a version led when somebody looked last, or nothing if it is not here as a whole
+pub fn Commits.saved(c: Commits, version: jyt.place.Version) -> Option<jyt.commit.Commit> needs { std.sys.Fs } {
     let id: Option<str> = try std.sys.Fs.read_text(c.tip(version))
     let exact = jyt.place.Version { name: id?, ..version.clone() }
     let list = std.bytes.Bytes.from_vec(std.sys.Fs.read(c.list(exact)) catch { std.sys.IoError { .. } => { return .None } })

@@ -14,6 +14,7 @@ pub struct Supply {
     priv web: Vec<str> = []
     priv git: Vec<Need> = []
     priv ordered: Set<jyt.choice.Fact>
+    priv stays: bool = false
     /// The addresses without an answer, and when they were asked for
     priv asked: Map<str, std.time.Timestamp>
 }
@@ -63,6 +64,9 @@ pub fn Supply.give(mut s: Supply, fact: jyt.choice.Fact, files: Vec<jyt.place.Sh
     true
 }
 
+/// From now on, a saved commit counts however old it is, because nobody waits for a new one
+pub fn Supply.stay(mut s: Supply) { s.stays = true }
+
 /// What is needed and was in no `orders` before. It counts as asked for from now on
 pub fn Supply.orders(mut s: Supply) -> Orders needs { std.sys.Clock } {
     let now = std.sys.Clock.wall()
@@ -98,6 +102,7 @@ pub fn Supply.take(mut s: Supply, came: Came) -> Vec<jyt.choice.Fact> needs { st
 priv fn Supply.give_tip(mut s: Supply, version: jyt.place.Version, files: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if s.commits is .None { s.commits = jyt.commits.open(s.began) }
     let .Some(commits) = s.commits else { s.known.give_tip(version, .Err(jyt.saved.NO_FOLDER.clone())); return true }
+    if s.stays { match move commits.saved(version) { .Some(commit) => { s.lead(version, .Ok(move commit)); return true }, .None => { return false } } }
     if !s.ordered.contains(.Tip(version.clone())) && commits.look(version) is .Some(counts) { s.lead(version, move counts); return true }
     s.order(.Tip(version.clone()), version, .None, files)
     false
