@@ -12,7 +12,7 @@ pub service Web {
     /// Asks for addresses, at any time.
     fn ask(addresses: Vec<str>)
     /// Waits for the next answer. Nothing if no address is open, if none came by `until`, or if the task was
-    /// cancelled. A large answer that came just before `until` can wait for the next call. A task that is
-    /// cancelled just when it gets an answer loses it, so limit the wait with `until`.
+    /// cancelled. A large answer can wait for a later call, if `until` passes before all of it is read. A task
+    /// that is cancelled just when it gets an answer loses it, so limit the wait with `until`.
     fn next(until: std.time.Timestamp) -> Option<Answer>
 }

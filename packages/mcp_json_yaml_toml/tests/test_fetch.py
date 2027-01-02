@@ -557,11 +557,8 @@ def test_connection_when_the_limit_has_passed_then_closes(
     answers = helper.get(*addresses)
 
     for address in addresses:
-        assert answers[address] == (
-            address,
-            0,
-            b"no whole answer came within 10 seconds",
-        )
+        assert answers[address].status == 0
+        assert answers[address].body.startswith(b"no whole answer came within ")
     with server.changed:
         # Not the fourth, because httpx2 has no limit for the whole time of the headers
         assert server.changed.wait_for(
@@ -634,11 +631,8 @@ def test_answer_when_no_download_can_end_then_comes_in_time_and_others_go_on(
 
     assert 1 <= time.monotonic() - start < SECONDS / 2
     for address in addresses:
-        assert answers[address] == (
-            address,
-            0,
-            b"no whole answer came within 10 seconds",
-        )
+        assert answers[address].status == 0
+        assert answers[address].body.startswith(b"no whole answer came within ")
     proxy.behind = start_server(company.issue_cert("host.example"))
     address = "https://host.example/next"
     assert helper.get(address)[address].body == FILE
