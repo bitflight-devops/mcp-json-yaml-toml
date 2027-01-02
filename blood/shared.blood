@@ -92,7 +92,7 @@ pub fn strays(path: str) -> Option<str> {
 }
 
 /// What is before and behind the first `mark`, or the text and nothing
-priv fn halves(text: str, mark: str) -> (str, str) {
+pub fn halves(text: str, mark: str) -> (str, str) {
     let at = text.find(mark) catch { NotFound { .. } => { return (text.clone(), "") } }
     (text[0..at].clone(), text[at + mark.len()..text.len()].clone())
 }

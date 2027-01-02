@@ -438,6 +438,35 @@ test "a repository with long IDs works like the others, by a tag and by the ID, 
     }
 }
 
+test "no part of a login for a proxy gets into an answer" {
+    // curl looks for the host before the first / or ? or #, and for the login only in there
+    let refused = "Unsupported proxy 'https://me:hunter2@127.0.0.1:1', libcurl is built without the HTTPS-proxy support."
+    let parts: Vec<(str, str, bool)> = [
+        ("http://me:hunter2/x@127.0.0.1:1", "", true),
+        ("me:hunter2?x@127.0.0.1:1", "", true),
+        ("http://me:x@hunter2:y#z@127.0.0.1:1", "", true),
+        ("https://me:hunter2@127.0.0.1:1", refused.clone(), true),
+        ("http://me:hunter2@127.0.0.1:1", "Could not resolve proxy: 127.0.0.1", false),
+        ("http://127.0.0.1:1", refused.replace("me:hunter2@", ""), false),
+    ]
+    for (proxy, ssh_says, hidden) in parts {
+        for by_setting in [false, true] {
+            provide { std.sys.Host, std.tasks.PoolTasks } {
+                let bed = bed(if by_setting { "[http \"https://h2/\"]\n\tproxy = \"$proxy\"\n" } else { "" })?
+                defer bed.remove()
+                let scheme = if ssh_says.is_empty() { "https" } else { "ssh" }
+                put("${bed.top}/p/x.json", "{\"$$schema\": \"git+$scheme://h2/r.git#v1:a.json\"}")?
+                let more: Vec<(str, str)> = [("GIT_ALLOW_PROTOCOL", "https:ssh"), ("GIT_SSH_COMMAND", "echo \"$ssh_says\" >&2; false")]
+                if !by_setting { more.push(("https_proxy", proxy.clone())) }
+                provide { std.sys.Env.Fixed(bed.variables(more)) } {
+                    let answers = bed.check()?.answers
+                    assert !answers.contains("hunter2") && answers.contains("a login for a proxy can be in it") == hidden && (hidden || answers.contains(ssh_says))
+                }
+            }
+        }
+    }
+}
+
 test "no login from a setting of Git gets into an answer or a saved file" {
     for address in ["https://me:hunter2@127.0.0.1:1/", "https://hunter2@127.0.0.1:1/", "https://127.0.0.1:1/?key=hunter2&path=", "https://127.0.0.1:1/me:hunter2@"] {
         provide { std.sys.Host, std.tasks.PoolTasks } {
