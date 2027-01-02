@@ -200,6 +200,45 @@ test "a caller that never waits gets its answer too" {
     }
 }
 
+/// Asks for two addresses and waits, in a task that is cancelled already.
+priv fn cancelled_caller_loses_nothing() -> bool needs { Web, std.sys.Clock, std.tasks.Tasks } {
+    let in_time = try {
+        with_timeout(std.time.millis(1)) {
+            std.tasks.sleep(std.time.millis(30_000)) ?? {}
+            Web.ask(["http://h/a", "http://h/b"])
+            Web.next(after(30_000)).is_some()
+        }
+    } catch { std.tasks.Timeout { .. } => false }
+    !in_time && answers() == ["http://h/a: {}", "http://h/b: {}"]
+}
+
+test "a cancelled caller loses no answer, from a program" {
+    provide { std.sys.Host } {
+        provide { std.tasks.PoolTasks, Web.Helper(python("for a in addresses: say(a)")) } { assert cancelled_caller_loses_nothing() }
+    }
+}
+
+test "a cancelled caller loses no answer, from a test" {
+    provide { std.sys.Host } {
+        let answers: Map<str, Result<str, str>> = Map.new()
+        answers.insert("http://h/a", .Ok("{}"))
+        answers.insert("http://h/b", .Ok("{}"))
+        provide { std.tasks.PoolTasks, Web.Canned(answers) } { assert cancelled_caller_loses_nothing() }
+    }
+}
+
+test "a wait that is cancelled ends no download" {
+    provide { std.sys.Host } {
+        // No answer comes before the second address, so the wait for the first one is cancelled
+        provide { std.tasks.PoolTasks, Web.Helper(python("a = next(addresses); b = next(addresses); say(a); say(b)")) } {
+            Web.ask(["http://h/a"])
+            assert !(try { with_timeout(std.time.millis(200)) { Web.next(after(30_000)).is_some() } } catch { std.tasks.Timeout { .. } => false })
+            Web.ask(["http://h/b"])
+            assert answers() == ["http://h/a: {}", "http://h/b: {}"]
+        }
+    }
+}
+
 test "an address that the test has no file for gets a reason" {
     provide { std.sys.Host } {
         provide { Web.Canned(Map.new()) } {

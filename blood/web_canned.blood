@@ -12,6 +12,7 @@ pub layer Web.Canned(answers: Map<str, Result<str, str>>): Web {
         }
     }
     fn next(until: std.time.Timestamp) -> Option<Answer> {
+        if std.tasks.scope_cancelled() { return .None }
         let address: Option<str> = std.sync.Shared.with_mutex(shelf) { mut s => try s.open.pop() }
         let .Some(a) = address else { return .None }
         let body: Result<std.bytes.Bytes, str> = match answers.lookup(a) {
