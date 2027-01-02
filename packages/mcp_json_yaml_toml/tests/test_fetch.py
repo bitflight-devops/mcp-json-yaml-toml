@@ -12,8 +12,9 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler
-from socketserver import ThreadingTCPServer
+from socketserver import BaseRequestHandler, ThreadingTCPServer
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import urlsplit
 
@@ -30,6 +31,12 @@ if TYPE_CHECKING:
     Act = Callable[["Visit"], None]
 
 PROGRAM = [sys.executable, "-I", "-m", "mcp_json_yaml_toml.fetch"]
+# The program with a limit that a test can wait for
+HURRIED = [
+    *PROGRAM[:2],
+    "-c",
+    "from mcp_json_yaml_toml import fetch; fetch.SECONDS = 1; fetch.main()",
+]
 # Each of these bytes means something to a system that reads or writes text
 FILE = b'{"a": "\xc3\xa9"}\r\n\n\x1a\x00\xff'
 # A test that waits longer than this fails
@@ -45,9 +52,9 @@ class Answer(NamedTuple):
 class Helper:
     """The program, as jyt-core runs it."""
 
-    def __init__(self) -> None:
+    def __init__(self, program: list[str] = PROGRAM) -> None:
         self.program = subprocess.Popen(
-            PROGRAM, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            program, stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
         assert self.program.stdin
         assert self.program.stdout
@@ -92,11 +99,11 @@ def no_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def start_helper(no_settings: None) -> Iterator[Callable[[], Helper]]:
+def start_helper(no_settings: None) -> Iterator[Callable[..., Helper]]:
     helpers: list[Helper] = []
 
-    def start() -> Helper:
-        helpers.append(Helper())
+    def start(program: list[str] = PROGRAM) -> Helper:
+        helpers.append(Helper(program))
         return helpers[-1]
 
     yield start
@@ -149,18 +156,23 @@ class Visit(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingTCPServer):
-    """A server that does for each path what the test says, or else gives FILE."""
+    """A server that does for each path what the test says, or else gives FILE.
+
+    With another handler than Visit, it does what that one says.
+    """
 
     daemon_threads = True
     request_queue_size = 2 * MOST_CONNECTIONS
 
-    def __init__(self, certificate: trustme.LeafCert | None) -> None:
+    def __init__(
+        self, certificate: trustme.LeafCert | None, handler: type[BaseRequestHandler]
+    ) -> None:
         self.acts: dict[str, Act] = {}
         self.requests: list[tuple[str, Message]] = []
         self.behind: Server | None = None
         self.changed = threading.Condition()
         self.opened = self.closed = 0
-        super().__init__(("127.0.0.1", 0), Visit)
+        super().__init__(("127.0.0.1", 0), handler)
         self.scheme = "https" if certificate else "http"
         if certificate:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -187,8 +199,11 @@ class Server(ThreadingTCPServer):
 def start_server() -> Iterator[Callable[..., Server]]:
     with contextlib.ExitStack() as stack:
 
-        def start(certificate: trustme.LeafCert | None = None) -> Server:
-            server = stack.enter_context(Server(certificate))
+        def start(
+            certificate: trustme.LeafCert | None = None,
+            handler: type[BaseRequestHandler] = Visit,
+        ) -> Server:
+            server = stack.enter_context(Server(certificate, handler))
             threading.Thread(target=server.serve_forever, args=[0.01]).start()
             stack.callback(server.shutdown)
             return server
@@ -236,6 +251,16 @@ def write(data: bytes) -> Act:
     return act
 
 
+def write_and_stay(data: bytes) -> Act:
+    """Answer with these bytes, and wait until the helper hangs up."""
+
+    def act(visit: Visit) -> None:
+        visit.wfile.write(data)
+        visit.rfile.read(1)
+
+    return act
+
+
 def basic(login: str) -> str:
     return f"Basic {base64.b64encode(login.encode()).decode()}"
 
@@ -273,6 +298,33 @@ def test_answer_then_has_each_byte_of_the_file(
 
     for path, body in files.items():
         assert answers[server.url + path] == (server.url + path, 200, body)
+
+
+def test_answer_when_the_server_names_an_encoding_then_is_the_file(
+    server: Server, start_helper: Callable[[], Helper]
+) -> None:
+    """Some servers name one that is no compression, or send deflate without its frame."""
+    bare = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    bodies = [
+        ("GZIP", gzip.compress(FILE)),
+        ("gzip", gzip.compress(FILE) + b"\r\n"),
+        ("deflate", zlib.compress(FILE)),
+        ("deflate", bare.compress(FILE) + bare.flush()),
+        ("deflate, aws-chunked, gzip", gzip.compress(zlib.compress(FILE))),
+        ("identity", FILE),
+        ("utf-8", FILE),
+        ("none", FILE),
+        ("", FILE),
+    ]
+    server.acts = {
+        f"/{number}": give(body, Content_Encoding=encoding)
+        for number, (encoding, body) in enumerate(bodies)
+    }
+
+    answers = start_helper().get(*[server.url + path for path in server.acts])
+
+    for path in server.acts:
+        assert answers[server.url + path] == (server.url + path, 200, FILE)
 
 
 def test_answer_when_a_server_hangs_up_without_the_end_of_tls_then_is_the_file(
@@ -338,7 +390,7 @@ def echo(visit: Visit) -> None:
 
 
 NOT_WHOLE = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}"
-NOT_WHOLE_CHUNK = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}"
+CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
 
 
 @pytest.mark.parametrize(
@@ -348,9 +400,14 @@ NOT_WHOLE_CHUNK = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}
         (give(status=520), 520, "the server answered HTTP 520"),
         (write(NOT_WHOLE), 0, "the connection ended before the whole file had arrived"),
         (
-            write(NOT_WHOLE_CHUNK),
+            write(CHUNKED + b"9\r\n{}"),
             0,
             "the connection ended before the whole file had arrived",
+        ),
+        (
+            write_and_stay(CHUNKED + b"no number\r\n"),
+            0,
+            "the server sent an answer that is not valid HTTP",
         ),
         (write(b""), 0, "Remote end closed connection without response"),
         (echo, 0, "the server sent an answer that is not valid HTTP"),
@@ -360,7 +417,7 @@ NOT_WHOLE_CHUNK = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}
             "the server sent a compressed file that cannot be read",
         ),
         (
-            give(Content_Encoding="br"),
+            give(gzip.compress(FILE)[:-9], Content_Encoding="gzip"),
             0,
             "the server sent a compressed file that cannot be read",
         ),
@@ -429,34 +486,67 @@ def test_answer_when_nothing_listens_then_gives_the_words_of_the_system(
     assert "secret" not in reason.decode()
 
 
-@pytest.mark.slow
-def test_answer_when_a_server_keeps_sending_a_little_then_ends_after_the_limit(
-    server: Server, start_helper: Callable[[], Helper]
+def test_connection_when_the_limit_has_passed_then_closes(
+    server: Server, start_helper: Callable[..., Helper]
 ) -> None:
-    """A limit for each wait alone never ends such a download."""
+    """Without that, each such server takes a thread and memory until the program ends."""
 
-    def drip(start: bytes, piece: bytes) -> Act:
+    def go_on(start: bytes, piece: bytes, pause: float) -> Act:
         def act(visit: Visit) -> None:
             visit.wfile.write(start)
             while True:
-                time.sleep(0.2)
+                time.sleep(pause)
                 visit.wfile.write(piece)
 
         return act
 
-    server.acts["/head"] = drip(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a")
-    server.acts["/body"] = drip(b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n", b"a")
-    server.acts["/silent"] = drip(b"", b"")
-    addresses = [
-        f"{server.url}/{['head', 'body', 'silent'][number % 3]}?{number}"
-        for number in range(MOST_CONNECTIONS)
-    ]
-    helper = start_helper()
+    server.acts = {
+        "/silent": write_and_stay(b""),
+        "/slow-head": go_on(b"HTTP/1.1 200 OK\r\nX-Long: ", b"a", 0.2),
+        "/slow-body": go_on(b"HTTP/1.1 200 OK\r\n\r\n", b"a", 0.2),
+        "/fast-body": go_on(b"HTTP/1.1 200 OK\r\n\r\n", bytes(1000), 0.001),
+    }
+    addresses = [server.url + path for path in server.acts]
+    helper = start_helper(HURRIED)
+
+    answers = helper.get(*addresses)
+
+    for address in addresses:
+        assert answers[address] == (address, 0, b"the server took too long")
+    with server.changed:
+        # After PATIENCE, the end of the helper closes them
+        assert server.changed.wait_for(lambda: server.closed == 4, PATIENCE / 5)
+
+
+class SlowTLS(BaseRequestHandler):
+    """Announces 16 KB of TLS, and sends a byte of it now and then."""
+
+    def handle(self) -> None:
+        with contextlib.suppress(OSError):
+            self.request.sendall(b"\x16\x03\x03\x40\x00")
+            while True:
+                time.sleep(0.2)
+                self.request.sendall(b"\x02")
+
+
+def test_answer_when_no_download_can_end_then_comes_in_time_and_others_go_on(
+    company: trustme.CA,
+    server: Server,
+    start_server: Callable[..., Server],
+    start_helper: Callable[..., Helper],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """httpcore2 has no limit for the whole time of TLS inside of the TLS of a proxy."""
+    proxy = start_server(company.issue_cert("127.0.0.1"))
+    proxy.behind = start_server(handler=SlowTLS)
+    monkeypatch.setenv("https_proxy", proxy.url)
+    addresses = [f"https://host.example/{number}" for number in range(MOST_CONNECTIONS)]
+    helper = start_helper(HURRIED)
     start = time.monotonic()
 
     answers = helper.get(*addresses)
 
-    assert SECONDS <= time.monotonic() - start < SECONDS + 5
+    assert 1 <= time.monotonic() - start < SECONDS / 2
     for address in addresses:
         assert answers[address] == (address, 0, b"the server took too long")
     assert helper.get(f"{server.url}/next")[f"{server.url}/next"].body == FILE

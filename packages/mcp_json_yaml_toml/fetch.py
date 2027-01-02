@@ -22,8 +22,9 @@ import sys
 import threading
 import time
 import zlib
+from functools import partial
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urljoin, urlsplit
 from urllib.request import getproxies, proxy_bypass
 
@@ -37,7 +38,7 @@ from mcp_json_yaml_toml.certificates import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 SECONDS = 10.0
 # In use at once. As many can wait for another file
@@ -47,6 +48,13 @@ REDIRECTS = {301, 302, 303, 307, 308}
 # What can stand in a path or a query as it is, with the sign that starts an escape
 AS_IT_IS = "!#$%&'()*+,/:;=?@[]~"
 TOO_LONG = "the server took too long"
+NOT_HTTP = "the server sent an answer that is not valid HTTP"
+# The compressions that downloads.py undoes too. The second way allows bytes after the end of gzip,
+# and deflate without its frame
+UNPACK: dict[bytes, tuple[Callable[[bytes], bytes], ...]] = {
+    b"gzip": (gzip.decompress, partial(zlib.decompress, wbits=zlib.MAX_WBITS | 16)),
+    b"deflate": (zlib.decompress, partial(zlib.decompress, wbits=-zlib.MAX_WBITS)),
+}
 
 
 class NoFileError(Exception):
@@ -109,14 +117,87 @@ def proxy_for(url: httpcore2.URL, context: ssl.SSLContext) -> httpcore2.Proxy | 
     return httpcore2.Proxy(place, headers=headers, ssl_context=context)
 
 
-def unpack(body: bytes, packed: bytes) -> bytes:
-    """Undo the compression that the request allows."""
-    if packed == b"identity":
-        return body
-    if packed == b"gzip":
-        with contextlib.suppress(OSError, EOFError, zlib.error):
-            return gzip.decompress(body)
-    raise NoFileError("the server sent a compressed file that cannot be read")
+def unpack(body: bytes, encodings: bytes) -> bytes:
+    """Undo each compression, the last one first. Any other encoding changes nothing."""
+    for encoding in reversed(encodings.lower().split(b",")):
+        for way in UNPACK.get(encoding.strip(), [bytes]):
+            with contextlib.suppress(OSError, EOFError, zlib.error):
+                body = way(body)
+                break
+        else:
+            raise NoFileError("the server sent a compressed file that cannot be read")
+    return body
+
+
+def seconds_until(end: float | None) -> float:
+    """Tell how long a wait can take.
+
+    Raises:
+        httpcore2.TimeoutException: If the time is up.
+    """
+    seconds = (end or 0.0) - time.monotonic()
+    if seconds <= 0:
+        raise httpcore2.TimeoutException
+    return seconds
+
+
+class Connection(httpcore2.NetworkStream):
+    """A connection that takes each limit as the moment when the download has to end.
+
+    httpcore2 passes on the limit of a request as it is, for each wait anew. A host that
+    sends a little at a time would never reach one in seconds.
+    """
+
+    def __init__(self, stream: httpcore2.NetworkStream) -> None:
+        """Take over an open connection."""
+        self.stream = stream
+        self.has_ended = False
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        """Wait for bytes. None are the end of the connection."""
+        data = self.stream.read(max_bytes, seconds_until(timeout))
+        self.has_ended = not data
+        return data
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        """Send bytes."""
+        self.stream.write(buffer, seconds_until(timeout))
+
+    def close(self) -> None:
+        """Hang up."""
+        self.stream.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> Connection:
+        """Put TLS over this connection."""
+        seconds = seconds_until(timeout)
+        return Connection(self.stream.start_tls(ssl_context, server_hostname, seconds))
+
+    def get_extra_info(self, info: str) -> Any:
+        """Tell httpcore2 about the connection below."""
+        return self.stream.get_extra_info(info)
+
+
+class Network(httpcore2.SyncBackend):
+    """Opens each connection that httpcore2 asks for."""
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
+    ) -> Connection:
+        """Connect to a host or a proxy."""
+        seconds = seconds_until(timeout)
+        return Connection(
+            super().connect_tcp(host, port, seconds, local_address, socket_options)
+        )
 
 
 class Downloads:
@@ -129,10 +210,10 @@ class Downloads:
         # Each pool has one connection, because threads that share a pool are slow
         self.idle: list[tuple[httpcore2.Origin, httpcore2.ConnectionPool]] = []
 
-    def fetch(self, address: str) -> tuple[int, bytes]:
-        """Download a file, or say why there is none."""
+    def fetch(self, address: str, end: float) -> tuple[int, bytes]:
+        """Download a file until its time is up, or say why there is none."""
         try:
-            return self.follow(address)
+            return self.follow(address, end)
         except (NoFileError, UntrustedError, httpcore2.NetworkError) as error:
             problem = str(error)
         except httpcore2.TimeoutException:
@@ -144,25 +225,29 @@ class Downloads:
             problem = (
                 "Remote end closed connection without response"
                 if isinstance(error.args[0], str)
-                else "the server sent an answer that is not valid HTTP"
+                else NOT_HTTP
             )
         except Exception:
             logging.getLogger(__name__).exception("A fault in fetch.py")
             problem = "the download failed for a reason that is not known"
         return 0, problem.encode()
 
-    def follow(self, text: str) -> tuple[int, bytes]:
+    def follow(self, text: str, end: float) -> tuple[int, bytes]:
         """Ask for an address, and for those that the servers redirect to."""
         try:
             url, login = read_address(text)
         except ValueError:
             raise NoFileError("the web address is not valid") from None
         for _ in range(MOST_REDIRECTS + 1):
-            answer = self.get(url, login)
+            answer = self.get(url, login, end)
             fields = {name.lower(): value for name, value in answer.headers}
             if HTTPStatus.OK <= answer.status < HTTPStatus.MULTIPLE_CHOICES:
-                packed = fields.get(b"content-encoding", b"identity").lower()
-                return answer.status, unpack(answer.content, packed)
+                encodings = b",".join(
+                    value
+                    for name, value in answer.headers
+                    if name.lower() == b"content-encoding"
+                )
+                return answer.status, unpack(answer.content, encodings)
             moved_to = fields.get(b"location")
             if answer.status not in REDIRECTS or not moved_to:
                 return answer.status, b"the server answered HTTP %d" % answer.status
@@ -177,7 +262,7 @@ class Downloads:
             url = target
         raise NoFileError(f"the servers redirect more than {MOST_REDIRECTS} times")
 
-    def get(self, url: httpcore2.URL, login: str) -> httpcore2.Response:
+    def get(self, url: httpcore2.URL, login: str, end: float) -> httpcore2.Response:
         """Ask for one address, on a connection that waits for it if there is one."""
         with self.lock:
             fitting = [pair for pair in self.idle if pair[0] == url.origin]
@@ -190,12 +275,14 @@ class Downloads:
             with contextlib.suppress(
                 httpcore2.NetworkError, httpcore2.RemoteProtocolError
             ):
-                return self.ask(fitting[-1][1], url, login)
+                return self.ask(fitting[-1][1], url, login, end)
 
         def open_with(context: ssl.SSLContext) -> httpcore2.Response:
-            pool = httpcore2.ConnectionPool(context, proxy_for(url, context))
+            pool = httpcore2.ConnectionPool(
+                context, proxy_for(url, context), network_backend=Network()
+            )
             try:
-                return self.ask(pool, url, login)
+                return self.ask(pool, url, login, end)
             except httpcore2.ConnectError as error:
                 if isinstance(error.args[0], ssl.SSLCertVerificationError):
                     raise RefusedError(url.host.decode(), error.args[0]) from error
@@ -204,7 +291,7 @@ class Downloads:
         return open_with_trust(open_with, self.context)
 
     def ask(
-        self, pool: httpcore2.ConnectionPool, url: httpcore2.URL, login: str
+        self, pool: httpcore2.ConnectionPool, url: httpcore2.URL, login: str, end: float
     ) -> httpcore2.Response:
         """Send a request, read the whole answer, and keep the connection."""
         headers = [
@@ -214,7 +301,7 @@ class Downloads:
         ]
         if login:
             headers.append(("Authorization", login))
-        limits = dict.fromkeys(("connect", "read", "write"), SECONDS)
+        limits = dict.fromkeys(("connect", "read", "write"), end)
         with pool.stream(
             "GET", url, headers=headers, extensions={"timeout": limits}
         ) as answer:
@@ -223,6 +310,8 @@ class Downloads:
             except httpcore2.RemoteProtocolError:
                 raise NoFileError(
                     "the connection ended before the whole file had arrived"
+                    if answer.extensions["network_stream"].has_ended
+                    else NOT_HTTP
                 ) from None
         with self.lock:
             self.idle.append((url.origin, pool))
@@ -236,39 +325,51 @@ class Downloads:
             return self.contexts[way]
 
 
+class Job:
+    """An address that a worker took on, and that gets one answer."""
+
+    def __init__(self, address: str) -> None:
+        """Start its time."""
+        self.address = address
+        self.end = time.monotonic() + SECONDS
+        # Whoever gets it gives the answer
+        self.right_to_answer = threading.Lock()
+
+
 def main() -> None:
     """Answer until the input ends."""
     downloads = Downloads()
     waiting: queue.SimpleQueue[str] = queue.SimpleQueue()
-    running: queue.SimpleQueue[tuple[float, str, threading.Lock]] = queue.SimpleQueue()
+    running: queue.SimpleQueue[Job] = queue.SimpleQueue()
     lock = threading.Lock()
     output = sys.stdout.buffer
 
     def start(target: Callable[[], None]) -> None:
         threading.Thread(target=target, daemon=True).start()
 
-    def answer(address: str, once: threading.Lock, status: int, body: bytes) -> bool:
-        is_first = once.acquire(blocking=False)
+    def answer(job: Job, status: int, body: bytes) -> bool:
+        is_first = job.right_to_answer.acquire(blocking=False)
         if is_first:
             with lock:
-                output.write(f"{len(body)} {status} {address}\n".encode() + body)
+                output.write(f"{len(body)} {status} {job.address}\n".encode() + body)
                 output.flush()
         return is_first
 
     def work() -> None:
         in_time = True
         while in_time:
-            address, once = waiting.get(), threading.Lock()
-            running.put((time.monotonic() + SECONDS, address, once))
-            in_time = answer(address, once, *downloads.fetch(address))
+            job = Job(waiting.get())
+            running.put(job)
+            in_time = answer(job, *downloads.fetch(job.address, job.end))
 
     def watch() -> None:
-        # The limits of httpcore2 are for each wait, so a host that sends a little at a time
-        # never reaches them. Nothing can end its thread, so another one goes on
+        # A download can miss its end while it looks up the name of a host, tries each of its
+        # many addresses, or puts TLS over the TLS of a proxy. Nothing can end its thread
+        # then, so another one goes on
         while True:
-            end, address, once = running.get()
-            time.sleep(max(0.0, end - time.monotonic()))
-            if answer(address, once, 0, TOO_LONG.encode()):
+            job = running.get()
+            time.sleep(max(0.0, job.end - time.monotonic()))
+            if answer(job, 0, TOO_LONG.encode()):
                 start(work)
 
     start(watch)
