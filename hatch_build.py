@@ -92,9 +92,9 @@ def find_kept(root: Path) -> list[Path]:
                 ask("fetch", "--quiet", remote, ref)
                 folder = mkdtemp()
                 atexit.register(shutil.rmtree, folder)
-                name = "jyt-core.exe" if os.name == "nt" else "jyt-core"
+                *_, blob, name = ask("ls-tree", "FETCH_HEAD").decode().split()
                 program = Path(folder, name)
-                program.write_bytes(ask("cat-file", "blob", f"FETCH_HEAD:{name}"))
+                program.write_bytes(ask("cat-file", "blob", blob))
                 program.chmod(0o755)
                 return [program]
     return []

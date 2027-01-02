@@ -19,7 +19,6 @@ pytestmark = pytest.mark.e2e
 CHECKOUT = Path(__file__).parents[3]
 PROJECT = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 IN_PACKAGE = "mcp_json_yaml_toml/binaries"
-NAME = "jyt-core.exe" if os.name == "nt" else "jyt-core"
 
 # How a program starts, by the system in the name of its wheel
 STARTS = {
@@ -51,6 +50,11 @@ def git(folder: Path, *arguments: str, given: bytes = b"") -> str:
         command, cwd=folder, input=given, stdout=subprocess.PIPE, check=True
     )
     return result.stdout.decode().strip()
+
+
+def in_package(system: str) -> str:
+    """Name the program in the package, which has the name for its system."""
+    return f"{IN_PACKAGE}/jyt-core{'.exe' if system.startswith('win') else ''}"
 
 
 @pytest.fixture
@@ -86,7 +90,7 @@ def publish(project: Path, *systems: str) -> None:
     """Keep the program of the release for each system where the release does."""
     release = git(project, "rev-parse", "v7.9.0^{commit}")
     for system in systems:
-        name = "jyt-core.exe" if system.startswith("win") else "jyt-core"
+        name = Path(in_package(system)).name
         blob = git(project, "hash-object", "-w", "--stdin", given=STARTS[system])
         tree = git(project, "mktree", given=f"100755 blob {blob}\t{name}\n".encode())
         kept = git(project, "commit-tree", tree, "-m", "x")
@@ -136,15 +140,21 @@ def built_program(project: Path, source: Path, **env: str) -> bytes | None:
     """Build the package, and get the program if its wheel has one."""
     result = build(project, source, **env)
     assert result.returncode == 0, result.stderr
+    return read_program(source)
+
+
+def read_program(source: Path) -> bytes | None:
+    """Get the program if the wheel that was built from this source has one."""
     [wheel] = (source / "built").glob("*.whl")
     with ZipFile(wheel) as files:
         names = [name for name in files.namelist() if name.startswith(IN_PACKAGE)]
         if not names:
             assert wheel.name.endswith("-py3-none-any.whl")
             return None
-        assert names == [f"{IN_PACKAGE}/{NAME}"]
-        program = files.read(names[0])
+        [name] = names
+        program = files.read(name)
     [system] = [system for system, start in STARTS.items() if program.startswith(start)]
+    assert name == in_package(system)
     assert wheel.name.endswith(f"-py3-none-{system}.whl")
     return program
 
@@ -158,6 +168,39 @@ def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_progr
     # Git sets this for a hook if the commit is made in a linked worktree
     program = built_program(project, source, GIT_DIR=str(project / ".git"))
 
+    assert program == STARTS[system]
+
+
+@pytest.mark.parametrize("tag", [tag for name in STARTS for tag in name.split(".")])
+def test_package_when_python_runs_on_a_system_then_has_the_program_for_it(
+    project: Path, tag: str
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+    # Such as a Python on Alpine, which knows only the second of two systems in a name
+    code = (
+        "import hatchling.build, packaging.tags\n"
+        f"packaging.tags.platform_tags = lambda: iter(['other', '{tag}'])\n"
+        "hatchling.build.build_wheel('built')"
+    )
+    tools = ("--with", "hatchling", "--with", "hatch-vcs")
+    alone = ("--offline", "--no-project", "--python", sys.executable)
+    result = run(
+        project,
+        "uv",
+        "run",
+        "--directory",
+        source,
+        *alone,
+        *tools,
+        "python",
+        "-c",
+        code,
+    )
+
+    assert result.returncode == 0, result.stderr
+    program = read_program(source)
+    [system] = [name for name in STARTS if tag in name.split(".")]
     assert program == STARTS[system]
 
 
@@ -176,7 +219,7 @@ def test_package_when_pip_installs_it_from_a_release_then_the_program_can_run(
     result = run(project, python, "-m", "pip", "install", *alone, source)
 
     assert result.returncode == 0, result.stderr
-    [program] = environment.rglob(f"{IN_PACKAGE}/{NAME}")
+    [program] = environment.rglob(in_package(system))
     assert program.read_bytes() == STARTS[system]
     assert os.access(program, os.X_OK)
 
@@ -185,7 +228,7 @@ def test_package_when_the_source_has_a_program_then_asks_for_no_other(
     project: Path, system: str
 ) -> None:
     source = clone(project, "v7.9.0")
-    own = source / "packages" / IN_PACKAGE / NAME
+    own = source / "packages" / in_package(system)
     own.parent.mkdir()
     own.write_bytes(STARTS[system] + b"own")
     project.rename(project.with_name("moved"))
