@@ -384,12 +384,45 @@ def test_package_when_a_copy_needs_a_login_then_asks_nobody_for_it(
         copy = f"http://127.0.0.1:{server.server_port}/copy"
         git(source, "remote", "set-url", "origin", copy)
 
-        settings = {"SSH_ASKPASS": str(window), "no_proxy": "127.0.0.1", "LC_ALL": "C"}
+        # Git for Windows comes with a helper that opens a window unless the variable says never
+        helper = f"""!test "$GCM_INTERACTIVE" = never || '{window.as_posix()}' #"""
+        settings = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_1": "credential.helper"}
+        settings |= {"GIT_CONFIG_VALUE_1": helper, "GCM_INTERACTIVE": "auto"}
+        settings |= {"SSH_ASKPASS": str(window), "no_proxy": "127.0.0.1", "LC_ALL": "C"}
         result = build(project, source, **settings)
         server.shutdown()
 
     assert result.returncode == 0, result.stderr
     assert "terminal prompts disabled" in result.stderr
+    assert not (tmp_path / "asked").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Python has no terminal there")
+def test_package_when_the_key_for_a_copy_has_a_passphrase_then_asks_nobody_for_it(
+    project: Path, system: str, tmp_path: Path
+) -> None:
+    publish(project, *STARTS)
+    source = clone(project, "v7.9.0")
+    git(source, "remote", "set-url", "origin", "ssh://git@127.0.0.1/copy")
+    # OpenSSH asks on the terminal of its session, or in a window unless the variable says never
+    asks = tmp_path / "ssh"
+    asks.write_text(
+        "#!/bin/sh\n"
+        f"""[ "$SSH_ASKPASS_REQUIRE" = never ] || echo window >>'{tmp_path}/asked'\n"""
+        f"""(: </dev/tty) 2>/dev/null && echo terminal >>'{tmp_path}/asked'\n"""
+        f"""echo tried >'{tmp_path}/tried'; exit 255\n"""
+    )
+    asks.chmod(0o755)
+
+    command = (UV, "build", "--wheel", "--offline", "--python", sys.executable)
+    code = "import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) != 0)"
+    there = ("--out-dir", source / "built", source)
+    settings = {"GIT_SSH": str(asks), "SSH_ASKPASS_REQUIRE": "force"}
+    result = run(project, sys.executable, "-c", code, *command, *there, **settings)
+
+    assert result.returncode == 0, result.stdout
+    assert read_program(source) == STARTS[system]
+    assert (tmp_path / "tried").exists()
     assert not (tmp_path / "asked").exists()
 
 

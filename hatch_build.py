@@ -25,8 +25,13 @@ from packaging.tags import platform_tags
 PROJECT = "https://github.com/bitflight-devops/mcp-json-yaml-toml"
 BINARIES = "mcp_json_yaml_toml/binaries"
 
-# Nobody expects a build to ask for a login. The ids of this project are SHA-1
-SETTINGS = {"GIT_DEFAULT_HASH": "sha1", "GIT_TERMINAL_PROMPT": "0"}
+# Nobody expects a build to ask for a login or a passphrase. The ids of this project are SHA-1
+SETTINGS = {
+    "GCM_INTERACTIVE": "never",
+    "GIT_DEFAULT_HASH": "sha1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "SSH_ASKPASS_REQUIRE": "never",
+}
 
 # How a program starts, by the system that runs it. Blood builds for macOS 15 and newer
 STARTS = {
@@ -68,6 +73,8 @@ def ask_git(repository: Path, *question: str, limit: int | None = None) -> bytes
                 env={"GIT_ASKPASS": ""} | os.environ | SETTINGS,
                 stdout=answer,
                 stderr=error,
+                # SSH asks its questions on the terminal of its session
+                start_new_session=True,
                 timeout=limit,
                 check=True,
             )
