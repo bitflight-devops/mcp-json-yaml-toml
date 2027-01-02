@@ -46,7 +46,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 
 - Read the source or run the command before you write a claim about a tool, a client, or this project. Leave out what you did not check.
 - Test an open point now, or open an issue and link it where you mention the point.
-- Write text for an agent by the skill `writing-for-agents` of the plugin mattpocock-skills ([public copy](https://github.com/mattpocock/skills/blob/main/skills/productivity/writing-for-agents/SKILL.md)). Advice or an explanation of how to do something is a red flag. Keep it only if session logs show the mistake and agents can be expected to make it often, and say so in the pull request. Test the text before you claim that it helps.
+- Text for an agent says only what the agent does not know. Advice on how to do something stays only if session logs show that agents often get it wrong. Test the text before you claim that it helps.
 - Do not wrap prose by hand in pull requests, commits, issues, and docs. Write each paragraph and each list item as one line.
 - In pull requests, commits, comments, and docs, leave out what GitHub already shows, such as CI states. Name a version only after its tag exists, because other merges can change the next one.
 - Write the description of a pull request by the skill `technical-writing` of the plugin pstack. You cannot invoke that skill, but the maintainer allows you to read its `SKILL.md` in the folder of the plugin. If the plugin is not installed, read [the public copy](https://github.com/cursor/plugins/blob/main/pstack/skills/technical-writing/SKILL.md).
