@@ -8,6 +8,7 @@ import select
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -148,7 +149,7 @@ def start_hanging(
     *others: Path,
     before: tuple[str, ...] = (),
 ) -> tuple[subprocess.Popen[bytes], int]:
-    """Start a search whose SSH waits for a file with the name "go", and then fails.
+    """Start a search whose SSH waits a minute for a file with the name "go", and fails.
 
     Returns:
         The program, and a pipe that stays open for as long as something of SSH runs
@@ -159,7 +160,8 @@ def start_hanging(
     os.mkfifo(pipe)
     ssh.write_text(
         f"#!/bin/sh\n[ -p {pipe} ] && exec 3>{pipe} && rm {pipe}\n"
-        f"until [ -e {folder / 'go'} ]; do sleep 0.1; done\necho no route >&2; false\n"
+        f"for i in `seq 600`; do [ -e {folder / 'go'} ] && break; sleep 0.1; done\n"
+        "echo no route >&2; false\n"
     )
     ssh.chmod(0o755)
     for name, value in {"HOME": "home", "TMPDIR": "temp", "GIT_SSH": "ssh"}.items():
@@ -176,6 +178,36 @@ def start_hanging(
             return program, opened
         time.sleep(0.1)
     raise AssertionError("SSH did not start")
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such terminal")
+def test_search_when_it_has_a_terminal_then_ssh_finds_none_to_ask_for_a_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ssh = tmp_path / "ssh"
+    ssh.write_text(
+        "#!/bin/sh\nif (exec < /dev/tty) 2> /dev/null; then echo it can ask >&2\n"
+        "else echo no terminal >&2; fi; false\n"
+    )
+    ssh.chmod(0o755)
+    for name, value in {"HOME": tmp_path, "GIT_SSH": ssh}.items():
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ssh")
+    data = tmp_path / "x.json"
+    data.write_text('{"$schema": "git+ssh://git@example.com/r.git#v1:a.json"}')
+    gives_terminal = "import pty, sys; pty.spawn(sys.argv[1:])"
+    command = [str(CORE_PATH), "search", str(data), "--", *PROGRAM]
+
+    done = subprocess.run(
+        [sys.executable, "-c", gives_terminal, *command],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert b'"no terminal; fatal: ' in done.stdout
 
 
 @pytest.mark.e2e

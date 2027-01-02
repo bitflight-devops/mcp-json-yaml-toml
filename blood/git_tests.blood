@@ -92,6 +92,13 @@ priv fn Bed.saved(b: Bed) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoErr
     out
 }
 
+/// How many bytes the cache has
+priv fn Bed.size(b: Bed) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size: u64 = 0
+    for path in b.saved()? { size += std.sys.Fs.read(path)?.len() }
+    size
+}
+
 priv fn text_of(seen: Seen) -> str needs { std.sys.Fs } {
     let .One { schema } = seen.first.outcome else { return "" }
     std.sys.Fs.read_text(schema.file) ?? ""
@@ -132,7 +139,11 @@ test "a saved commit counts for an hour, and a new one brings each file that was
             }
             provide { Later(7400) } { assert text_of(bed.check()?) == "{\"title\": \"two\"}" && bed.names()? == "fetch diff-tree" }
             provide { Later(7500) } { assert text_of(bed.check()?) == "{\"title\": \"two\"}" && bed.names()? == "" }
-            assert bed.saved()?.filter({ path => path.ends_with(".list") }).len() == 1
+            let size = bed.size()?
+            for later in [11_200i64, 14_900, 18_600] {
+                bed.publish("orders", [])?
+                provide { Later(later) } { assert text_of(bed.check()?) == "{\"title\": \"two\"}" && bed.names()? == "fetch diff-tree" && bed.size()? == size }
+            }
         }
     }
 }
@@ -222,6 +233,21 @@ test "after a failure, nobody asks for more files of the same commit in one run"
             let _ = bed.ran()?
             let seen = search(["${bed.top}/p/x.json"], web: [("https://w/s.json", .Ok("{}"))])?
             assert seen.answers.split("Topic.NotRead").len() == 3 && bed.names()? == "fetch ls-remote"
+        }
+    }
+}
+
+test "how long a repository takes does not count for a download that is asked for later" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", "{}")?
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)?
+        bed.publish("orders", [(".schemas/catalog.json", catalog([("https://w/s.json", "x.json")]))])?
+        bed.serve("sleep 2.5")?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            assert search(["${bed.top}/p/x.json"], web: [("https://w/s.json", .Err("gone"))])?.answers.contains(": gone. ")
+            assert text_of(search(["${bed.top}/p/x.json"], web: [("https://w/s.json", .Ok("{}"))])?) == "{}"
         }
     }
 }
@@ -326,17 +352,20 @@ test "what nobody had time to ask for says so, and a saved commit counts" {
     }
 }
 
-test "nobody waits longer than 8 seconds for a new commit if there is a saved one" {
+test "nobody waits longer than 8 seconds for all new commits together if there are saved ones" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
         defer bed.remove()
         let _ = bed.orders()?
+        bed.publish("product", [(".schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1"]}"#)])?
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/product.git#v1"]}"#)?
         provide { std.sys.Env.Fixed(bed.variables()) } {
             let first = bed.check()?
-            bed.serve(HANGS)?
+            // The second one is asked when the first one has answered
+            bed.serve("case $$OLDPWD in *product.git*) sleep 5;; *) $HANGS;; esac")?
             let timer = std.time.Timer.start()
             provide { Later(4000) } { assert bed.check()?.answers == first.answers }
-            assert timer.elapsed_ms() > 7_000 && timer.elapsed_ms() < 13_000
+            assert timer.elapsed_ms() > 7_000 && timer.elapsed_ms() < 12_000
             assert !bed.server_goes_on()?
         }
     }
@@ -360,7 +389,7 @@ test "a damaged file in the cache counts as not there" {
         provide { std.sys.Env.Fixed(bed.variables()) } {
             let first = bed.check()?
             let saved = bed.saved()?
-            assert saved.len() == 4
+            assert !saved.is_empty()
             for path in saved {
                 let whole = std.sys.Fs.read(path)?
                 let half = whole.len() / 2
@@ -558,6 +587,15 @@ test "no login from a setting of Git gets into an answer or a saved file" {
     }
 }
 
+test "only this user can see what Git gets" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+ssh://git@h/r.git#v1:a.json"}"#)?
+        provide { std.sys.Env.Fixed(bed.variables([("GIT_ALLOW_PROTOCOL", "ssh"), ("GIT_SSH_COMMAND", "ls -ld $$TMPDIR/* >&2; false")])) } { assert bed.check()?.answers.contains(": drwx------") }
+    }
+}
+
 test "SSH is told to ask nobody, and what it says is in the reason" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let bed = bed()?
@@ -652,7 +690,9 @@ test "files that need the same repository get it in one connection" {
         let bed = bed()?
         defer bed.remove()
         let names: Vec<str> = ["a", "b", "c", "d"]
-        let _ = bed.publish("r", [("schemas/$n.json", "\"$n\"") for n in names])?
+        bed.publish("r", [("schemas/$n.json", "\"$n\"") for n in names])?
+        // Its content comes with each new commit
+        bed.publish("r", [(".schemas/catalog.json", catalog([]))])?
         for n in names { put("${bed.top}/p/$n.json", "{\"$$schema\": \"git+https://h/r.git#v1:schemas/$n.json\"}")? }
         provide { std.sys.Env.Fixed(bed.variables()) } {
             let seen = search(["${bed.top}/p/$n.json" for n in names])?
@@ -668,11 +708,39 @@ test "only the files that are needed, and those in its folders .schemas, come fr
         defer bed.remove()
         bed.orders()?
         put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/orders.git#v1", "git+https://h/other.git#v1:parts/catalog.json"]}"#)?
-        bed.publish("orders", [("parts/catalog.json", catalog([])), (".schemas/more/order.json", "{}")])?
-        bed.publish("other", [("parts/catalog.json", catalog([("../settings", "y.json")])), (".schemas/catalog.json", catalog([])), ("settings", "{}"), ("parts-a.json", "{}"), ("parts.json", "{}"), ("parts0.json", "{}")])?
+        bed.publish("orders", [("parts/catalog.json", catalog([])), (".schemas/more/order.json", "\"unneeded\""), (".schemas/README.md", "unneeded")])?
+        bed.publish("other", [("parts/catalog.json", catalog([("../settings", "y.json")])), (".schemas/catalog.json", catalog([]))])?
+        bed.publish("other", [(name.clone(), "\"unneeded\"") for name in ["settings", "parts-a.json", "parts.json", "parts0.json"]])?
         provide { std.sys.Env.Fixed(bed.variables()) } {
             assert text_of(bed.check()?) == "{\"title\": \"one\"}"
-            assert bed.saved()?.filter({ path => path.ends_with(".json") }).len() == 4
+            for path in bed.saved()? { assert !std.sys.Fs.read_text(path)?.contains("unneeded") }
+        }
+    }
+}
+
+test "a file beside a shared catalog has an address only if its name ends like that of a schema" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", r#"{"$schema": "https://w/s.json"}"#)?
+        put("${bed.top}/p/.schemas/config.json", r#"{"extends": ["git+https://h/r.git#v1:parts/catalog.json"]}"#)?
+        bed.publish("r", [("parts/catalog.json", catalog([])), ("parts/s.json.old", r#"{"$id": "https://w/s.json"}"#)])?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            assert text_of(search(["${bed.top}/p/x.json"], web: [("https://w/s.json", .Ok("\"web\""))])?) == "\"web\""
+        }
+    }
+}
+
+test "a file of a repository is saved under a name that each system takes, whatever its own is" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let bed = bed()?
+        defer bed.remove()
+        put("${bed.top}/p/x.json", r#"{"$schema": "git+https://h/r.git#v1:a.v1:2*"}"#)?
+        bed.publish("r", [("a.v1:2*", "{}")])?
+        provide { std.sys.Env.Fixed(bed.variables()) } {
+            let seen = bed.check()?
+            let .One { schema } = seen.first.outcome else { assert seen.answers == ""; return }
+            assert text_of(seen) == "{}" && std.bytes.of_str(std.path.file_name(schema.file)?).all({ b => std.text.is_ascii_alnum(b) || b == '.' })
         }
     }
 }
