@@ -10,18 +10,24 @@ priv layer jyt.web.Web.Heard(heard: std.sync.Shared<std.sync.Mutex<Vec<str>>>): 
     ..
 }
 
+/// Everyone can add files to `/tmp`, and another user owns what is in `others`.
+priv layer jyt.users.Users.Told(others: Vec<str>): jyt.users.Users {
+    fn other(path: str) -> str { if others.contains(path) { "it belongs to user 7" } else { "" } }
+    fn share(folder: str) -> bool { folder == "/tmp" }
+}
+
 /// One answer on each line, and the addresses in the order of the questions
 priv struct Seen { first: Answer, answers: str, asked: str }
 
 /// One call, as of a new process. An address that `web` does not have never answers.
-priv fn search(paths: Vec<str>, web: Vec<(str, Result<str, str>)> = [], given: str = "", upto: Upto = .Text) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault } {
+priv fn search(paths: Vec<str>, web: Vec<(str, Result<str, str>)> = [], given: str = "", upto: Upto = .Text, others: Vec<str> = []) -> Seen needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { jyt.source.Fault } {
     let subjects = [Subject { path: p.clone(), given: given.clone(), names: jyt.source.named(p)? } for p in paths]
     let canned: Map<str, Result<str, str>> = Map.new()
     for (address, body) in web { canned.insert(address.clone(), body.clone()) }
     let heard = std.sync.Shared.new_mutex<Vec<str>>([])
     defer std.sync.Shared.release_mutex(move heard)
     provide { jyt.web.Web.Canned(canned) } {
-        provide { jyt.web.Web.Heard(heard) } {
+        provide { jyt.web.Web.Heard(heard), jyt.users.Users.Told(others) } {
             let found = find(subjects, upto, std.sys.Clock.wall()).answers
             Seen { first: found[0].clone(), answers: std.text.join([shown(a) for a in found], "\n"), asked: std.sync.Shared.with_mutex(heard) { mut h => std.text.join(h, " ") } }
         }
@@ -29,12 +35,14 @@ priv fn search(paths: Vec<str>, web: Vec<(str, Result<str, str>)> = [], given: s
 }
 
 priv fn shown(a: Answer) -> str {
-    match a.outcome {
+    let notes = [" (${n.topic} ${n.about}: ${n.text})" for n in a.notes]
+    let outcome = match a.outcome {
         .One { schema } => "${schema.address} by ${schema.named_by}",
         .Several { schemas } => "several: ${std.text.join([s.address.clone() for s in schemas], ", ")}",
         .Unusable { schema, why } => "${schema.address} by ${schema.named_by}: $why",
         .Nothing { stop } => "nothing $stop",
     }
+    "$outcome${std.text.join(notes, "")}"
 }
 
 priv fn me() -> std.sys.EnvMap { std.sys.EnvMap.from([("HOME", "/home/me")]) ?? std.sys.EnvMap.empty() }
@@ -95,6 +103,24 @@ test "a project ends at the top of its repository, or else before the home folde
 nothing "
         put("/home/me/.git/HEAD", "")?
         assert search(["/home/me/loose/x.json"])?.answers == "file:///home/me/.schemas/s.json by /home/me/.schemas/catalog.json"
+    }
+}
+
+test "in a folder that all users share, what another user added does not count" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
+        put("/.schemas/catalog.json", catalog([("s.json", "**")]))?
+        put("/.schemas/s.json", "{}")?
+        put("/tmp/.schemas/catalog.json", catalog([("t.json", "**")]))?
+        put("/tmp/.schemas/t.json", "{}")?
+        put("/tmp/a/x.json", "{}")?
+        let near = "file:///tmp/.schemas/t.json by /tmp/.schemas/catalog.json"
+        let far = "file:///.schemas/s.json by /.schemas/catalog.json"
+        assert search(["/tmp/a/x.json"])?.answers == near
+        assert search(["/tmp/a/x.json"], [], "", .Text, ["/tmp/.schemas", "/.schemas"])?.answers == "$far (Topic.NotTrusted /tmp/.schemas/catalog.json: it belongs to user 7, and everyone can add files to /tmp)"
+        put("/tmp/.git/HEAD", "")?
+        put("/tmp/.schemas/catalog.json", catalog([("t.json", "y.json")]))?
+        assert search(["/tmp/a/x.json"])?.answers == "nothing "
+        assert search(["/tmp/a/x.json"], [], "", .Text, ["/tmp/.git", "/.schemas"])?.answers == far
     }
 }
 

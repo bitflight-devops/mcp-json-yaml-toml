@@ -44,15 +44,26 @@ pub enum Outcome {
     Nothing { stop: str }
 }
 
+/// What a note is about
+@derive(Copy, std.Json, std.Show)
+pub enum Topic {
+    /// A catalog that does not count, because of its owner
+    NotTrusted
+}
+
+/// What a reader has to know about a search, whatever came of it
+@derive(std.Json)
+pub struct Note { pub topic: Topic, pub about: str, pub text: str }
+
 /// `fitting` counts the schemas that fit in the step that decided, also those that fit less well
 @derive(std.Json)
-pub struct Answer { pub outcome: Outcome, pub fitting: u64 = 0 }
+pub struct Answer { pub outcome: Outcome, pub fitting: u64 = 0, pub notes: Vec<Note> = [] }
 
 pub struct Found { pub answers: Vec<Answer> }
 
 /// The answers stand in the order of the subjects. What goes wrong is the answer of the files that need
 /// it, and of no other. Each file and address is read at most once in a call, and no address is open any
 /// more when it returns.
-pub fn find(subjects: Vec<Subject>, upto: Upto, until: std.time.Timestamp) -> Found needs { jyt.web.Web, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn find(subjects: Vec<Subject>, upto: Upto, until: std.time.Timestamp) -> Found needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     Found { answers: jyt.gather.answers(subjects, upto, until) }
 }

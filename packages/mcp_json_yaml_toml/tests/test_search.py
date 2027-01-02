@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -14,13 +15,57 @@ from mcp_json_yaml_toml.backends.core import CORE_PATH
 from mcp_json_yaml_toml.tests.test_fetch import PROGRAM, Server, give
 
 
-def search(*paths: Path) -> list[Any]:
-    """Run the program, and return the answer for each file, or why it cannot be read."""
+def ask(*paths: Path) -> list[Any]:
+    """Run the program, and return what it says about each file."""
     command = [str(CORE_PATH), "search", *map(str, paths), "--", *PROGRAM]
     done = subprocess.run(command, capture_output=True, check=True, timeout=60)
     found = json.loads(done.stdout)
     assert [each["path"] for each in found] == [str(path) for path in paths]
-    return [each["unread"] or each["answer"]["outcome"] for each in found]
+    return found
+
+
+def search(*paths: Path) -> list[Any]:
+    """Return the answer for each file, or why it cannot be read."""
+    return [each["unread"] or each["answer"]["outcome"] for each in ask(*paths)]
+
+
+def share(folder: Path) -> Path:
+    """Let all users add files to a folder with a catalog, and return a data file in it."""
+    (folder / ".schemas").mkdir(parents=True)
+    (folder / ".schemas" / "s.json").write_text("{}")
+    entry = {"name": "S", "description": "", "url": "s.json", "fileMatch": ["x.json"]}
+    (folder / ".schemas" / "catalog.json").write_text(json.dumps({"schemas": [entry]}))
+    (folder / "x.json").write_text("{}")
+    folder.chmod(0o1777)
+    return folder / "x.json"
+
+
+@pytest.mark.e2e
+def test_search_when_all_users_share_a_folder_then_own_schemas_count(
+    tmp_path: Path,
+) -> None:
+    data = share(tmp_path / "shared")
+
+    assert search(data)[0]["One"]["schema"]["name"] == "S"
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(
+    getattr(os, "geteuid", lambda: 1)() != 0,
+    reason="only an administrator can give a folder to another user",
+)
+def test_search_when_another_user_added_the_schemas_then_they_do_not_count(
+    tmp_path: Path,
+) -> None:
+    data = share(tmp_path / "shared")
+    os.chown(tmp_path / "shared" / ".schemas", 7, -1)
+
+    answer = ask(data)[0]["answer"]
+
+    assert "Nothing" in answer["outcome"]
+    assert [note["text"] for note in answer["notes"]] == [
+        f"it belongs to user 7, and everyone can add files to {tmp_path / 'shared'}"
+    ]
 
 
 @pytest.mark.e2e

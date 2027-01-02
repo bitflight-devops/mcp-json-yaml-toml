@@ -1,7 +1,7 @@
 /// Gets the facts that the choices lack, for all files at once. Only this waits, and only this asks `Web`.
 namespace jyt.gather
 
-pub fn answers(subjects: Vec<jyt.search.Subject>, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn answers(subjects: Vec<jyt.search.Subject>, upto: jyt.search.Upto, until: std.time.Timestamp) -> Vec<jyt.search.Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let files = [jyt.search.Subject { path: real(s.path), given: s.given.clone(), names: s.names.clone() } for s in subjects]
     let home = std.sys.home_dir()
     if home is .Some(path) { home = .Some(real(path)) }
@@ -52,8 +52,12 @@ pub fn answers(subjects: Vec<jyt.search.Subject>, upto: jyt.search.Upto, until: 
 /// Where a file really is. A path in it starts there, and the folders above it are those of its project.
 priv fn real(path: str) -> str needs { std.sys.Fs } { jyt.place.plain(std.sys.Fs.resolve(path) ?? path) }
 
-priv fn folder(path: str, home: Option<str>) -> jyt.choice.Folder needs { std.sys.Fs } {
-    .{ has_catalog: kind(std.path.join(path, jyt.catalog.PATH)) is .Some(.File), is_top: kind(std.path.join(path, ".git")).is_some(), is_home: home is .Some(h) && h == path }
+priv fn folder(path: str, home: Option<str>) -> jyt.choice.Folder needs { jyt.users.Users, std.sys.Fs } {
+    let git = std.path.join(path, ".git")
+    let found = jyt.choice.Folder { has_catalog: kind(std.path.join(path, jyt.catalog.PATH)) is .Some(.File), has_git: kind(git).is_some(), is_home: home is .Some(h) && h == path, shared: jyt.users.Users.share(path) }
+    if found.has_catalog { found.schemas_of = jyt.users.Users.other(std.path.join(path, ".schemas")) }
+    if found.has_git { found.git_of = jyt.users.Users.other(git) }
+    found
 }
 
 priv fn catalog(path: str) -> Result<jyt.catalog.Catalog, str> needs { std.sys.Fs } {

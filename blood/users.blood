@@ -1,0 +1,25 @@
+/// Which other user has a say over a file. A service, because files in memory have no owner and no rights.
+namespace jyt.users
+
+pub service Users {
+    /// Who owns a file, a folder, or a link, as the start of a sentence. Empty if it is this user or an
+    /// administrator
+    fn other(path: str) -> str
+    /// Whether all users can add files to a folder, but not change those of others, as in `/tmp`. In a
+    /// folder without that, whoever adds a file can also replace those of this user.
+    fn share(folder: str) -> bool
+}
+
+/// On Windows, no file tells its owner, so none belongs to another user.
+pub layer Users.Disk: Users needs { std.os.Libc, std.sys.Fs } {
+    fn other(path: str) -> str {
+        if std.path.host_flavor() is .Windows { return "" }
+        let file = std.os.lstat(path) catch { std.os.Errno { .. } => { return "its owner is not known" } }
+        let owner = std.sys.stat_uid(file)
+        if owner == 0 || std.os.current_euid() is .Some(me) && me == owner { "" } else { "it belongs to user $owner" }
+    }
+    fn share(folder: str) -> bool {
+        let found = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(folder)) catch { std.sys.IoError { .. } => { return false } }
+        found.mode & 0o1002 == 0o1002
+    }
+}

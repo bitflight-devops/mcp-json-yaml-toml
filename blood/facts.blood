@@ -1,0 +1,74 @@
+/// What a choice can depend on, and what is known of it so far.
+namespace jyt.choice
+
+/// Something outside that a choice can depend on
+pub enum Fact {
+    Folder(str)
+    /// The catalog with this path
+    Catalog(str)
+    /// The text of a schema
+    Text(jyt.place.Place)
+}
+
+/// The choice cannot go on without these. All of them can be fetched side by side.
+pub struct Wants { pub facts: Vec<Fact> }
+
+/// What is in a folder, and who put it there
+pub struct Folder {
+    pub has_catalog: bool = false
+    pub has_git: bool = false
+    pub is_home: bool = false
+    /// Whether all users can add files to it, but not change those of others
+    pub shared: bool = false
+    /// Who else owns its `.schemas`, as in `jyt.users.Users`
+    pub schemas_of: str = ""
+    /// Who else owns its `.git`
+    pub git_of: str = ""
+}
+
+/// A fact that nobody has looked at yet must never count as absent, so no lookup says that one is not
+/// known: it fails with `Wants`, which only `jyt.gather` may catch.
+pub struct Facts {
+    priv folders: Map<str, Folder>
+    priv catalogs: Map<str, Result<jyt.catalog.Catalog, str>>
+    priv texts: Map<jyt.place.Place, Result<str, str>>
+}
+
+pub fn Facts.new() -> Facts { Facts { folders: Map.new(), catalogs: Map.new(), texts: Map.new() } }
+
+pub fn Facts.give_folder(mut f: Facts, path: str, move folder: Folder) { f.folders.insert(path.clone(), move folder) }
+
+/// Or why the catalog cannot be read
+pub fn Facts.give_catalog(mut f: Facts, path: str, move catalog: Result<jyt.catalog.Catalog, str>) { f.catalogs.insert(path.clone(), move catalog) }
+
+/// The file that holds the text, or why there is none
+pub fn Facts.give_text(mut f: Facts, place: jyt.place.Place, move file: Result<str, str>) { f.texts.insert(place.clone(), move file) }
+
+/// Goes on only if all of these are known, so that they are fetched side by side
+pub fn Facts.all(f: Facts, move facts: Vec<Fact>) fails { Wants } {
+    let missing = facts.filter() { fact => !f.has(fact) }
+    if !missing.is_empty() { fail Wants { facts: move missing } }
+}
+
+priv fn Facts.has(f: Facts, fact: Fact) -> bool {
+    match fact {
+        .Folder(path) => f.folders.contains(path),
+        .Catalog(path) => f.catalogs.contains(path),
+        .Text(place) => f.texts.contains(place),
+    }
+}
+
+pub fn Facts.folder(f: Facts, path: str) -> view Folder from { f } fails { Wants } {
+    let .Some(found) = f.folders.get_view(path) else { fail Wants { facts: [.Folder(path.clone())] } }
+    found
+}
+
+pub fn Facts.catalog(f: Facts, path: str) -> view Result<jyt.catalog.Catalog, str> from { f } fails { Wants } {
+    let .Some(found) = f.catalogs.get_view(path) else { fail Wants { facts: [.Catalog(path.clone())] } }
+    found
+}
+
+pub fn Facts.text(f: Facts, place: jyt.place.Place) -> view Result<str, str> from { f } fails { Wants } {
+    let .Some(found) = f.texts.get_view(place) else { fail Wants { facts: [.Text(place.clone())] } }
+    found
+}
