@@ -4,7 +4,8 @@ The shared catalog is in Git, and the added one on the web.
 
 CI counts the work of the processor for the server and for the programs that it starts,
 ``jyt-core`` and Git. The time in the operating system and the time spent waiting are not in
-the numbers. The web host and the Git host run on the same computer, so their work is.
+the numbers. The web host and the Git host run on the same computer, so the numbers include
+their work.
 """
 
 from __future__ import annotations
@@ -57,13 +58,13 @@ class ShopCatalog(Protocol):
     """A catalog that the shop uses. At first, its host does not have what the shop asks for.
 
     Attributes:
-        refusal: What the message of a check contains then.
+        refusal: What a check says after the host did not have what the shop asks for.
     """
 
     refusal: str
 
     def publish(self) -> str:
-        """Let the host have it, and return the address of the shop's schema."""
+        """Put what the shop asks for on the host, and return the address of the shop's schema."""
 
     def times_asked(self) -> int:
         """Count the requests that the host got."""
@@ -80,7 +81,7 @@ class AddedCatalog:
         data_schema("add_catalog", name="acme", uri=web.address("/catalog.json"))
 
     def publish(self) -> str:
-        """Let the host have the catalog, and return the address of the shop's schema."""
+        """Put the catalog on the host, and return the address of the shop's schema."""
         order = self.web.address("/order.json")
         self.web.schemas["/catalog.json"] = build_shop_catalog(order)
         self.web.schemas["/order.json"] = {"properties": {"id": {"type": "string"}}}
@@ -103,7 +104,7 @@ class SharedCatalog:
         extend(shop, f"git+{HOST}/orders.git#v9")
 
     def publish(self) -> str:
-        """Let the host have the tag, and return the address of the shop's schema."""
+        """Put the tag on the host, and return the address of the shop's schema."""
         catalog = build_shop_catalog("../contracts/order.schema.json")
         files = {".schemas/catalog.json": json.dumps(catalog)}
         commit = self.host.publish("orders", files, "v9")
@@ -119,14 +120,14 @@ def nothing_saved(
     tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Start a server with nothing saved, and change the settings that a result could depend on."""
-    # A Git hook names its repository in these, and a benchmark could write into that one
+    # In a Git hook, these name the repository of the hook, and a benchmark could write into it
     for name in REPOSITORY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     start_manager(tmp_path, mocker)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("no_proxy", "*")
-    # The first download in each minute of the clock reads all certificates. That costs more
-    # than ten times as much as the check, and would be in the numbers of some runs only
+    # The first download in each minute of the clock reads all certificates. That costs
+    # several times as much as the check, and would be in the numbers of some runs only
     monkeypatch.setattr(downloads, "KEEP_SECONDS", 1e9)
     # After a refusal, Git gets one second to tell the address of its host. In simulations on
     # one computer, it took up to 0.7 seconds. If a second is not enough, the check says that
@@ -162,7 +163,7 @@ def catalog(
     with start_web_host() as web:
         added = AddedCatalog(web)
         # The server asked the host when the catalog was added, and a check can repeat that
-        # answer without the catalog. A server that starts now has to ask for itself
+        # answer without reading the catalog. A server that starts now has to ask the host itself
         start_manager(tmp_path, mocker)
         yield added
 
