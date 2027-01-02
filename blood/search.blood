@@ -87,11 +87,9 @@ pub struct Note { pub topic: Topic, pub about: str, pub text: str }
 @derive(std.Json)
 pub struct Answer { pub outcome: Outcome, pub fitting: u64 = 0, pub notes: Vec<Note> = [] }
 
-pub struct Found { pub answers: Vec<Answer> }
-
 /// The answers stand in the order of the subjects. What goes wrong is the answer of the files that need
 /// it, and of no other. In a call, each address is asked for at most once, and each file is read at most once as
 /// what it can be: a data file, a catalog, a side file, or a schema. No address is open any more when it returns.
-pub fn find(subjects: Vec<Subject>, reach: Reach, upto: Upto, until: std.time.Timestamp) -> Found needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    Found { answers: jyt.gather.answers(subjects, reach, upto, until) }
+pub fn find(subjects: Vec<Subject>, reach: Reach, upto: Upto, until: std.time.Timestamp) -> Vec<Answer> needs { jyt.web.Web, jyt.users.Users, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    jyt.gather.answers(subjects, reach, upto, until)
 }

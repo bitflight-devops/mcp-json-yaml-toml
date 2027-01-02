@@ -6,7 +6,7 @@ priv struct Near {
     /// The path of its catalog, or where that would be
     catalog: str
     /// The path of the file, from the folder where the patterns start
-    name: str
+    path: str
     /// Whether it is outside the project, so that somebody else with the same project need not have it
     outside: bool
     /// Why it does not count, or empty
@@ -42,7 +42,7 @@ priv fn near(path: str, file: str, start: str, outside: bool, known: Facts) -> V
     // Whoever sets the home folder chooses what is in it
     let above = outside && !(known.home is .Some(home) && home == path)
     let distrusted = if above && !folder.schemas_of.is_empty() { "${folder.schemas_of}, and it is above the repository" } else { distrust(folder.schemas_of, folder.shared, path) }
-    [Near { catalog: jyt.place.under(path, jyt.catalog.PATH), name: file[start.len()..file.len()].clone(), outside, distrusted }]
+    [Near { catalog: jyt.place.under(path, jyt.catalog.PATH), path: file[start.len()..file.len()].clone(), outside, distrusted }]
 }
 
 priv fn all_above(path: str) -> Vec<str> {

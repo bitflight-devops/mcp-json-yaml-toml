@@ -340,12 +340,12 @@ test "a shared catalog that cannot be read does not end the search for an addres
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Env.Fixed(me()) } {
         put("/p/.git/HEAD", "")?
         put("/p/a/x.json", r#"{"$schema": "https://h/s.json"}"#)?
-        holds("/p/a", [], r#"{"extends": ["../../gone", "git+https://h/r.git"]}"#)?
+        holds("/p/a", [], r#"{"extends": ["../../gone", "git+https://h/r.git", "../../../q"]}"#)?
         holds("/p", [], r#"{"sources": {"https://h/": "../c"}}"#)?
         put("/p/c/s.json", "{}")?
         let seen = search(["/p/a/x.json"])?
         assert file_of(seen.first) == "/p/c/s.json"
-        assert seen.answers == "https://h/s.json by /p/a/x.json (Topic.NotRead /p/gone/.schemas/catalog.json: there is no such file) (Topic.NotRead /p/a/.schemas/config.json: extends[1] is in another Git repository, and this program reads none yet)"
+        assert seen.answers == "https://h/s.json by /p/a/x.json (Topic.NotRead /p/gone/.schemas/catalog.json: there is no such file) (Topic.NotRead /p/a/.schemas/config.json: extends[1] is in another Git repository, and this program reads none yet) (Topic.NotRead /p/a/.schemas/config.json: extends[2] leads out of the repository /p, to /q/.schemas/catalog.json)"
     }
 }
 

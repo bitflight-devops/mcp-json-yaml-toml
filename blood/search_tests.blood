@@ -39,7 +39,7 @@ priv fn search(paths: Vec<str>, with: With = .{}) -> Seen needs { std.sys.Fs, st
     defer std.sync.Shared.release_mutex(move heard)
     provide { jyt.web.Web.Canned(canned) } {
         provide { jyt.web.Web.Heard(heard), jyt.users.Users.Told(with.others) } {
-            let found = find(subjects, with.reach, with.upto, std.sys.Clock.wall()).answers
+            let found = find(subjects, with.reach, with.upto, std.sys.Clock.wall())
             Seen { first: found[0].clone(), answers: std.text.join([shown(a) for a in found], "\n"), asked: std.sync.Shared.with_mutex(heard) { mut h => std.text.join(h, " ") } }
         }
     }

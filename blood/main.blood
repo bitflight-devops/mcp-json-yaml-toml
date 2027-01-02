@@ -92,7 +92,7 @@ priv fn search(ask: Search) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Env,
     }
     let now = std.sys.Clock.wall()
     provide { jyt.web.Web.Helper(ask.helper), jyt.users.Users.Disk } {
-        let answers = jyt.search.find(subjects, ask.reach, ask.upto, std.time.add(now, std.time.seconds(WAIT)) ?? now).answers
+        let answers = jyt.search.find(subjects, ask.reach, ask.upto, std.time.add(now, std.time.seconds(WAIT)) ?? now)
         let next: u64 = 0
         for i in 0..out.len() { if out[i].unread is .None { out[i].answer = .Some(answers[next].clone()); next += 1 } }
     }

@@ -1,13 +1,13 @@
 /// The catalogs that count for a file, one distance after the other.
 namespace jyt.choice
 
-/// A catalog that counts, or a side file that names one which cannot be read
-priv struct Shelf {
-    path: str
-    /// The side file that names it, unless it is that of a folder above the file
-    extended_by: str = ""
-    /// Why it cannot be read, or empty. That of a catalog itself is not known yet
-    why: str = ""
+/// What stands at one distance
+priv enum Shelf {
+    /// A catalog that counts. `extended_by` is the side file that names it, or empty if that is the one of a
+    /// folder above the file
+    Catalog { path: str, extended_by: str }
+    /// A side file that could bring in catalogs, and why nobody can get to them
+    Lost { side: str, why: str }
 }
 
 /// The notes of an answer
@@ -32,10 +32,12 @@ priv struct Walk {
     nears: Vec<Near>
     /// How many of the folders it has reached
     reached: u64 = 0
-    /// The catalogs at this distance, which count alike
+    /// What counts alike at this distance
     level: Vec<Shelf> = []
-    /// Those of this folder that had their turn. Repositories can name each other
+    /// The catalogs of this folder that had their turn. Repositories can name each other
     seen: Set<str>
+    /// The side file whose `root` ended it, or empty
+    root: str = ""
 }
 
 fn Walk.new(nears: Vec<Near>) -> Walk { Walk { nears: nears.clone(), seen: Set.new() } }
@@ -55,80 +57,87 @@ fn Walk.next(mut w: Walk, known: Facts, mut told: Told) -> bool fails { Wants } 
         w.reached += 1
         if near.distrusted.is_empty() {
             w.seen = Set.new()
-            w.level = [Shelf { path: near.catalog.clone() }]
+            w.seen.insert(near.catalog.clone())
+            w.level = [.Catalog { path: near.catalog.clone(), extended_by: "" }]
         } else {
             told.note(.NotTrusted, near.catalog, near.distrusted)
         }
     }
-    for shelf in w.level {
-        w.seen.insert(shelf.path.clone())
-        told.read.insert(shelf.path.clone())
-    }
+    for shelf in w.level { if shelf is .Catalog { path, .. } { told.read.insert(path.clone()) } }
     true
 }
 
 /// Whether no folder further away counts. Nobody knows whether a side file that cannot be read says so.
-priv fn Walk.ends(w: Walk, known: Facts) -> bool fails { Wants } {
-    match known.side(side_of(w.near().catalog) ?? "")? { .Absent => false, .Broken(_) => true, .Holds(side) => side.root }
+priv fn Walk.ends(mut w: Walk, known: Facts) -> bool fails { Wants } {
+    let at = jyt.side.of(w.near().catalog) ?? ""
+    match known.side(at)? {
+        .Absent => false,
+        .Broken(_) => true,
+        .Holds(side) => { if side.root { w.root = at.clone() }; side.root },
+    }
 }
 
-/// The catalogs that those of this distance name for the file, each once
-priv fn Walk.extended(w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> fails { Wants } {
-    let found: Map<str, Shelf> = Map.new()
-    let naming = [s.path.clone() for s in w.level if s.why.is_empty() && s.is_main()]
-    known.all([.Side(side_of(path) ?? "") for path in naming])?
-    for path in naming {
-        let at = side_of(path) ?? ""
+/// The folders that would count without a root, as a sentence, or nothing if there are none. Only a walk that
+/// is over knows.
+fn Walk.kept_away(w: Walk) -> Option<str> {
+    let away = [jyt.place.above(n.catalog) ?? "" for n in w.nears[w.reached..w.nears.len()] if n.distrusted.is_empty()]
+    if w.root.is_empty() || away.is_empty() { .None } else { .Some("root in ${w.root} ends the search there, so what is further away does not count: ${std.text.join(away, ", ")}") }
+}
+
+/// What the catalogs of this distance bring in for the file, each catalog once
+priv fn Walk.extended(mut w: Walk, known: Facts, mut told: Told) -> Vec<Shelf> fails { Wants } {
+    let found: Vec<Shelf> = []
+    let sides = [at.clone() for at in [s.main_side() for s in w.level] if at is .Some(at)]
+    known.all([.Side(at.clone()) for at in sides])?
+    for at in sides {
         told.unknown_keys(at, known)?
         match known.side(at)? {
-            .Broken(why) => { found.insert(at.clone(), Shelf { path: at.clone(), why: why.clone() }) },
             .Absent => {},
+            .Broken(why) => found.push(.Lost { side: at.clone(), why: why.clone() }),
             .Holds(side) => {
                 for i in 0..side.extends.len() {
-                    if best(side.extends[i].files, w.near().name) is .None { continue }
+                    if best(side.extends[i].files, w.near().path) is .None { continue }
                     let shelf = named(side, i, at, known)?
-                    if !w.seen.contains(shelf.path) && !found.contains(shelf.path) { found.insert(shelf.path.clone(), shelf) }
+                    if shelf is .Catalog { path, .. } && !w.seen.insert(path.clone()) { continue }
+                    found.push(shelf)
                 }
             },
         }
     }
-    found.values()
+    found
 }
 
-/// The catalog that an entry of `extends` names, or the side file if nobody can get there
+/// What an entry of `extends` brings in
 priv fn named(side: view jyt.side.Side, i: u64, at: str, known: Facts) -> Shelf fails { Wants } {
     let path = match side.extends[i].catalog {
-        .Git => { return Shelf { path: at.clone(), why: "extends[$i] is in another Git repository, and this program reads none yet" } },
+        .Git => { return .Lost { side: at.clone(), why: "extends[$i] is in another Git repository, and this program reads none yet" } },
         .File(path) => known.meant(path)?,
         .Folder(path) => jyt.place.under(known.meant(path)?, jyt.catalog.PATH),
     }
-    if outside(side, path, known)? is .Some(where) { return Shelf { path: at.clone(), why: "extends[$i] $where" } }
-    Shelf { path: path.clone(), extended_by: at.clone() }
+    if outside(side, path, known)? is .Some(where) { return .Lost { side: at.clone(), why: "extends[$i] $where" } }
+    .Catalog { path, extended_by: at.clone() }
 }
 
-/// Whether what its side file says about other catalogs counts for it. Another catalog in the same folder
-/// shares its own entries and nothing else.
-fn Shelf.is_main(s: Shelf) -> bool { s.path.ends_with("/${jyt.catalog.PATH}") }
+/// The file that it is about
+fn Shelf.file(s: Shelf) -> str { match s { .Catalog { path, .. } => path.clone(), .Lost { side, .. } => side.clone() } }
 
-/// Where the side file of a catalog would be. In a folder with another name, a `config.json` can be any file.
-priv fn side_of(catalog: str) -> Option<str> {
-    let folder = jyt.place.above(catalog) ?? ""
-    if folder.ends_with("/.schemas") { .Some(jyt.place.under(folder, "config.json")) } else { .None }
-}
+/// The side file that says which other catalogs count, and for which files no public schema does. Another
+/// catalog in the same folder shares its own entries and nothing else.
+fn Shelf.main_side(s: Shelf) -> Option<str> { if s is .Catalog { path, .. } && path.ends_with("/${jyt.catalog.PATH}") { jyt.side.of(path) } else { .None } }
 
-/// Why there is no such catalog, or empty. One can have only a side file, and then it has no entries.
-fn Shelf.missing(s: Shelf, known: Facts) -> str fails { Wants } {
-    if !s.why.is_empty() { return s.why.clone() }
-    if !(known.catalog(s.path)? is .Absent) { return "" }
-    if s.is_main() && !(known.side(side_of(s.path) ?? "")? is .Absent) { return "" }
-    "there is no such file"
+/// Why there is no such catalog, or nothing. One can have only a side file, and then it has no entries.
+fn Shelf.missing(s: Shelf, known: Facts) -> Option<str> fails { Wants } {
+    if s is .Lost { why, .. } { return .Some(why.clone()) }
+    if !(known.catalog(s.file())? is .Absent) { return .None }
+    if s.main_side() is .Some(at) && !(known.side(at)? is .Absent) { return .None }
+    .Some("there is no such file")
 }
 
 /// The pattern that fits a file most closely: one that also names a folder, or else the first
-priv fn best(patterns: Vec<str>, name: str) -> Option<str> {
+priv fn best(patterns: Vec<str>, path: str) -> Option<str> {
     let found: Option<str> = .None
     for p in patterns {
-        if !jyt.patterns.fits(p, name) { continue }
+        if !jyt.patterns.fits(p, path) { continue }
         if jyt.patterns.names_folder(p) { return .Some(p.clone()) }
         if found is .None { found = .Some(p.clone()) }
     }

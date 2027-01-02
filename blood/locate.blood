@@ -45,7 +45,7 @@ priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told:
     if !missing.is_empty() { return .Unusable(missing) }
     let said: Vec<str> = []
     if !folders.is_empty() { said.push("No source and no readable JSON file has this address in ${std.text.join(folders, ", ")}") }
-    if kept_away(nears, known)? is .Some(why) { said.push(why.clone()) }
+    if walk.kept_away() is .Some(why) { said.push(why.clone()) }
     .Nowhere(std.text.join(said, ". "))
 }
 
@@ -55,10 +55,9 @@ priv fn locate(place: jyt.place.Place, nears: Vec<Near>, known: Facts, mut told:
 priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: Told, mut folders: Vec<str>) -> Vec<Held> fails { Wants } {
     let there: Vec<str> = []
     for shelf in level {
-        let why = shelf.missing(known)?
-        if why.is_empty() { there.push(shelf.path.clone()) } else { told.note(.NotRead, shelf.path, why) }
+        if shelf.missing(known)? is .Some(why) { told.note(.NotRead, shelf.file(), why) } else { there.push(shelf.file()) }
     }
-    let sides = [at.clone() for at in [side_of(path) for path in there] if at is .Some(at)]
+    let sides = [at.clone() for at in [jyt.side.of(path) for path in there] if at is .Some(at)]
     known.all([.Side(at.clone()) for at in sides])?
     for at in sides { told.unknown_keys(at, known)? }
     let by_source = [in_source(path, place, known)? for path in there]
@@ -78,7 +77,7 @@ priv fn held(level: Vec<Shelf>, place: jyt.place.Place, known: Facts, mut told: 
 /// What the source with the longest start leads to, or nothing if none is for the address
 priv fn in_source(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Held> fails { Wants } {
     let .Web(address) = place else { return .None }
-    let .Some(at) = side_of(catalog) else { return .None }
+    let .Some(at) = jyt.side.of(catalog) else { return .None }
     let side = match known.side(at)? {
         .Broken(why) => { return .Some(.Unclear("$at cannot be read, and its key sources could say where this schema is: $why")) },
         .Absent => { return .None },
@@ -111,8 +110,8 @@ priv fn name_unusable(at: str, known: Facts, mut told: Told) fails { Wants } {
     for i in 0..side.extends.len() {
         let shelf = named(side, i, at, known)?
         let why = shelf.missing(known)?
-        if why.is_empty() && known.catalog(shelf.path)? is .Broken(text) { why = text.clone() }
-        if !why.is_empty() { told.note(.NotRead, shelf.path, why) }
+        if why is .None && known.catalog(shelf.file())? is .Broken(text) { why = .Some(text.clone()) }
+        if why is .Some(why) { told.note(.NotRead, shelf.file(), why) }
     }
     for source in side.sources {
         let folder = known.meant(source.folder)?
@@ -147,18 +146,4 @@ priv fn beside(catalog: str, place: jyt.place.Place, known: Facts) -> Option<Hel
     let .Some(own) = found else { return .None }
     let path = jyt.place.under(folder, own.name)
     .Some(if own.says is .Err(why) { .Unclear("$path cannot be read, and could be this schema: $why") } else { .File(path) })
-}
-
-/// The folders that would count without a root, as a sentence, or nothing if there are none
-priv fn kept_away(nears: Vec<Near>, known: Facts) -> Option<str> fails { Wants } {
-    for i in 0..nears.len() {
-        if !nears[i].distrusted.is_empty() { continue }
-        let at = side_of(nears[i].catalog) ?? ""
-        let side = known.side(at)?
-        if side is .Broken(_) { return .None }
-        if !(side is .Holds(s) && s.root) { continue }
-        let away = [jyt.place.above(n.catalog) ?? "" for n in nears[i + 1..nears.len()] if n.distrusted.is_empty()]
-        return if away.is_empty() { .None } else { .Some("root in $at ends the search there, so what is further away does not count: ${std.text.join(away, ", ")}") }
-    }
-    .None
 }

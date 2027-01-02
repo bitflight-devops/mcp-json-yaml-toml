@@ -5,6 +5,14 @@ namespace jyt.side
 /// Where a project keeps it
 pub const PATH: str = ".schemas/config.json"
 
+/// Where the side file of a catalog would be, if it can have one. In a folder with another name, a
+/// `config.json` can be any file.
+pub fn of(catalog: str) -> Option<str> {
+    let folder = jyt.place.above(catalog)?
+    let side = jyt.place.under(jyt.place.above(folder)?, PATH)
+    if jyt.place.above(side) is .Some(f) && f == folder { .Some(side) } else { .None }
+}
+
 priv const GIT: str = "git+https://host/team/repository.git#version"
 priv const START: str = "https://schemas.example.com/product/contracts/"
 
