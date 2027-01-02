@@ -52,6 +52,13 @@ test "a name beyond ASCII is found however the link spells it" {
     assert says(r##"{"$ref": "#n%31", "$defs": {"a": {"$anchor": "n1", "type": "string"}}}"##, "1") == "breaks\n/0 not string (#/$$defs/a/type)"
 }
 
+test "a percent sign in a link is read before the steps of its path are told apart" {
+    let schema = r##"{"$ref": "LINK", "$defs": {"a/b": {"type": "string"}, "a%2Fb": {"type": "null"}, "a": {"b": {"type": "boolean"}}}}"##
+    for (link, want) in [("#%2F$$defs%2Fa~1b", "string (#/$$defs/a/b/type)"), ("#/%24defs/a%7E1b", "string (#/$$defs/a/b/type)"), ("#/$$defs/a%2Fb", "boolean (#/$$defs/a/b/type)"), ("#/$$defs/a%252Fb", "null (#/$$defs/a%2Fb/type)")] {
+        assert says(schema.replace("LINK", link), "1") == "breaks\n/0 not $want"
+    }
+}
+
 test "a link by scope to a name that is not meant for that is a plain link" {
     let schema = r##"{"$id": "http://x.org/a", "$ref": "one", "$defs": {
         "one": {"$id": "one", "$dynamicAnchor": "n", "type": "object", "properties": {"x": {"$ref": "two"}, "y": {"$dynamicRef": "#n"}}},

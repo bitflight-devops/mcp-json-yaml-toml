@@ -265,14 +265,16 @@ priv fn target(mut b: Builder, address: str, part: str) -> u32 fails { Absent, U
     let root = root_at(mut b, address)?
     // Its own rules give its parts their names and addresses
     build(mut b)
-    if part.is_empty() { return root }
-    if !part.starts_with("/") {
-        let .Some(node) = b.places.lookup_str("$address#${decoded(part)}") else { fail Unusable { why: .Nowhere("$address#$part") } }
+    // The percent signs go first, so "%2F" parts two steps as "/" does: https://www.rfc-editor.org/rfc/rfc6901#section-6
+    let path = decoded(part)
+    if path.is_empty() { return root }
+    if !path.starts_with("/") {
+        let .Some(node) = b.places.lookup_str("$address#$path") else { fail Unusable { why: .Nowhere("$address#$part") } }
         return node
     }
     let n = b.schema.nodes[root.to_u64()]
     let place = n.place
-    let steps = part.split("/")
+    let steps = path.split("/")
     for i in 1..steps.len() {
         let .Some(row) = inside(mut b, place, steps[i]) else { fail Unusable { why: .Nowhere("$address#$part") } }
         place.row = row.to_u32()
@@ -284,11 +286,10 @@ priv fn target(mut b: Builder, address: str, part: str) -> u32 fails { Absent, U
     node
 }
 
-/// The row of a part of an address, which is a name or the number of an item
+/// The row of a step of a path, which is a name or the number of an item
 priv fn inside(mut b: Builder, place: Place, step: str) -> Option<u64> {
-    let text = decoded(step)
     let t = b.schema.tape_of(place)
     let row = place.row.to_u64()
-    if !(t.rows[row].type is .List) { return entry(mut b, place, text.replace("~1", "/").replace("~0", "~")) }
-    entry(mut b, place, "${std.num.parse_u64(text) ?? std.u64.MAX}")
+    if !(t.rows[row].type is .List) { return entry(mut b, place, step.replace("~1", "/").replace("~0", "~")) }
+    entry(mut b, place, "${std.num.parse_u64(step) ?? std.u64.MAX}")
 }
