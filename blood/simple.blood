@@ -39,7 +39,7 @@ pub fn size(t: jyt.tape.Tape, at: u64) -> u64 {
 }
 
 /// The steps that it takes to read a value once, if it is more than a short one
-priv fn weight(t: jyt.tape.Tape, at: u64) -> u64 {
+pub fn weight(t: jyt.tape.Tape, at: u64) -> u64 {
     let bytes: u64 = 0
     for i in at..t.after(at) { bytes += t.key(i).len + t.value(i).len }
     t.after(at) - at - 1 + bytes / BYTES_IN_ONE
@@ -96,7 +96,7 @@ priv fn unclear(t: jyt.tape.Tape, at: u64) -> Option<(u64, jyt.rules.Why)> {
 }
 
 /// How many names or items a value has, with the work for that
-priv fn count(mut r: Run, t: jyt.tape.Tape, at: u64) -> u64 {
+pub fn count(mut r: Run, t: jyt.tape.Tape, at: u64) -> u64 {
     let n = size(t, at)
     work(mut r, n / 16)
     n
@@ -165,7 +165,7 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
         .MinMembers(k) | .MaxMembers(k) => {
             if !(type is .Object) { return .Fits }
             let n = count(mut r, t, at)
-            if rule is .MinMembers(_) { (n >= k.to_u64(), .MinMembers) } else { (n <= k.to_u64(), .MaxMembers) }
+            if rule is .MinMembers(_) { (n >= k.to_u64(), .MinMembers(k)) } else { (n <= k.to_u64(), .MaxMembers) }
         },
         .Unique => {
             if !(type is .List) { return .Fits }
@@ -182,7 +182,7 @@ priv fn simple(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.rule
             }
         },
         .Needs => {
-            if !(type is .Object) || !find(mut r, t, at, s.tape_of(place).key(place.row.to_u64())) { return .Fits }
+            if !(type is .Object) || !find(mut r, t, at, s.tape_of(place).key(place.row.to_u64())).is_some() { return .Fits }
             return missing(mut r, s, t, place, NONE, at)
         },
         _ => { return .Fits },

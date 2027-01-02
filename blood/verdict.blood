@@ -204,9 +204,8 @@ priv fn one(mut c: Check, mut seen: Seen, t: jyt.tape.Tape, at: u64, part: jyt.w
     if !tells { return }
     let new = c.run.found.faults[faults..].to_vec()
     if !new.is_empty() { jyt.words.of_faults(mut seen.faults, mut c.run, c.schema, t, at, part, new[0..], faults) }
-    let found = c.run.found
-    for i in doubts..found.doubts.len() {
-        let said = jyt.words.of_doubt(c.schema, t, at, part, found.doubts[i])
+    for d in c.run.found.doubts[doubts..].to_vec() {
+        let said = jyt.words.of_doubt(mut c.run, c.schema, t, at, part, d)
         let known = for j in 0..seen.open.len() { if seen.open[j].said.why == said.why { if seen.open[j].said.link == said.link { seen.open[j].values = true } else { seen.open[j].links = true }; break true } } else { false }
         if !known { seen.open.push(Open { said, values: false, links: false }) }
     }

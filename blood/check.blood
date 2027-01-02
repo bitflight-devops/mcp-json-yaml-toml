@@ -366,7 +366,7 @@ priv fn one_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.ru
     match rule {
         .Members(m) => if type is .Object { members(mut r, s, t, place, s.members[m.to_u64()], at) } else { .Fits },
         .Names(n) => if type is .Object { names(mut r, s, t, place, n, at) } else { .Fits },
-        .When(n) => if type is .Object && find(mut r, t, at, s.tape_of(place).key(place.row.to_u64())) { node(mut r, s, t, n, at) } else { .Fits },
+        .When(n) => if type is .Object && find(mut r, t, at, s.tape_of(place).key(place.row.to_u64())).is_some() { node(mut r, s, t, n, at) } else { .Fits },
         .Items { from, until, rest } => if type is .List { items(mut r, s, t, from, until, rest, at) } else { .Fits },
         .Contains { node, least, most, marks } => if type is .List { contains(mut r, s, t, place, node, least, most, marks, at) } else { .Fits },
         .Link(n) => node(mut r, s, t, n, at),
@@ -391,12 +391,13 @@ priv fn one_step(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, rule: jyt.ru
     }
 }
 
-priv fn find(mut r: Run, t: jyt.tape.Tape, at: u64, name: [u8]) -> bool {
+/// The row of a name of an object, with the work to look for it
+pub fn find(mut r: Run, t: jyt.tape.Tape, at: u64, name: [u8]) -> Option<u64> {
     let n: u64 = 0
     let i = at + 1
     while i < t.after(at) && !std.bytes.eq(t.key(i), name) { n += 1; i = t.after(i) }
     work(mut r, n / 16)
-    i < t.after(at)
+    if i < t.after(at) { .Some(i) } else { .None }
 }
 
 priv fn finds(mut r: Run, s: jyt.rules.Schema, pattern: u32, text: [u8]) -> bool fails { jyt.pattern.Problem } {
@@ -489,10 +490,10 @@ priv fn put_at(mut faults: Vec<Fault>, at: u64) {
         f.at = at
         for form in mut f.forms { form.0 = at }
         f.broken = match std.mem.replace(mut f.broken, .Never) {
-            .NoForm { forms, others, more, only } => {
+            .NoForm { forms, others, more, only, of } => {
                 for form in mut forms { put_at(mut form.faults, at) }
                 for form in mut others { put_at(mut form.faults, at) }
-                .NoForm { forms: move forms, others: move others, more, only }
+                .NoForm { forms: move forms, others: move others, more, only, of }
             },
             other => move other,
         }
@@ -593,7 +594,7 @@ priv fn contains(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.r
         i = t.after(i)
     }
     let limit = if most == NONE { std.u64.MAX } else { most.to_u64() }
-    if sure + dates + perhaps < least.to_u64() || sure > limit { return fault(mut r, s, t, at, place, .Contains { found: sure, least, most: row_or_none(most) }) }
+    if sure + dates + perhaps < least.to_u64() || sure > limit { return fault(mut r, s, t, at, place, .Contains { node: n, found: sure, least, most: row_or_none(most) }) }
     if sure + dates >= least.to_u64() && sure + dates + perhaps <= limit { return .Fits }
     if r.mode is .Ask | .Weigh { return .Unsure }
     i = at + 1
@@ -620,7 +621,7 @@ priv fn not(mut r: Run, s: jyt.rules.Schema, t: jyt.tape.Tape, place: jyt.rules.
     let answer = strict(mut r, s, t, n, at)
     r.marks.truncate(mark)
     match answer {
-        .Fits => fault(mut r, s, t, at, place, .Not),
+        .Fits => fault(mut r, s, t, at, place, .Not(n)),
         .Breaks => .Fits,
         .Unsure => {
             if r.mode is .Ask | .Weigh { return .Unsure }

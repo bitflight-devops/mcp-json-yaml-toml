@@ -476,3 +476,23 @@ test "names are only counted exactly if all of them were read" {
     ] { assert of(rule, "{\"x\": 1}")? == ".a.x is not allowed by the schema, which takes $want" }
     assert of(forms(65, "properties", "n"), "{\"x\": 1, \"y\": 2}")? == ".a has \"x\" and \"y\", which the schema does not allow: it takes at least 64 other names, $such"
 }
+
+/// A schema that asks for the schema `name` many times
+priv fn linked(name: str) -> str { "{\"allOf\": [${std.text.join(["{\"$$ref\": \"#/$name\"}" for _ in 0..200], ", ")}]}" }
+
+test "the sentences about a file have a limit, and say less behind it" {
+    let schema = "{\"a\": ${linked("b")}, \"b\": ${linked("c")}, \"c\": ${linked("d")}, \"d\": {\"type\": \"string\"}, \"properties\": {\"m\": {\"type\": \"string\"}, \"n\": {\"not\": {\"$$ref\": \"#/a\"}}, \"o\": {\"type\": \"string\"}, \"p\": ${closed("\"properties\": {\"q\": {}}")}, \"r\": {\"required\": [\"s\"]}}}"
+    assert said(schema, "{\"m\": 1, \"n\": \"x\", \"o\": 1, \"p\": {\"x\": 1}, \"r\": {}}")? == [
+        "Line 1: .m is 1, and the schema takes a string.",
+        "Line 1: .n does not fit the schema, and the check took too many steps to say why.",
+        "Line 1: .o does not fit the schema, and the check took too many steps to say why.",
+        "Line 1: .p.x is not allowed by the schema.",
+        "Line 1: .r does not have \"s\", which the schema requires.",
+    ]
+    // With fewer links, all of them say why
+    assert said(schema.replace("{\"$$ref\": \"#/d\"}, ", ""), "{\"n\": \"x\", \"o\": 1, \"p\": {\"x\": 1}}")? == [
+        "Line 1: .n is \"x\", and the schema takes anything but a string.",
+        "Line 1: .o is 1, and the schema takes a string.",
+        "Line 1: .p.x is not allowed by the schema, which takes only \"q\".",
+    ]
+}

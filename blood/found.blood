@@ -10,7 +10,9 @@ pub enum Broken {
     Unknown { names: Option<u32>, patterns: Option<u32> },
     /// A set of types, as in `jyt.rules.TYPES`
     Type(u8),
-    Const, Enum, Minimum, Above, Maximum, Below, Multiple, MinLength, MaxLength, Pattern, MinItems, MaxItems, MinMembers, MaxMembers,
+    Const, Enum, Minimum, Above, Maximum, Below, Multiple, MinLength, MaxLength, Pattern, MinItems, MaxItems, MaxMembers,
+    /// So many names have to be there
+    MinMembers(u32),
     /// The item is equal to the one in this row
     Twice(u64),
     /// The object does not have a name, which stands in this row of the schema
@@ -19,19 +21,19 @@ pub enum Broken {
     Needs(u32),
     /// The name of the value, and not the value, breaks these rules
     Name(Vec<Fault>),
-    /// So many items fit, for sure
-    Contains { found: u64, least: u32, most: Option<u32> },
-    /// The value fits what it may not fit
-    Not,
-    /// The value fits none of the forms at the rule, and is equally close to these. `only` says that it cannot be
+    /// So many items fit this node, for sure
+    Contains { node: u32, found: u64, least: u32, most: Option<u32> },
+    /// The value fits this node, and may not
+    Not(u32),
+    /// The value fits none of the `of` forms at the rule, and is equally close to these. `only` says that it cannot be
     /// meant as any other form. Then `others` has the forms for another type. `more` forms of both are not listed,
     /// because there are so many, or because forms are inside forms inside forms
-    NoForm { forms: Vec<Form>, others: Vec<Form>, more: u32, only: bool },
-    /// The value may fit only one form, and fits these, which count from 0
-    Several(Vec<u32>),
-    /// Each form that can be meant takes other values here, and none takes this one. `missing` is the
-    /// name, if the value does not have it at all
-    Values { values: Vec<jyt.rules.Place>, missing: Option<jyt.rules.Place> },
+    NoForm { forms: Vec<Form>, others: Vec<Form>, more: u32, only: bool, of: u32 },
+    /// The value may fit only one of the forms that start here in `lists`, and fits these, which count from 0
+    Several { from: u32, forms: Vec<u32> },
+    /// Each form that can be meant takes other values here, and none takes this one. These rules name them, and each
+    /// has whether it is a list of values. `missing` is the name, if the value does not have it at all
+    Values { rules: Vec<(jyt.rules.Place, bool)>, missing: Option<jyt.rules.Place> },
     /// The value, or a part of it, breaks a rule, and nobody found which one. `long` says that the steps ran out, and
     /// otherwise it is too deep
     Hidden { long: bool },
@@ -162,15 +164,15 @@ priv fn identity(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault, likeness: u64)
         .Values { missing: .Some(name), .. } => std.hash.xxh64(s.tape_of(name).key(name.row.to_u64()), 2),
         .Const | .Enum | .Twice(_) | .Values { .. } => t.hash(at),
         .Type(bits) => joined(bits.to_u64(), about(t, at)),
-        .MinItems | .MaxItems | .MinMembers | .MaxMembers => joined(own.hash(rule), size(t, at)),
+        .MinItems | .MaxItems | .MinMembers(_) | .MaxMembers => joined(own.hash(rule), size(t, at)),
         .Contains { found, .. } => found,
-        .Several(forms) => { let h = about(t, at); for i in forms { h = joined(h, i.to_u64()) }; h },
+        .Several { forms, .. } => { let h = about(t, at); for i in forms { h = joined(h, i.to_u64()) }; h },
         .NoForm { forms, .. } => {
             let h = about(t, at)
             for form in forms { for g in form.faults { h = joined(h, g.id + g.times) } }
             h
         },
-        .Not | .Hidden { .. } => about(t, at),
+        .Not(_) | .Hidden { .. } => about(t, at),
         .Minimum | .Above | .Maximum | .Below | .Multiple | .MinLength | .MaxLength | .Pattern => joined(own.hash(rule), about(t, at)),
     }
     joined(joined(std.hash.xxh64(own.key(rule), 3), likeness), detail)

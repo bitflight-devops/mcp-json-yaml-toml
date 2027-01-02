@@ -24,6 +24,18 @@ priv fn own_text(s: jyt.rules.Schema, file: u32, row: u32) -> str {
     if t.rows[row.to_u64()].type is .Object | .List { "..." } else { std.text.from_utf8_lossy(t.value(row.to_u64())) }
 }
 
+/// The values that rules name, each once
+priv fn own_texts(s: jyt.rules.Schema, rules: Vec<(jyt.rules.Place, bool)>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (p, list) in rules {
+        if !list { out.push(own_text(s, p.file, p.row)); continue }
+        let end = s.tape_of(p).after(p.row.to_u64())
+        let row = p.row.to_u64() + 1
+        while row < end { let text = own_text(s, p.file, row.to_u32()); if !out.contains(text) { out.push(move text) }; row = s.tape_of(p).after(row) }
+    }
+    out
+}
+
 priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
     let file = f.place.file
     let what = match f.broken {
@@ -31,22 +43,22 @@ priv fn fault_text(s: jyt.rules.Schema, t: jyt.tape.Tape, f: Fault) -> str {
         .Unknown { names, patterns } => "unknown${if names is .Some(row) { ", names at ${place_text(s, .{ file, row })}" } else { "" }}${if patterns is .Some(row) { ", patterns at ${place_text(s, .{ file, row })}" } else { "" }}",
         .Type(bits) => { let out = "not"; let bit: u8 = 1; for name in jyt.rules.TYPES { if bits & bit != 0 { out.push(" $name") }; bit <<= 1 }; out },
         .Const => "const", .Enum => "enum", .Minimum => "minimum", .Above => "above", .Maximum => "maximum", .Below => "below", .Multiple => "multiple",
-        .MinLength => "min length", .MaxLength => "max length", .Pattern => "pattern", .MinItems => "min items", .MaxItems => "max items", .MinMembers => "min members", .MaxMembers => "max members",
+        .MinLength => "min length", .MaxLength => "max length", .Pattern => "pattern", .MinItems => "min items", .MaxItems => "max items", .MinMembers(_) => "min members", .MaxMembers => "max members",
         .Twice(first) => "the same as ${path(t, first)}",
         .Missing(name) => "misses ${own_text(s, file, name)}",
         .Needs(name) => "needs ${own_text(s, file, name)}",
         .Name(faults) => "its name [${std.text.join([fault_text(s, t, g) for g in faults], "; ")}]",
         .Contains { found, least, most } => "contains $found, not $least to ${if most is .Some(n) { "$n" } else { "any" }}",
-        .Not => "not that",
+        .Not(_) => "not that",
         .NoForm { forms, others, more } => {
             let all: Vec<str> = []
             for g in forms { all.push("${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}") }
             for g in others { all.push("other ${g.index}: ${std.text.join([fault_text(s, t, h) for h in g.faults], ", ")}") }
             "none of ${all.len() + more.to_u64()} [${std.text.join(all, "; ")}]"
         },
-        .Several(forms) => "fits ${std.text.join(["$i" for i in forms], " ")}",
+        .Several { forms, .. } => "fits ${std.text.join(["$i" for i in forms], " ")}",
         .Hidden { .. } => "hidden",
-        .Values { values, missing } => "${if missing is .Some(p) { "misses ${place_text(s, p)}, which is" } else { "not" }} ${std.text.join([own_text(s, v.file, v.row) for v in values], " ")}",
+        .Values { rules, missing } => "${if missing is .Some(p) { "misses ${place_text(s, p)}, which is" } else { "not" }} ${std.text.join(own_texts(s, rules), " ")}",
     }
     let chosen = if f.chosen is .Some(c) { if f.guessed().is_none() { ", the only one of ${c.of}" } else { ", the closest of ${c.of}" } } else { "" }
     "${path(t, f.at)} $what (${place_text(s, f.place)}$chosen)${if f.times > 1 { " x${f.times}" } else { "" }}"

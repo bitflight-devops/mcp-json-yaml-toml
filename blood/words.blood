@@ -42,15 +42,16 @@ pub struct Told { pub text: str, pub of: Vec<u64>, pub rule: jyt.rules.Place }
 /// A sentence, and the reason in it. Links that could not be used for the same reason differ in `link`
 pub struct Said { pub text: str, pub why: str, pub link: str }
 
-priv fn path_of(t: jyt.tape.Tape, root: u64, at: u64) -> str {
-    let way = jyt.way.Way.new(root)
+/// The key path of a rule in its file
+priv fn path_in(t: jyt.tape.Tape, at: u64) -> str {
+    let way = jyt.way.Way.new(0)
     way.go(t, at)
     way.path(t)
 }
 
 /// The value at the start of a sentence, with its line if that is known
-priv fn subject(t: jyt.tape.Tape, root: u64, at: u64, part: Part) -> str {
-    let path = jyt.path.short(path_of(t, root, at))
+priv fn subject(mut r: jyt.check.Run, t: jyt.tape.Tape, root: u64, at: u64, part: Part) -> str {
+    let path = jyt.path.short(r.way(t, root, at).path(t))
     let line = t.line_of(at)
     match part {
         .File | .Without(_) | .Only(_) => if path.is_empty() { if part is .Only(n) { "Document $n" } else { "The file" } } else if line > 0 { "Line $line: $path" } else { move path },
@@ -101,30 +102,29 @@ priv fn spell(t: jyt.tape.Tape, at: u64, mut out: str) {
     out.push(if object { "}" } else { "]" })
 }
 
-/// The text of each of these values of the schema that may stand at a place, with its type
-priv fn taken(mut r: jyt.check.Run, s: jyt.rules.Schema, a: jyt.check.Allowed, places: [jyt.rules.Place]) -> Map<str, u8> {
+/// The text of each value that these rules name and that may stand at a place, with its type. Equal ones are there once.
+/// Each rule has whether it is a list of values
+priv fn taken(mut r: jyt.check.Run, s: jyt.rules.Schema, a: jyt.check.Allowed, rules: [(jyt.rules.Place, bool)]) -> Map<str, u8> {
     let out: Map<str, u8> = Map.new()
-    for p in places {
-        if !r.takes(s, a, p) { continue }
-        let (own, row) = (s.tape_of(p), p.row.to_u64())
-        let text = ""
-        spell(own, row, mut text)
-        if own.rows[row].type.holds() && text.len() > LONG { text = if own.rows[row].type is .Object { "a certain object" } else { "a certain list" } }
-        out.insert(text, jyt.check.type_of(own, row))
+    let seen: Set<u64> = Set.new()
+    for (place, list) in rules {
+        let own = s.tape_of(place)
+        let row = place.row.to_u64() + if list { 1 } else { 0 }
+        while row < own.after(place.row.to_u64()) && r.spend(1 + jyt.check.weight(own, row)) {
+            if seen.insert(jyt.same.likeness(own, row) ?? row) && r.takes(s, a, .{ file: place.file, row: row.to_u32() }) {
+                let text = ""
+                spell(own, row, mut text)
+                if own.rows[row].type.holds() && text.len() > LONG { text = if own.rows[row].type is .Object { "a certain object" } else { "a certain list" } }
+                out.insert(text, jyt.check.type_of(own, row))
+            }
+            row = own.after(row)
+        }
     }
     out
 }
 
 /// The same for the values that its rules name, if there are any
-priv fn listed_values(mut r: jyt.check.Run, s: jyt.rules.Schema, a: jyt.check.Allowed) -> Option<Map<str, u8>> {
-    let .Some((place, list)) = a.list else { return .None }
-    if !list { return .Some(taken(mut r, s, a, [place])) }
-    let own = s.tape_of(place)
-    let places: Vec<jyt.rules.Place> = []
-    let i = place.row.to_u64() + 1
-    while i < own.after(place.row.to_u64()) { places.push(.{ file: place.file, row: i.to_u32() }); i = own.after(i) }
-    .Some(taken(mut r, s, a, places[0..]))
-}
+priv fn listed_values(mut r: jyt.check.Run, s: jyt.rules.Schema, a: jyt.check.Allowed) -> Option<Map<str, u8>> { if a.list is .Some(rule) { .Some(taken(mut r, s, a, [rule])) } else { .None } }
 
 priv fn counted(n: u64, what: str) -> str { some("$n", what) }
 
@@ -245,15 +245,6 @@ priv fn key_at(t: jyt.tape.Tape, at: u64) -> str {
     quoted(room.view_of()[1..room.len() - 1])
 }
 
-/// The rule that stands at a place
-priv fn rule_at(s: jyt.rules.Schema, p: jyt.rules.Place) -> Option<jyt.rules.Rule> {
-    for n in s.nodes {
-        if n.place.file != p.file { continue }
-        for i in n.from..n.until { if s.steps[i.to_u64()].row == p.row { return .Some(s.steps[i.to_u64()].rule) } }
-    }
-    .None
-}
-
 /// What a schema takes, as far as a few words can say it. All of it holds
 priv struct Shape {
     /// The only values that fit, with the type of each
@@ -335,6 +326,7 @@ priv fn gather(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held, 
         let place = jyt.rules.Place { file: node.place.file, row: step.row }
         let own = s.tape_of(place)
         let row = step.row.to_u64()
+        if !r.spend(jyt.check.reading(own.value(row))) { return }
         match step.rule {
             .Type(bits) => { h.types = jyt.check.common(h.types, bits) },
             .Members(m) => {
@@ -342,9 +334,9 @@ priv fn gather(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held, 
                 if members.others != jyt.rules.NONE || members.patterns != members.until { h.whole = false }
                 if members.names_row != jyt.rules.NONE {
                     let at = members.names_row.to_u64() + 1
-                    while at < own.after(members.names_row.to_u64()) && h.whole {
+                    while at < own.after(members.names_row.to_u64()) && h.whole && r.spend(jyt.check.reading(own.key(at))) {
                         if s.member(members.of, own.key(at)) is .Some(e) && !free(s, members, own.key(at)) {
-                            let inner = if h.behind.len() < MOST_FORMS { shape(mut r, s, held.to(s, e.node), inside + 1) } else { h.whole = false; break }
+                            let inner = if h.behind.len() < MOST_FORMS { shape(mut r, s, held.to(mut r, s, e.node), inside + 1) } else { h.whole = false; break }
                             // Two rules for one name do not fit in these words, and objects in objects take too many
                             if !inner.exact() || inner.is_named() || h.behind.contains(key_at(own, at)) { h.whole = false } else { h.behind.insert(key_at(own, at), inner.text()); h.negative = h.negative || inner.negative }
                         }
@@ -353,20 +345,20 @@ priv fn gather(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held, 
                 }
                 if members.required == jyt.rules.NONE { continue }
                 let at = members.required.to_u64() + 1
-                while at < own.after(members.required.to_u64()) { if own.rows[at].type is .String { let _ = h.names.insert(name_at(s, place, at.to_u32())) }; at = own.after(at) }
+                while at < own.after(members.required.to_u64()) && r.spend(jyt.check.reading(own.value(at))) { if own.rows[at].type is .String { let _ = h.names.insert(name_at(s, place, at.to_u32())) }; at = own.after(at) }
             },
-            .Link(to) => { gather(mut r, s, held.to(s, to), inside + 1, mut h, what) },
-            .All { from, until } => { for j in from..until { gather(mut r, s, held.to(s, s.lists[j.to_u64()]), inside + 1, mut h, what) } },
+            .Link(to) => { gather(mut r, s, held.to(mut r, s, to), inside + 1, mut h, what) },
+            .All { from, until } => { for j in from..until { gather(mut r, s, held.to(mut r, s, s.lists[j.to_u64()]), inside + 1, mut h, what) } },
             .Any { from, until } | .One { from, until } => {
                 let few: Vec<str> = []
-                for j in from..std.num.min(until, from + MOST_BELOW) { let form = shape(mut r, s, held.to(s, s.lists[j.to_u64()]), inside + 1, what); h.whole = h.whole && form.exact(); h.negative = h.negative || form.negative; few.push(form.text()) }
+                for j in from..std.num.min(until, from + MOST_BELOW) { let form = shape(mut r, s, held.to(mut r, s, s.lists[j.to_u64()]), inside + 1, what); h.whole = h.whole && form.exact(); h.negative = h.negative || form.negative; few.push(form.text()) }
                 if until - from > MOST_BELOW { few.push(counted((until - from - MOST_BELOW).to_u64(), "more form")) }
                 h.add(listed(few, "or"))
             },
             .Not(to) => {
-                let inner = shape(mut r, s, held.to(s, to), inside + 1, what)
+                let inner = shape(mut r, s, held.to(mut r, s, to), inside + 1, what)
                 if inner.only_names() && inner.names.len() == 1 && inner.behind.is_empty() { let _ = h.without.insert(inner.names.items_view()[0].clone()) }
-                else if negated(mut r, s, held.to(s, to), inside + 1, what) is .Some(text) { h.negative = true; h.add(text.clone()) }
+                else if negated(mut r, s, held.to(mut r, s, to), inside + 1, what) is .Some(text) { h.negative = true; h.add(text.clone()) }
                 else { h.whole = false }
             },
             .Minimum(_) | .Above(_) | .Maximum(_) | .Below(_) | .Multiple(_) | .MinLength(_) | .MaxLength(_) | .Pattern(_) | .MinItems(_) | .MaxItems(_) | .MinMembers(_) | .MaxMembers(_) => { h.add(limit(own, row, what, step.rule is .Above(_) | .Below(_))) },
@@ -381,14 +373,15 @@ priv fn Shape.add(mut h: Shape, move text: str) { if !h.others.contains(text) { 
 priv fn Shape.only_names(h: Shape) -> bool { h.exact() && !h.names.is_empty() && h.without.is_empty() && h.behind.entries().all({ (e: (str, str)) -> bool => h.names.contains(e.0) }) }
 
 /// Whether a schema only says what names an object has. Everything else fits it, and breaks a rule that forbids it
-priv fn about_objects(s: jyt.rules.Schema, n: u32, inside: u64) -> bool {
+priv fn about_objects(mut r: jyt.check.Run, s: jyt.rules.Schema, n: u32, inside: u64) -> bool {
     let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
     if inside == MOST_INSIDE || node.from == node.until { return false }
     for i in node.from..node.until {
+        if !r.spend(1) { return false }
         match s.steps[i.to_u64()].rule {
             .Members(_) => {},
-            .Link(to) => { if !about_objects(s, to, inside + 1) { return false } },
-            .Any { from, until } | .One { from, until } => { for j in from..until { if !about_objects(s, s.lists[j.to_u64()], inside + 1) { return false } } },
+            .Link(to) => { if !about_objects(mut r, s, to, inside + 1) { return false } },
+            .Any { from, until } | .One { from, until } => { for j in from..until { if !about_objects(mut r, s, s.lists[j.to_u64()], inside + 1) { return false } } },
             _ => { return false },
         }
     }
@@ -400,7 +393,7 @@ priv fn negated(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held,
     let h = shape(mut r, s, held, inside, what)
     if !h.exact() { return .None }
     let steps = s.steps_of(held.node)
-    if steps.len == 1 && steps[0].rule is .Not(to) { let inner = shape(mut r, s, held.to(s, to), inside + 1, what); return if inner.exact() { .Some(inner.text()) } else { .None } }
+    if steps.len == 1 && steps[0].rule is .Not(to) { let inner = shape(mut r, s, held.to(mut r, s, to), inside + 1, what); return if inner.exact() { .Some(inner.text()) } else { .None } }
     if h.negative { return .None }
     // What is no object fits it too
     if !h.behind.is_empty() && h.types != jyt.rules.OBJECT && !h.only_names() { return .None }
@@ -426,14 +419,14 @@ priv fn refused_by_all(f: jyt.check.Fault) -> Vec<u64> {
 
 /// What is wrong beside names that no form takes. There are no forms if nothing is, for one of them
 priv fn without(f: jyt.check.Fault, rows: Vec<u64>) -> jyt.check.Fault {
-    let .NoForm { forms, others, more, only } = f.broken else { return f.clone() }
+    let .NoForm { forms, others, more, only, of } = f.broken else { return f.clone() }
     let left: Vec<jyt.check.Form> = []
     for form in forms {
         let faults = [g.clone() for g in form.faults if !rows.contains(g.at)]
         if faults.is_empty() && form.more == 0 { left.clear(); break }
         left.push(jyt.check.Form { index: form.index, faults: move faults, more: form.more })
     }
-    jyt.check.Fault { at: f.at, place: f.place, broken: .NoForm { forms: move left, others: others.clone(), more, only }, chosen: f.chosen, forms: f.forms.clone(), scope: f.scope.clone(), times: f.times, id: f.id }
+    jyt.check.Fault { at: f.at, place: f.place, broken: .NoForm { forms: move left, others: others.clone(), more, only, of }, chosen: f.chosen, forms: f.forms.clone(), scope: f.scope.clone(), times: f.times, id: f.id }
 }
 
 /// The rows of the names and patterns that forms allow, if a name is all that they refuse. `more` says that forms
@@ -486,7 +479,8 @@ priv fn instead(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
     let least: Option<(u64, str)> = .None
     let hidden = more
     for f in faults {
-        if f.broken is .Values { values, missing: .None } && f.at == at { exact = .Some(taken(mut r, s, here, values[0..])); continue }
+        if !r.spend(1) { return }
+        if f.broken is .Values { rules, missing: .None } && f.at == at { exact = .Some(taken(mut r, s, here, rules[0..])); continue }
         if f.broken is .Const | .Enum && f.at == at && here.list is .None { here.list = .Some((f.place, f.broken is .Enum)) }
         if plain { continue }
         let own = s.tape_of(f.place)
@@ -497,8 +491,7 @@ priv fn instead(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
             continue
         }
         if f.at != at {
-            let way = jyt.way.Way.new(at)
-            way.go(t, f.at)
+            let way = r.way(t, at, f.at)
             let path = way.path(t)
             if f.broken is .Unknown { .. } | .Never | .Name(_) {
                 if way.depth() > 1 { let _ = without.insert(path) }
@@ -516,25 +509,21 @@ priv fn instead(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
         match f.broken {
             .Type(bits) => { here.types = jyt.check.common(here.types, bits); plain = true },
             .Const | .Enum => { plain = true },
-            .Values { values, missing: .Some(name) } => { let _ = inner.insert("with ${key_at(s.tape_of(name), name.row.to_u64())} that is ${fixed(mut r, s, t, here, values, name)}") },
+            .Values { rules, missing: .Some(name) } => { let _ = inner.insert("with ${key_at(s.tape_of(name), name.row.to_u64())} that is ${fixed(mut r, s, t, here, rules, name)}") },
             .Missing(name) | .Needs(name) => { let _ = names.insert(name_at(s, f.place, name)) },
-            .Not => {
-                let .Some(.Not(n)) = rule_at(s, f.place) else { continue }
-                if !(t.rows[at].type is .Object) && about_objects(s, n, 0) { here.types = jyt.check.common(here.types, jyt.rules.OBJECT); plain = true }
+            .Not(n) => {
+                if !(t.rows[at].type is .Object) && about_objects(mut r, s, n, 0) { here.types = jyt.check.common(here.types, jyt.rules.OBJECT); plain = true }
                 else { let _ = others.insert(negated(mut r, s, f.held(n), 0, what) ?? "another ${if what == "name" { "name" } else { "form" }}") }
             },
             .Never | .Unknown { .. } => { let _ = others.insert("nothing here") },
-            .Several(_) => { let _ = others.insert("a value that fits only one of its forms") },
-            .Contains { found, least, .. } => {
-                let item = if rule_at(s, f.place) is .Some(.Contains { node, .. }) { shape(mut r, s, f.held(node), 0) } else { continue }
-                let _ = others.insert(if found == 0 && least == 1 { "a list with an item that is ${item.full()}" } else { "a list with other items" })
-            },
+            .Several { .. } => { let _ = others.insert("a value that fits only one of its forms") },
+            .Contains { node, found, least, .. } => { let _ = others.insert(if found == 0 && least == 1 { "a list with an item that is ${shape(mut r, s, f.held(node), 0).full()}" } else { "a list with other items" }) },
             .Twice(_) => { let _ = others.insert("another item") },
             .Hidden { .. } => { let _ = others.insert("another value") },
-            .MinItems | .MaxItems | .MinMembers | .MaxMembers => {
+            .MinItems | .MaxItems | .MinMembers(_) | .MaxMembers => {
                 let text = limit(own, row, "")
                 let with = text[text.find("with") ?? 0..].clone()
-                if rule_at(s, f.place) is .Some(.MinMembers(n)) { least = .Some((n.to_u64(), with)) } else { let _ = inner.insert(with) }
+                if f.broken is .MinMembers(n) { least = .Some((n.to_u64(), with)) } else { let _ = inner.insert(with) }
             },
             // The values that fit say more than the rule
             _ => { if here.list is .Some(_) { plain = true } else { let _ = others.insert(limit(own, row, what, f.broken is .Above | .Below)) } },
@@ -544,7 +533,7 @@ priv fn instead(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
     if plain { k.add_allowed(mut r, s, here); return }
     if most is .Some(n) { let _ = inner.insert("with at most ${counted(n, "item")}") }
     // The names that it needs can be enough
-    if least is .Some((n, with)) && jyt.check.size(t, at) + names.len() < n { let _ = inner.insert(with) }
+    if least is .Some((n, with)) && jyt.check.count(mut r, t, at) + names.len() < n { let _ = inner.insert(with) }
     let named = !names.is_empty() || !without.is_empty()
     let out = if !named && inner.is_empty() { "" } else if t.rows[at].type is .Object { object(names, without) } else { "a list" }
     let needs = inner.items_view().to_vec()
@@ -554,9 +543,9 @@ priv fn instead(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
 }
 
 /// The values that an object needs behind a name that it does not have
-priv fn fixed(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt.check.Allowed, values: Vec<jyt.rules.Place>, name: jyt.rules.Place) -> str {
+priv fn fixed(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt.check.Allowed, rules: Vec<(jyt.rules.Place, bool)>, name: jyt.rules.Place) -> str {
     let behind = r.allowed_behind(s, t, a, s.tape_of(name).key(name.row.to_u64()))
-    one_of(taken(mut r, s, behind, values[0..]))
+    one_of(taken(mut r, s, behind, rules[0..]))
 }
 
 /// Add a form that needs all of these, and `hidden` more. `out` is the start, with names of an object if `named`.
@@ -571,7 +560,8 @@ priv fn add_needs(mut k: Takes, move out: str, named: bool, move needs: Vec<str>
 }
 
 /// Whether the schema at a place is for objects that have the name which is its key
-priv fn beside(s: jyt.rules.Schema, p: jyt.rules.Place) -> bool {
+priv fn beside(mut r: jyt.check.Run, s: jyt.rules.Schema, p: jyt.rules.Place) -> bool {
+    if !r.spend(s.steps.len() / 16) { return false }
     for step in s.steps { if step.rule is .When(n) && s.nodes[n.to_u64()].place == p { return true } }
     false
 }
@@ -583,7 +573,7 @@ priv fn Who.does(w: Who, one: str) -> str { "${w.name} ${if w.many { one[0..one.
 priv fn who_of(s: jyt.rules.Schema, f: jyt.check.Fault, part: Part) -> Who {
     let name = if part is .Schema { "JSON Schema" } else { "the schema" }
     if f.guessed() is .Some(of) { return Who { name: "the closest of $of forms in $name", sure: name, many: false } }
-    if f.broken is .NoForm { forms, more, only: false, .. } && rule_at(s, f.place) is .Some(.Any { from, until } | .One { from, until }) { return Who { name: "the ${forms.len() + more.to_u64()} closest of ${until - from} forms in $name", sure: name, many: true } }
+    if f.broken is .NoForm { forms, more, only: false, of, .. } { return Who { name: "the ${forms.len() + more.to_u64()} closest of $of forms in $name", sure: name, many: true } }
     Who { name: name.clone(), sure: name, many: false }
 }
 
@@ -652,10 +642,10 @@ priv fn same(a: Reason, b: Reason) -> bool {
 priv struct Draft { who: Who, of: Vec<u64>, rule: jyt.rules.Place, text: str, object: u64, names: Vec<u64>, reason: Reason, around: jyt.check.Allowed }
 
 /// The reason, if all that is wrong is the name of the value at `at`
-priv fn unwanted(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault) -> Option<Reason> {
+priv fn unwanted(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, f: jyt.check.Fault) -> Option<Reason> {
     if f.broken is .Name(faults) { return .Some(.Name(faults.clone())) }
     let (rows, more) = (Vec<(jyt.rules.Place, bool)>.new(), false)
-    if (f.broken is .Never && beside(s, f.place)) || (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut rows, mut more) { return .None }
+    if (f.broken is .Never && beside(mut r, s, f.place)) || (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut rows, mut more) { return .None }
     if !rows.is_empty() { return .Some(.Only { rows: move rows, more }) }
     if !(f.broken is .Unknown { .. }) { return .Some(.Never) }
     .Some(if std.bytes.eq(s.tape_of(f.place).key(f.place.row.to_u64()), "unevaluatedProperties") { .Unseen } else { .Only { rows: [], more } })
@@ -676,16 +666,16 @@ priv fn Draft.whole(d: Draft, mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.
             let here = r.allowed_names(s, t, d.around, d.names[0])
             instead(mut r, s, t, here, d.names[0], faults, 0, mut k, "name")
             let text = k.text(names)
-            if k.is_empty() { "" } else { "${if text.starts_with("any") { "" } else if k.values.is_empty() { "only " } else { "only the name " }}$text" }
+            if k.is_empty() || !r.knows() { "" } else { "${if text.starts_with("any") { "" } else if k.values.is_empty() { "only " } else { "only the name " }}$text" }
         },
     }
-    if names.len == 1 { return "${subject(t, root, d.names[0], part)} is not allowed by ${who.name}${if d.reason is .Unseen { ", in which no rule is about this name" } else if takes.is_empty() { "" } else { ", which takes $takes" }}." }
+    if names.len == 1 { return "${subject(mut r, t, root, d.names[0], part)} is not allowed by ${who.name}${if d.reason is .Unseen { ", in which no rule is about this name" } else if takes.is_empty() { "" } else { ", which takes $takes" }}." }
     let (n, size) = (0u64, 0u64)
     for name in names { size += name.len(); if n > 0 && size > MOST_NAMES { break }; n += 1 }
     let few = names[0..n].to_vec()
     if n < names.len { few.push("${names.len - n} more") }
     let why = if d.reason is .Unseen { ", because no rule is about these names" } else if takes.is_empty() { "" } else { ": ${if who.many { "they take" } else { "it takes" }} $takes" }
-    "${subject(t, root, d.object, part)} has ${listed(few, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not allow$why."
+    "${subject(mut r, t, root, d.object, part)} has ${listed(few, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not allow$why."
 }
 
 /// Add a name that its object may not have. Those of one object come in one sentence, if the reason is the same.
@@ -728,12 +718,10 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, s: jyt.rules.Schema, 
         let rest = if rows.is_empty() { f.clone() } else { without(f, rows) }
         if !rows.is_empty() && rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
         let place = place_of(rest)
-        let way = jyt.way.Way.new(root)
-        way.go(t, place)
-        let object = way.around()
+        let object = r.way(t, root, place).around()
         let around = r.allowed_at(s, t, whole, object, f.forms[0..])
-        if !misplaced(t, here, place, rest) && place != root && t.rows[object].type is .Object && unwanted(s, t, place, rest) is .Some(reason) { refuse_name(mut drafts, who, around, place, move reason, move of, f.place) }
-        else { drafts.push(Draft { text: "${subject(t, root, place, part)} ${says(mut r, s, t, here, root, place, rest, who, names, if part is .Without(has) { has.clone() } else { "is ${literal(t, place)}" })}.", who: move who, of, rule: f.place, object, names: [], reason: .Never, around }) }
+        if !misplaced(t, here, place, rest) && place != root && t.rows[object].type is .Object && unwanted(mut r, s, t, place, rest) is .Some(reason) { refuse_name(mut drafts, who, around, place, move reason, move of, f.place) }
+        else { drafts.push(Draft { text: "${subject(mut r, t, root, place, part)} ${says(mut r, s, t, here, root, place, rest, who, names, if part is .Without(has) { has.clone() } else { "is ${literal(t, place)}" })}.", who: move who, of, rule: f.place, object, names: [], reason: .Never, around }) }
     }
     for d in drafts {
         // The list never shows more of one rule, and each could take a walk through a long list in the schema
@@ -762,39 +750,52 @@ priv fn misplaced(t: jyt.tape.Tape, a: jyt.check.Allowed, at: u64, f: jyt.check.
 /// What to say of the value at `at` if only this may stand there
 priv fn Takes.instead_of(k: Takes, t: jyt.tape.Tape, at: u64, is: str, who: Who) -> str { if k.is_empty() { "is not allowed by ${who.name}" } else { "$is, and ${who.does("takes")} ${k.text([literal(t, at)])}" } }
 
+/// That a value breaks a rule, if nobody can say more. `long` is as in `jyt.check.Broken.Hidden`
+priv fn unsaid(who: Who, long: bool) -> str { "does not fit ${who.name}, and ${if long { "the check took too many steps" } else { "the schema is nested too deep" }} to say why" }
+
 /// What is behind the subject. `at` is the value that the sentence is about, and `is` says what stands there. `a` is
 /// about the value of the fault.
 priv fn says(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt.check.Allowed, root: u64, at: u64, f: jyt.check.Fault, who: Who, names: Set<str>, is: str) -> str {
+    let text = explains(mut r, s, t, a, root, at, f, who, names, is)
+    if r.knows() { text } else { lacks_name(s, f, who, names) ?? unsaid(who, true) }
+}
+
+/// That a name is not there, which takes no steps to say
+priv fn lacks_name(s: jyt.rules.Schema, f: jyt.check.Fault, who: Who, names: Set<str>) -> Option<str> {
+    match f.broken {
+        .Missing(_) => .Some("does not have ${first_of(names, "and")}, which ${who.does("requires")}"),
+        .Needs(name) => .Some("does not have ${name_at(s, f.place, name)}, which ${who.does("requires")} beside ${key_at(s.tape_of(f.place), f.place.row.to_u64())}"),
+        _ => .None,
+    }
+}
+
+priv fn explains(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt.check.Allowed, root: u64, at: u64, f: jyt.check.Fault, who: Who, names: Set<str>, is: str) -> str {
     let own = s.tape_of(f.place)
     if misplaced(t, a, at, f) { let k = Takes.new(); k.add_allowed(mut r, s, a); return k.instead_of(t, at, is, who) }
-    if f.broken is .Never && beside(s, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.name} does not take here" }
+    if f.broken is .Never && beside(mut r, s, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.name} does not take here" }
     if refused(f, at) { return "is not allowed by ${who.name}" }
+    if lacks_name(s, f, who, names) is .Some(text) { return text }
     match f.broken {
-        .Missing(_) => "does not have ${first_of(names, "and")}, which ${who.does("requires")}",
-        .Needs(name) => "does not have ${name_at(s, f.place, name)}, which ${who.does("requires")} beside ${key_at(own, f.place.row.to_u64())}",
-        .Values { values, missing: .Some(name) } => "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("requires")} to be ${fixed(mut r, s, t, a, values, name)}",
-        .Hidden { long } => "does not fit ${who.name}, and ${if long { "the check took too many steps" } else { "the schema is nested too deep" }} to say why",
-        .Twice(first) => "$is, the same as ${path_of(t, root, first)}, and ${who.does("takes")} each item once",
-        .Contains { found, least, most } => {
-            let .Some(.Contains { node, .. }) = rule_at(s, f.place) else { return "$is, which ${who.name} does not take" }
+        .Values { rules, missing: .Some(name) } => "does not have ${key_at(s.tape_of(name), name.row.to_u64())}, which ${who.does("requires")} to be ${fixed(mut r, s, t, a, rules, name)}",
+        .Hidden { long } => unsaid(who, long),
+        .Twice(first) => "$is, the same as ${r.way(t, root, first).path(t)}, and ${who.does("takes")} each item once",
+        .Contains { node, found, least, most } => {
             let item = shape(mut r, s, f.held(node), 0).full()
             if found == 0 && least == 1 { "has no item that is $item, and ${who.does("requires")} one" }
             else { "has ${counted(found, "item")} that ${if found == 1 { "fits" } else { "fit" }} this form, and ${who.does("takes")} ${if most is .Some(n) && found > n.to_u64() { "at most $n" } else { "at least $least" }}: $item" }
         },
-        .Several(forms) => {
+        .Several { from, forms } => {
             let out: Vec<str> = []
-            let from = if rule_at(s, f.place) is .Some(.One { from, .. }) { from } else { return "fits ${forms.len()} forms, and ${who.does("takes")} only one of them" }
             // Whatever is no object fits all of them
-            if !(t.rows[f.at].type is .Object) && forms.all({ (i: u32) -> bool => about_objects(s, s.lists[(from + i).to_u64()], 0) }) { return "$is, and ${who.does("takes")} an object" }
+            if !(t.rows[f.at].type is .Object) && forms.all({ (i: u32) -> bool => about_objects(mut r, s, s.lists[(from + i).to_u64()], 0) }) { return "$is, and ${who.does("takes")} an object" }
             for i in forms[0..std.num.min(forms.len(), MOST_FORMS)] { let form = shape(mut r, s, f.held(s.lists[(from + i).to_u64()]), 0); if form.says_something() { out.push(form.text()) } }
             if !out.is_empty() && forms.len() > out.len() { out.push("${forms.len() - out.len()} more") }
             "fits ${forms.len()} forms, and ${who.does("takes")} only one of them${if out.is_empty() { "" } else { ": ${listed(out, "and")}" }}"
         },
-        .Not => {
-            let .Some(.Not(n)) = rule_at(s, f.place) else { return "$is, which ${who.name} does not take" }
+        .Not(n) => {
             if s.allows_all(n) { return "is not allowed by ${who.name}" }
-            if t.rows[f.at].type is .Object && forbidden(s, t, f.at, n, true, 0) is .Some(all) { return "has ${first_of(all, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not take ${if all.len() > 1 { "together" } else { "here" }}" }
-            if !(t.rows[f.at].type is .Object) && about_objects(s, n, 0) { return "$is, and ${who.does("takes")} an object" }
+            if t.rows[f.at].type is .Object && forbidden(mut r, s, t, f.at, n, true, 0) is .Some(all) { return "has ${first_of(all, "and")}, which ${who.name} ${if who.many { "do" } else { "does" }} not take ${if all.len() > 1 { "together" } else { "here" }}" }
+            if !(t.rows[f.at].type is .Object) && about_objects(mut r, s, n, 0) { return "$is, and ${who.does("takes")} an object" }
             let .Some(text) = negated(mut r, s, f.held(n), 0, "string") else { return "$is of a form that ${who.name} ${if who.many { "do" } else { "does" }} not take" }
             "$is, and ${who.does("takes")} $text"
         },
@@ -810,8 +811,8 @@ priv fn says(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: jyt
             each(mut r, s, t, a, at, f, mut k, "string")
             k.instead_of(t, at, is, who)
         },
-        .MinItems | .MaxItems => "is a list with ${counted(jyt.check.size(t, f.at), "item")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
-        .MinMembers | .MaxMembers => "is an object with ${counted(jyt.check.size(t, f.at), "name")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
+        .MinItems | .MaxItems => "is a list with ${counted(jyt.check.count(mut r, t, f.at), "item")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
+        .MinMembers(_) | .MaxMembers => "is an object with ${counted(jyt.check.count(mut r, t, f.at), "name")}, and ${who.does("takes")} ${limit(own, f.place.row.to_u64(), "")}",
         _ => { let k = Takes.new(); instead(mut r, s, t, a, at, [f.clone()], 0, mut k, "string"); k.instead_of(t, at, is, who) },
     }
 }
@@ -828,6 +829,7 @@ priv fn allowed(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
             if by_pattern { let _ = patterns.insert("names that match ${pattern(std.text.from_utf8_lossy(own.key(row)))}") } else { let _ = all.insert(key_at(own, row)) }
         }
     }
+    if !r.spend(all.len() * std.num.min(names.len, MOST_LISTED)) { return "" }
     if all.is_empty() && patterns.is_empty() { return if more { "" } else { "no names here" } }
     let few = likely(all.items_view().to_vec(), names)
     let text = if few.len() < all.len() || (more && !few.is_empty()) { "${if more { "at least " } else { "" }}${counted(all.len(), "other name")}, such as ${listed(few, "and")}" } else { "" }
@@ -840,18 +842,19 @@ priv fn allowed(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, a: 
 
 /// The names for which the object at `at` is refused by a rule that forbids the schema `n`, or nothing if it is
 /// also for something else. `sure` says that the object fits this schema.
-priv fn forbidden(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, n: u32, sure: bool, inside: u64) -> Option<Set<str>> {
+priv fn forbidden(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, n: u32, sure: bool, inside: u64) -> Option<Set<str>> {
     let out: Set<str> = Set.new()
     let node = s.nodes[s.nodes[n.to_u64()].to.to_u64()]
     if inside == MOST_INSIDE { return .None }
     for i in node.from..node.until {
         let step = s.steps[i.to_u64()]
         let place = jyt.rules.Place { file: node.place.file, row: step.row }
+        if !r.spend(1) { return .None }
         match step.rule {
             .Type(_) => {},
-            .Link(to) => { out.append(forbidden(s, t, at, to, sure, inside + 1)?) },
+            .Link(to) => { out.append(forbidden(mut r, s, t, at, to, sure, inside + 1)?) },
             .Any { from, until } | .One { from, until } => {
-                let found = for j in from..until { if forbidden(s, t, at, s.lists[j.to_u64()], false, inside + 1) is .Some(names) { out.append(names.clone()); break true } } else { false }
+                let found = for j in from..until { if forbidden(mut r, s, t, at, s.lists[j.to_u64()], false, inside + 1) is .Some(names) { out.append(names.clone()); break true } } else { false }
                 if !found { return .None }
             },
             .Members(m) => {
@@ -860,8 +863,9 @@ priv fn forbidden(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, n: u32, sure: 
                 let own = s.tape_of(place)
                 let i = members.required.to_u64() + 1
                 while i < own.after(members.required.to_u64()) {
+                    if !r.spend(8 * jyt.check.reading(own.value(i))) { return .None }
                     let name = name_at(s, place, i.to_u32())
-                    let .Some(row) = t.find(at, [std.json.key_str(own.value(i)) ?? ""]) else { return .None }
+                    let .Some(row) = jyt.check.find(mut r, t, at, std.bytes.of_str(std.json.key_str(own.value(i)) ?? "")) else { return .None }
                     let free = free(s, members, t.key(row))
                     if !free && !sure { return .None }
                     if !free { name.push(if t.rows[row].type.holds() { " with this value" } else { ": ${literal(t, row)}" }) }
@@ -876,13 +880,13 @@ priv fn forbidden(s: jyt.rules.Schema, t: jyt.tape.Tape, at: u64, n: u32, sure: 
 }
 
 /// Why a part of the value that starts at `root` was not checked
-pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d: jyt.check.Doubt) -> Said {
+pub fn of_doubt(mut r: jyt.check.Run, s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d: jyt.check.Doubt) -> Said {
     let own = s.tape_of(d.place)
     let schema = if d.place.file == 0 { "the schema" } else { "the schema at ${s.files[d.place.file.to_u64()].address}" }
     let why = match d.why {
         .Version(name) => "$schema is written in the version $name, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here",
         .Vocabulary(name) => "the schema needs the vocabulary $name, which is not known here",
-        .Wants(w) => "${path_of(own, 0, d.place.row.to_u64())} in $schema is ${literal(own, d.place.row.to_u64())}, and JSON Schema takes ${match w { .Schema => "a schema", .Schemas => "a list with at least one schema", .Object => "an object", .Type => "the name of a type", .List => "a list", .Number => "a number", .Count => "a whole number that is not negative", .Text => "a string", .Boolean => "true or false", .Itself => "\"#\"" }} there",
+        .Wants(w) => "${path_in(own, d.place.row.to_u64())} in $schema is ${literal(own, d.place.row.to_u64())}, and JSON Schema takes ${match w { .Schema => "a schema", .Schemas => "a list with at least one schema", .Object => "an object", .Type => "the name of a type", .List => "a list", .Number => "a number", .Count => "a whole number that is not negative", .Text => "a string", .Boolean => "true or false", .Itself => "\"#\"" }} there",
         .Missing { address, why } => "the schema links to $address, which could not be used: $why",
         .Nowhere(address) => "the schema links to $address, and nothing is there",
         .Endless => "the schema leads back to itself without an end",
@@ -892,12 +896,12 @@ pub fn of_doubt(s: jyt.rules.Schema, t: jyt.tape.Tape, root: u64, part: Part, d:
         .Date => "it is a date or time without quotes, and JSON has no type for that",
         .Tag(name) => "it has the tag $name, and only the program that reads the file knows what that makes of it",
         .Number => "${literal(t, d.at)} is a number that cannot be compared exactly here",
-        .Unlike(row) => "${path_of(own, 0, row.to_u64())} in $schema is ${literal(own, row.to_u64())}, which cannot be compared with it",
+        .Unlike(row) => "${path_in(own, row.to_u64())} in $schema is ${literal(own, row.to_u64())}, which cannot be compared with it",
         .Divisor => "the schema asks for a multiple of ${literal(own, d.place.row.to_u64())}, which cannot be worked out here",
         .Deep => "the schema is nested too deep for it",
         .Long => "the check took too many steps",
         .Unseen => "another rule that could be about it was not decided",
     }
-    let text = cut("${subject(t, root, d.at, part)} was not fully checked: $why.")
+    let text = cut("${subject(mut r, t, root, d.at, part)} was not fully checked: $why.")
     if d.why is .Missing { address, why } { Said { text, why: why.clone(), link: address.clone() } } else { Said { text, why, link: "" } }
 }

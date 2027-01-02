@@ -39,6 +39,9 @@ pub fn Way.go(mut w: Way, t: jyt.tape.Tape, row: u64) {
     }
 }
 
+/// The part of the way from a value on it
+pub fn Way.behind(w: Way, row: u64) -> Way { Way { stops: [stop for stop in w.stops if stop.row >= row] } }
+
 /// A number for the place that does not depend on positions in lists
 pub fn Way.likeness(w: Way) -> u64 { w.stops[w.stops.len() - 1].likeness }
 
