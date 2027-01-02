@@ -340,7 +340,7 @@ class TestIdeSchemaIntegration:
             ]
         )
         monkeypatch.setattr(IDESchemaProvider, "get_index", lambda self: mock_index)
-        monkeypatch.setattr(SchemaManager, "load_catalog", lambda *_: None)
+        monkeypatch.setattr(SchemaManager, "load_catalog", lambda *_: (None, None))
 
         manager = SchemaManager(cache_dir=tmp_path / "cache")
         [result] = find_schemas(manager, test_file).schemas

@@ -36,6 +36,7 @@ You are the owner and long-term maintainer of this project. Agents that come aft
 - Do not mark things private in Python. Give functions, methods, classes, fields, and constants plain names with no leading underscore.
 - Tautological tests and comments are harmful. Remove them. A test must fail when the behavior it names breaks: break the code on purpose and watch. It must also survive a rewrite of the inside, so test what a caller can see, in the way a caller asks for it. Give the code no parameter or field that only a test uses. A comment must say something the code does not.
 - A failing test is never someone else's problem. Fix the cause, or open an issue if your change did not cause it.
+- Put the code for each operating system in a file of its own, behind an interface. The rest of the code asks the interface for what it needs, and never which system it runs on.
 - Behavior that depends on the operating system needs a test with the marker `e2e`. Only those tests run on macOS and Windows.
 - Automate only what is certain. Where the code would have to guess, such as which of several schemas fits, show the candidates and let the agent or the maintainer choose.
 - Read input of unknown form, such as prose, a shell command, or a broken file, with something that knows the form: a parser, a library, or a command. If nothing does, leave it to the agent. A regex suits only text whose form you know.

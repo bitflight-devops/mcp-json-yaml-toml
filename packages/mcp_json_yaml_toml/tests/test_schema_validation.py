@@ -648,7 +648,8 @@ def test_add_catalog_when_a_path_looks_like_a_shown_address_then_loads_the_file(
 
     saved = manager.add_custom_catalog("acme", str(named))
 
-    assert manager.load_catalog(saved) is not None
+    loaded, _ = manager.load_catalog(saved)
+    assert loaded is not None
 
 
 @pytest.mark.integration
@@ -661,7 +662,8 @@ def test_add_catalog_when_only_the_scheme_was_corrected_then_saves_the_new_addre
 
     saved = manager.add_custom_catalog("team", "https://c.example/c.json")
 
-    assert manager.load_catalog(saved) is not None
+    loaded, _ = manager.load_catalog(saved)
+    assert loaded is not None
 
 
 @pytest.mark.integration
