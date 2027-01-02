@@ -1,0 +1,149 @@
+/// A piece of a data file as rows. Readers write it, and everything else reads only this.
+///
+/// A piece holds whole values, one after the other. An object or list that is too large for one
+/// piece has `next == OPEN`: its later values come in the next pieces, until a row of the type `Leave`.
+namespace jyt.tape
+
+pub const OPEN: u32 = 0xffff_ffff
+/// A span that starts here or later is in `side`.
+pub const SIDE: u32 = 0x8000_0000
+
+@derive(Copy, std.Eq)
+pub enum Type { Object, List, String, Number, Boolean, Null, Leave }
+
+@derive(Copy)
+pub struct Span { pub start: u32, pub end: u32 }
+
+/// `text` is a string as JSON, without its quotes, and any other value as it stands in the file.
+@derive(Copy)
+pub struct Row { pub type: Type, pub key: Span, pub text: Span, pub next: u32 }
+
+pub struct Tape {
+    pub text: std.bytes.Bytes
+    /// Keys whose spelling in the file has a backslash, with that resolved. And texts that JSON can
+    /// spell in several ways, in the way of `std.json`.
+    pub side: std.bytes.Bytes
+    pub rows: Vec<Row>
+    /// The rows of dates and times without quotes in TOML. Their type is a text, as JSON has none for them
+    pub dates: Set<u64>
+    /// Whether it is YAML, which agents read with `yq`. See `jyt.path.number`
+    pub yaml: bool
+    /// Where `text` starts in the file
+    pub base: u64
+    /// The number of the line that `text` starts in
+    pub line: u64
+}
+
+pub fn Tape.new() -> Tape {
+    Tape { text: std.bytes.Bytes.new(), side: std.bytes.Bytes.new(), rows: [], dates: Set.new(), yaml: false, base: 0, line: 1 }
+}
+
+@inline
+pub fn slice(text: [u8], side: [u8], span: Span) -> [u8] from { text, side } {
+    if span.start >= SIDE { return side[(span.start - SIDE).to_u64()..(span.end - SIDE).to_u64()] }
+    text[span.start.to_u64()..span.end.to_u64()]
+}
+
+@inline
+pub fn Tape.slice(t: Tape, span: Span) -> [u8] from { t } { slice(t.text, t.side, span) }
+
+@inline
+pub fn Tape.key(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].key) }
+
+@inline
+pub fn Tape.value(t: Tape, at: u64) -> [u8] from { t } { t.slice(t.rows[at].text) }
+
+pub fn Type.holds(k: Type) -> bool { k is .Object | .List }
+
+/// The row after the value at `at`, or the end of the piece if the value goes on behind it.
+@inline
+pub fn Tape.after(t: Tape, at: u64) -> u64 {
+    let next = t.rows[at].next
+    if next == OPEN { t.rows.len() } else { next.to_u64() }
+}
+
+/// Where a value stands in the piece. A value of which nothing stands there has the start of the piece.
+pub fn Tape.place(t: Tape, at: u64) -> u64 {
+    let row = t.rows[at]
+    if row.text.start < SIDE { row.text.start.to_u64() } else if row.key.start < SIDE { row.key.start.to_u64() } else { 0 }
+}
+
+/// The line of the file in which a key stands, or 0 if the reader does not know it. A key with a
+/// backslash gets the line of its piece.
+pub fn Tape.line_of(t: Tape, at: u64) -> u64 {
+    if t.line == 0 { return 0 }
+    let row = t.rows[at]
+    let place = if row.key.start < SIDE { row.key.start } else if row.text.start < SIDE { row.text.start } else { 0 }
+    t.line + std.bytes.count_byte(t.text.view_of()[0..place.to_u64()], '\n')
+}
+
+@inline @overflow(wrap)
+pub fn mix(a: u64, b: u64) -> u64 {
+    let x = (a ^ b) * 0x9e37_79b9_7f4a_7c15
+    x ^ (x >> 29)
+}
+
+priv fn code(k: Type) -> u64 {
+    match k { .Object => 1, .List => 2, .String => 3, .Number => 4, .Boolean => 5, .Null => 6, .Leave => 7 }
+}
+
+/// A number that two values share only if they are written the same, apart from spaces.
+@overflow(wrap)
+pub fn Tape.hash(t: Tape, at: u64) -> u64 {
+    let row = t.rows[at]
+    if !row.type.holds() { return std.hash.xxh64(t.slice(row.text), code(row.type)) }
+    let h: u64 = code(row.type)
+    for i in at + 1..t.after(at) {
+        let r = t.rows[i]
+        h = mix(h, std.hash.xxh64(t.slice(r.key), code(r.type)))
+        h = mix(h, if r.type.holds() { r.next.to_u64() - i } else { std.hash.xxh64(t.slice(r.text), 0) })
+    }
+    mix(h, 11)
+}
+
+/// The value at the end of a path of names, or nothing.
+pub fn Tape.find(t: Tape, at: u64, path: Vec<str>) -> Option<u64> {
+    let place = at
+    for name in path {
+        if !(t.rows[place].type is .Object) { return .None }
+        let child = place + 1
+        let end = t.after(place)
+        loop {
+            if child >= end || t.rows[child].type is .Leave { return .None }
+            if std.bytes.eq(t.key(child), name) { break }
+            child = t.after(child)
+        }
+        place = child
+    }
+    .Some(place)
+}
+
+// ---- For readers that have the values in memory
+
+/// Start an object or list. `end` takes the answer.
+pub fn Tape.begin(mut t: Tape, type: Type, key: [u8]) -> u64 {
+    let at = t.rows.len()
+    let name = t.put(key)
+    t.rows.push(Row { type, key: name, text: .{ start: name.end, end: name.end }, next: OPEN })
+    at
+}
+
+pub fn Tape.end(mut t: Tape, at: u64) { t.rows[at].next = t.rows.len().to_u32() }
+
+pub fn Tape.simple(mut t: Tape, type: Type, key: [u8], value: [u8]) {
+    let name = t.put(key)
+    let text = name
+    if type is .String {
+        // As in JSON, with what JSON cannot hold behind a backslash, and without the quotes
+        let start = t.text.len().to_u32()
+        std.json.push_str_bytes(mut t.text, value)
+        text = Span { start: start + 1, end: t.text.len().to_u32() - 1 }
+    } else { text = t.put(value) }
+    t.rows.push(Row { type, key: name, text, next: t.rows.len().to_u32() + 1 })
+}
+
+priv fn Tape.put(mut t: Tape, bytes: [u8]) -> Span {
+    let start = t.text.len().to_u32()
+    t.text.push_bytes(bytes)
+    Span { start, end: t.text.len().to_u32() }
+}

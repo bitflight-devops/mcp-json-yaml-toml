@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError, YQResult
 from mcp_json_yaml_toml.backends.binary_manager import get_yq_binary_path
-from mcp_json_yaml_toml.json_integers import first_long_integer
 from mcp_json_yaml_toml.json_lookup import look_up_path
 from mcp_json_yaml_toml.json_text import decode_json_values, without_comments
 from mcp_json_yaml_toml.telemetry import get_tracer
@@ -134,14 +133,12 @@ def run_yq(
     """Run an expression on input and return the raw output, which is JSON.
 
     A plain path on JSON is answered without yq, which keeps every integer of the file
-    exact. Any other expression goes to yq, and the result then names the first integer
-    above 2^53 that the file holds, because yq rounds it.
+    exact. Any other expression goes to yq, which rounds an integer above 2^53.
 
     Raises:
         YQBinaryNotFoundError: If yq binary cannot be found
         YQExecutionError: If yq execution fails
     """
-    rounded = None
     if not options and input_format in {FormatType.JSON, FormatType.JSONL}:
         text = input_data
         # A pipe can be read only once, and only yq has a time limit
@@ -153,16 +150,13 @@ def run_yq(
             found = look_up_path(expression, text)
             if found is not None:
                 return YQResult(stdout=found)
-            rounded = first_long_integer(text)
-    result = run_yq_once(
+    return run_yq_once(
         expression,
         input_data=input_data,
         input_file=input_file,
         input_format=input_format,
         options=options,
     )
-    result.rounded = rounded
-    return result
 
 
 def run_yq_once(

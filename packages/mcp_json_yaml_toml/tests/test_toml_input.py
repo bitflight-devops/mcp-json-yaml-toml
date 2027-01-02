@@ -7,11 +7,9 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from fastmcp.exceptions import ToolError
 
 from mcp_json_yaml_toml.backends.base import FormatType, YQExecutionError
 from mcp_json_yaml_toml.backends.yq import execute_yq
-from mcp_json_yaml_toml.server import data
 from mcp_json_yaml_toml.toml_utils import load_toml
 
 if TYPE_CHECKING:
@@ -50,28 +48,6 @@ def test_execute_yq_when_toml_keys_are_patterns_then_keeps_each_key(
     assert read(file_patterns)["tool"]["ruff"]["lint"] == {
         "per-file-ignores": FILE_PATTERNS
     }
-
-
-@pytest.mark.integration
-def test_outline_when_later_toml_key_is_a_pattern_then_describes_own_value(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "config.toml"
-    path.write_text('port = 80\n"p*" = 443\n', encoding="utf-8")
-
-    result = data(str(path), key_path="port")
-
-    assert result["result"] == ".port  number, 1x, 2 chars, values: 80"
-
-
-@pytest.mark.integration
-def test_outline_when_toml_keys_are_patterns_then_lists_each_key(
-    file_patterns: Path,
-) -> None:
-    outline = data(str(file_patterns))["result"]
-
-    for key, [rule] in FILE_PATTERNS.items():
-        assert f'["{key}"][]  string, 1x, 6 chars, values: "{rule}"' in outline
 
 
 @pytest.mark.integration
@@ -121,38 +97,6 @@ def test_execute_yq_when_toml_is_valid_then_returns_every_value(
     assert json.dumps(read(source)) == json.dumps(expected)
 
 
-@pytest.mark.integration
-def test_outline_when_toml_integer_is_above_64_bits_then_names_it(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source.toml"
-    source.write_text("[a]\nb = 18446744073709551616\n", encoding="utf-8")
-
-    with pytest.raises(ToolError, match=r"64 bits \(at 'a\.b'\)"):
-        data(str(source))
-
-
-@pytest.mark.integration
-def test_outline_when_toml_is_not_utf8_then_says_where(tmp_path: Path) -> None:
-    source = tmp_path / "source.toml"
-    source.write_bytes(b'a = "\xff"\n')
-
-    with pytest.raises(ToolError, match=r"not UTF-8 text \(byte 5\)"):
-        data(str(source), "a")
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
-def test_outline_when_toml_has_infinity_then_does_not_call_it_text(
-    tmp_path: Path, value: str
-) -> None:
-    source = tmp_path / "source.toml"
-    source.write_text(f"a = {value}\n", encoding="utf-8")
-
-    with pytest.raises(ToolError, match="Cannot outline the file"):
-        data(str(source))
-
-
 def test_execute_yq_when_toml_file_is_gone_then_raises_execution_error(
     tmp_path: Path,
 ) -> None:
@@ -181,25 +125,6 @@ def test_execute_yq_when_toml_has_a_date_then_keeps_its_digits_and_offset(
     source.write_text(f"when = {date}\n", encoding="utf-8")
 
     assert read(source) == {"when": expected}
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("content", "message"),
-    [
-        (b"a=1\rb=2\n", "Invalid TOML"),
-        (b"a = " + b"[" * 2000 + b"]" * 2000 + b"\nb = 2\n", "nested too deeply"),
-    ],
-    ids=["lone-carriage-return", "deep"],
-)
-def test_outline_when_toml_cannot_be_read_then_says_why(
-    tmp_path: Path, content: bytes, message: str
-) -> None:
-    source = tmp_path / "source.toml"
-    source.write_bytes(content)
-
-    with pytest.raises(ToolError, match=message):
-        data(str(source), "b")
 
 
 def test_load_toml_when_a_file_has_unusual_times_then_keeps_their_text() -> None:

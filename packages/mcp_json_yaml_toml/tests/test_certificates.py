@@ -7,14 +7,17 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from functools import partial
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import BaseRequestHandler, ThreadingTCPServer
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -22,20 +25,22 @@ import certifi
 import httpx
 import pytest
 import trustme
+import truststore
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, load_pem_private_key
 
-from mcp_json_yaml_toml import downloads
+from mcp_json_yaml_toml import certificates
 from mcp_json_yaml_toml.backends.base import YQError
 from mcp_json_yaml_toml.backends.binary_manager import download_release
 from mcp_json_yaml_toml.schemas.manager import download_json
+from mcp_json_yaml_toml.tests.test_fetch import Helper
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from http.server import BaseHTTPRequestHandler
 
+    CertificateOf = Callable[[str], trustme.LeafCert]
     StartProxy = Callable[..., None]
 
 pytestmark = pytest.mark.e2e
@@ -65,7 +70,21 @@ def download_yq(folder: Path) -> None:
     assert path.read_bytes() == YQ
 
 
-both_downloads = pytest.mark.parametrize("download", [download_schema, download_yq])
+def download_for_jyt_core(_: Path) -> None:
+    address = "https://schemas.example/app.json"
+    helper = Helper()
+    try:
+        answer = helper.get(address)[address]
+    finally:
+        helper.end()
+    if not answer.status:
+        raise httpx.ConnectError(answer.body.decode())
+    assert answer.body == FILES["/app.json"]
+
+
+each_download = pytest.mark.parametrize(
+    "download", [download_schema, download_yq, download_for_jyt_core]
+)
 
 
 def make_company_ca() -> trustme.CA:
@@ -80,21 +99,58 @@ def company(tmp_path: Path) -> trustme.CA:
     return ca
 
 
-def send_file(request: BaseHTTPRequestHandler) -> None:
-    body = FILES[urlsplit(request.path).path]
-    request.send_response(200)
-    request.send_header("Content-Length", str(len(body)))
-    request.end_headers()
-    request.wfile.write(body)
-
-
 @pytest.fixture
-def start_proxy(start_web: Callable[..., None]) -> StartProxy:
-    """Send every download through a proxy that has the files in place of each host."""
-    return partial(start_web, send_file)
+def start_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[StartProxy]:
+    """Send every download through a proxy that answers in place of each host."""
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+    def start(
+        certificate_of: CertificateOf, *, own: trustme.LeafCert | None = None
+    ) -> None:
+        """Start the proxy. One with a certificate of its own is asked through TLS."""
+
+        class Connection(BaseHTTPRequestHandler):
+            def do_CONNECT(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                certificate_of(self.path.partition(":")[0]).configure_cert(context)
+                # A client that refuses the certificate hangs up
+                with (
+                    contextlib.suppress(OSError),
+                    context.wrap_socket(self.connection, server_side=True) as inside,
+                ):
+                    self.rfile = inside.makefile("rb")
+                    self.wfile = inside.makefile("wb")
+                    self.handle_one_request()
+
+            def do_GET(self) -> None:
+                body = FILES[urlsplit(self.path).path]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        # Not an HTTPServer, which asks for the name of 127.0.0.1. On macOS in GitHub
+        # Actions the answer takes 35 seconds
+        server = stack.enter_context(ThreadingTCPServer(("127.0.0.1", 0), Connection))
+        if own:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            own.configure_cert(context)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, args=[0.01]).start()
+        stack.callback(server.shutdown)
+        proxy = f"{'https' if own else 'http'}://127.0.0.1:{server.server_address[1]}"
+        monkeypatch.setenv("http_proxy", proxy)
+        monkeypatch.setenv("https_proxy", proxy)
+        monkeypatch.setenv("no_proxy", "")
+
+    with contextlib.ExitStack() as stack:
+        yield start
 
 
-@both_downloads
+@each_download
 @pytest.mark.parametrize(
     ("variable", "name"), [("SSL_CERT_FILE", CA_FILE), ("SSL_CERT_DIR", "")]
 )
@@ -122,7 +178,7 @@ def test_schema_when_the_system_has_an_older_ca_of_the_same_name_then_uses_both(
     """OpenSSL looks into a folder only for a name that it does not know yet."""
     older = make_company_ca()
     older.cert_pem.write_to_path(tmp_path / "system.pem")
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / "system.pem")])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / "system.pem")])
     folder = tmp_path / "folder"
     folder.mkdir()
     company.cert_pem.write_to_path(folder / CA_FILE)
@@ -145,7 +201,7 @@ def test_schema_when_the_folder_of_the_system_has_a_newer_ca_then_uses_it_too(
     folder = tmp_path / "folder"
     folder.mkdir()
     company.cert_pem.write_to_path(folder / "0a1b2c3d.0")
-    monkeypatch.setattr(downloads, "SYSTEM_FOLDER", str(folder))
+    monkeypatch.setattr(certificates, "SYSTEM_FOLDER", str(folder))
     start_proxy(company.issue_cert)
 
     download_schema(tmp_path)
@@ -157,7 +213,7 @@ def test_schema_when_the_system_does_not_use_a_ca_in_its_folder_then_refuses_it(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(downloads, "SYSTEM_FOLDER", str(tmp_path))
+    monkeypatch.setattr(certificates, "SYSTEM_FOLDER", str(tmp_path))
     start_proxy(company.issue_cert)
 
     with pytest.raises(httpx.ConnectError, match="is not trusted"):
@@ -192,7 +248,7 @@ def test_schema_when_only_the_system_trusts_the_proxy_itself_then_works(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
     start_proxy(company.issue_cert, own=company.issue_cert("127.0.0.1"))
 
     assert download_json("http://schemas.example/app.json") == SCHEMA
@@ -206,7 +262,7 @@ def test_schema_when_a_host_needs_no_proxy_then_a_proxy_with_tls_is_not_asked(
     tmp_path: Path,
     no_proxy: str,
 ) -> None:
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
     start_proxy(company.issue_cert, own=company.issue_cert("127.0.0.1"))
     monkeypatch.setenv("no_proxy", no_proxy)
 
@@ -215,7 +271,7 @@ def test_schema_when_a_host_needs_no_proxy_then_a_proxy_with_tls_is_not_asked(
         download_json("http://schemas.example/app.json")
 
 
-@both_downloads
+@each_download
 def test_download_when_ssl_cert_file_names_a_missing_file_then_uses_the_rest(
     company: trustme.CA,
     start_proxy: StartProxy,
@@ -287,7 +343,7 @@ def test_schema_when_the_ca_is_in_a_file_of_the_system_then_variables_do_not_hid
     tmp_path: Path,
 ) -> None:
     (tmp_path / "empty").mkdir()
-    monkeypatch.setattr(downloads, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
+    monkeypatch.setattr(certificates, "SYSTEM_FILES", [str(tmp_path / CA_FILE)])
     monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "empty"))
     start_proxy(company.issue_cert)
@@ -329,7 +385,7 @@ def test_schema_when_the_certificate_names_no_keys_then_works(
     download_schema(tmp_path)
 
 
-@both_downloads
+@each_download
 def test_download_when_a_stranger_signed_then_refuses_it_and_names_the_options(
     company: trustme.CA,
     start_proxy: StartProxy,
@@ -458,6 +514,58 @@ def test_schema_when_another_host_is_silent_then_does_not_wait_for_it(
             end.set()
 
 
+@pytest.mark.parametrize("way", [ssl.SSLContext, truststore.SSLContext])
+def test_context_when_threads_share_it_then_each_connection_works(
+    company: trustme.CA,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    way: type[ssl.SSLContext],
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / CA_FILE))
+    shared = certificates.trusting_context(way)
+    of_server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    of_server.set_alpn_protocols(["http/1.1"])
+    # macOS refuses a certificate that is valid for years
+    soon = datetime.now(UTC) + timedelta(days=30)
+    company.issue_cert("127.0.0.1", not_after=soon).configure_cert(of_server)
+
+    class Connection(BaseRequestHandler):
+        def handle(self) -> None:
+            with contextlib.suppress(OSError):
+                of_server.wrap_socket(self.request, server_side=True).close()
+
+    class Server(ThreadingTCPServer):
+        # Each thread that connects can wait here. Python 3.11 keeps 5, and not 8
+        request_queue_size = 8
+
+    def connect() -> None:
+        while time.monotonic() < end:
+            with (
+                socket.create_connection(("127.0.0.1", port)) as line,
+                shared.wrap_socket(line, server_hostname="127.0.0.1") as inside,
+            ):
+                assert inside.selected_alpn_protocol() == "http/1.1"
+
+    def set_protocols() -> None:
+        while time.monotonic() < end:
+            shared.set_alpn_protocols(["http/1.1"])
+
+    with contextlib.ExitStack() as stack:
+        server = stack.enter_context(Server(("127.0.0.1", 0), Connection))
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, args=[0.01]).start()
+        stack.callback(server.shutdown)
+        # A change does harm only at the wrong moment of a connection. Threads that
+        # change the context all the time, and take turns often, meet that moment
+        stack.callback(sys.setswitchinterval, sys.getswitchinterval())
+        sys.setswitchinterval(1e-5)
+        pool = stack.enter_context(ThreadPoolExecutor(9))
+        end = time.monotonic() + 1.3
+        calls = [pool.submit(call) for call in [set_protocols, *[connect] * 8]]
+        for call in calls:
+            call.result()
+
+
 @pytest.fixture
 def stores_of_windows(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[bytes]]:
     """Replace what Windows says is in its stores, each a list of certificates."""
@@ -583,3 +691,4 @@ def test_schema_when_only_the_system_trusts_the_ca_then_works(
     for file in (certifi.where(), tmp_path / "expired.pem"):
         monkeypatch.setenv("SSL_CERT_FILE", str(file))
         download_schema(tmp_path)
+        download_for_jyt_core(tmp_path)

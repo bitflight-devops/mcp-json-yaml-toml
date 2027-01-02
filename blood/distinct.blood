@@ -1,0 +1,103 @@
+/// How many different values a field has, in a few kilobytes: exact while they are few, and an
+/// estimate after that.
+namespace jyt.distinct
+
+/// Hashes that one field holds before it changes to an estimate
+pub const MOST: u64 = 65_536
+/// 4,096 registers give a standard error of 1.6 %
+priv const REGISTERS: u64 = 4096
+
+/// IDs and times rise, and they are short. Each field keeps its last one.
+priv const LONGEST: u64 = 256
+
+pub struct Distinct {
+    priv table: Vec<u64>
+    priv used: u64
+    priv most: u64
+    priv registers: Vec<u8>
+    priv added: u64
+    /// Every value so far was longer than the one before, or as long and later in the alphabet.
+    /// Then all are different, however many there are.
+    priv rising: bool
+    priv last: std.bytes.Bytes
+}
+
+/// An exact number, or about how many
+@derive(Copy, std.Eq, std.Show)
+pub struct Count { pub number: u64, pub exact: bool }
+
+pub fn Distinct.new(most: u64) -> Distinct {
+    Distinct { table: [], used: 0, most, registers: [], added: 0, rising: true, last: std.bytes.Bytes.new() }
+}
+
+@overflow(wrap)
+priv fn Distinct.register(mut d: Distinct, h: u64) {
+    let place = h >> 52
+    let rest = (h << 12) | 2048
+    let rank = (rest.leading_zeros() + 1).to_u8()
+    if d.registers[place] < rank { d.registers[place] = rank }
+}
+
+priv fn Distinct.grow(mut d: Distinct, mut spare: u64) {
+    let size = if d.table.is_empty() { 64 } else { d.table.len() * 2 }
+    if d.used >= d.most || (size > 1024 && size > spare) {
+        spare += d.table.len()
+        d.registers = Vec.filled<u8>(REGISTERS, 0)
+        for h in std.mem.take(mut d.table) { if h != 0 { d.register(h) } }
+        return
+    }
+    spare = spare + d.table.len() - std.num.min(size, spare + d.table.len())
+    let old = std.mem.replace(mut d.table, Vec.filled<u64>(size, 0))
+    for h in old { if h != 0 { d.put(h) } }
+}
+
+priv fn Distinct.put(mut d: Distinct, h: u64) -> bool {
+    let mask = d.table.len() - 1
+    let at = h & mask
+    loop {
+        let was = d.table[at]
+        if was == h { return false }
+        if was == 0 { d.table[at] = h; return true }
+        at = (at + 1) & mask
+    }
+}
+
+/// Count a value by its hash. `spare` is the room that all fields share. The answer is true if the
+/// value is new, and false if it is known or if that is no longer certain.
+pub fn Distinct.add(mut d: Distinct, hash: u64, text: [u8], mut spare: u64) -> bool {
+    d.added += 1
+    if d.rising {
+        let last = d.last.view_of()
+        if text.len <= LONGEST && (d.added == 1 || text.len > last.len || (text.len == last.len && std.bytes.cmp(text, last) is .Greater)) {
+            d.last.clear()
+            d.last.push_bytes(text)
+        } else {
+            d.rising = false
+            d.last = std.bytes.Bytes.new()
+        }
+    }
+    let h = std.num.max(hash, 1)
+    if d.registers.is_empty() {
+        if d.used * 8 >= d.table.len() * 5 { d.grow(mut spare) }
+        if d.registers.is_empty() {
+            let new = d.put(h)
+            if new { d.used += 1 }
+            return new
+        }
+    }
+    d.register(h)
+    false
+}
+
+pub fn Distinct.count(d: Distinct) -> Count {
+    if d.rising { return Count { number: d.added, exact: true } }
+    if d.registers.is_empty() { return Count { number: d.used, exact: true } }
+    let sum: f64 = 0.0
+    let empty: u64 = 0
+    for r in d.registers { sum = sum + 1.0 / (1u64 << r.to_u64()).to_f64(); if r == 0 { empty += 1 } }
+    let m = REGISTERS.to_f64()
+    let guess = 0.7213 / (1.0 + 1.079 / m) * m * m / sum
+    // With few values, the empty registers say more. Without them, 640 values seemed to be 3,000
+    if guess <= 2.5 * m && empty > 0 { guess = m * (m / empty.to_f64()).ln() }
+    Count { number: std.num.min(guess.to_u64(), d.added), exact: false }
+}

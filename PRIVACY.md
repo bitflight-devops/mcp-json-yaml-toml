@@ -27,8 +27,6 @@ The check after each edit makes these requests too. Once the server runs, a chec
 
 If `GITHUB_TOKEN` or `GH_TOKEN` is set, the server sends the token to GitHub when it downloads yq.
 
-If a host refuses a request for a schema or a catalog, and your [`.netrc`](docs/schema-choice.md#schemas-that-need-a-login) has a login for that host, the server sends the login to that host, and only over `https`. The server does not save the login.
-
 ## What uv downloads
 
 The plugins and the setup in the README start the server with `uvx`, a command of [uv](https://docs.astral.sh/uv/). In Pi and OMP, the check after each edit has a server of its own. It starts with the session, even if you edit no file.

@@ -25,6 +25,14 @@ from mcp_json_yaml_toml.formats.base import (
 from mcp_json_yaml_toml.formats.json_lines import JsonLines, read_json_lines
 from mcp_json_yaml_toml.json_text import OutsideJson
 from mcp_json_yaml_toml.schemas.manager import name_problems
+from mcp_json_yaml_toml.schemas.messages import (
+    implied_note,
+    list_places,
+    no_schema_message,
+    several_schemas_message,
+    unchecked_schema_message,
+    unread_state,
+)
 from mcp_json_yaml_toml.schemas.models import SchemaInfo, UnusableSchemaError
 from mcp_json_yaml_toml.services.json_note import json_note
 from mcp_json_yaml_toml.services.schema_validation import (
@@ -32,12 +40,6 @@ from mcp_json_yaml_toml.services.schema_validation import (
     check_document,
     check_documents,
     check_lines,
-    implied_note,
-    list_places,
-    no_schema_message,
-    several_schemas_message,
-    unchecked_schema_message,
-    unread_state,
 )
 
 if TYPE_CHECKING:

@@ -72,7 +72,7 @@ async def test_data_when_json_via_mcp_protocol_then_returns_outline(
     response = extract_text_response(result)
 
     assert response["success"] is True
-    assert '.users[0].name  string, 1x, 7 chars, values: "Alice"' in response["result"]
+    assert '.users[0].name  string, 1x: "Alice"' in response["result"]
 
 
 @pytest.mark.asyncio
@@ -112,7 +112,9 @@ async def test_tools_when_listed_then_manifest_and_reference_have_the_same_ones(
     client: Client[Any],
 ) -> None:
     repository = Path(__file__).parents[3]
-    manifest = json.loads((repository / "manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads(
+        (repository / "bundle" / "manifest.json").read_text(encoding="utf-8")
+    )
     reference = (repository / "docs" / "tools.md").read_text(encoding="utf-8")
 
     offered = sorted(tool.name for tool in await client.list_tools())

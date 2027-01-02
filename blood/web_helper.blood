@@ -1,0 +1,142 @@
+/// Downloads by another program, today `fetch.py`, which says what the two write to each other.
+namespace jyt.web
+
+priv enum Program {
+    Waits,
+    Runs { child: std.sys.IoChild },
+    /// No second one starts, because it would end in the same way
+    Ended { why: str },
+}
+
+priv struct Helper {
+    program: Program,
+    asked: Set<str>,
+    /// What the program still has to answer
+    open: Set<str>,
+    /// Answers that do not come from the program
+    own: Vec<Answer>,
+    /// What the program wrote. The answers before `at` are taken
+    room: std.bytes.Bytes,
+    at: u64,
+}
+
+/// Starts the command with the first address, so a run that asks for nothing starts nothing.
+pub layer Web.Helper(command: Vec<str>): Web needs { std.sys.Process, std.sys.Clock } {
+    let helper: std.sync.Shared<std.sync.Mutex<Helper>> = waiting()
+    defer end(move helper)
+    fn ask(addresses: Vec<str>) { std.sync.Shared.with_mutex(helper) { mut h => h.ask(command, addresses) } }
+    fn next(until: std.time.Timestamp) -> Option<Answer> { std.sync.Shared.with_mutex(helper) { mut h => h.next(until) } }
+}
+
+priv fn waiting() -> std.sync.Shared<std.sync.Mutex<Helper>> {
+    std.sync.Shared.new_mutex<Helper>(Helper { program: .Waits, asked: Set.new(), open: Set.new(), own: [], room: std.bytes.Bytes.new(), at: 0 })
+}
+
+priv fn end(move helper: std.sync.Shared<std.sync.Mutex<Helper>>) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with(move helper) { move h =>
+        match move h.program { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
+    }
+}
+
+priv fn Helper.ask(mut h: Helper, command: Vec<str>, addresses: Vec<str>) needs { std.sys.Process } {
+    let lines: str = ""
+    for a in addresses {
+        if !h.asked.insert(a.clone()) { continue }
+        if a.contains("\n") { h.own.push(Answer { address: a.clone(), body: .Err("the web address is not valid") }); continue }
+        h.open.insert(a.clone())
+        lines.push("$a\n")
+    }
+    if lines.is_empty() { return }
+    let program = move h.program
+    h.program = send(move program, command, lines)
+    h.settle()
+}
+
+priv fn Helper.next(mut h: Helper, until: std.time.Timestamp) -> Option<Answer> needs { std.sys.Process, std.sys.Clock } {
+    loop {
+        let own: Option<Answer> = try h.own.pop()
+        if own.is_some() { return move own }
+        if h.open.is_empty() { return .None }
+        let answer = h.take() catch { Unreadable => { h.stop("the program that downloads gave an answer that cannot be read"); continue } }
+        if answer.is_some() { return move answer }
+        h.room.consume(h.at)
+        h.at = 0
+        // What is in the pipe already counts, also when the time is up
+        let left = std.num.max(std.time.between(std.sys.Clock.wall(), until).ns, 0)
+        let before = h.room.len()
+        let program = move h.program
+        h.program = receive(move program, mut h.room, left.to_u64())
+        h.settle()
+        if left == 0 && h.room.len() == before && h.own.is_empty() { return .None }
+    }
+}
+
+/// Answers what is open, if the program has ended.
+priv fn Helper.settle(mut h: Helper) {
+    if h.program is .Ended { why } {
+        for a in h.open.items_view() { h.own.push(Answer { address: a.clone(), body: .Err(why.clone()) }) }
+        h.open.clear()
+    }
+}
+
+priv fn Helper.stop(mut h: Helper, why: str) needs { std.sys.Process } {
+    match move std.mem.replace(mut h.program, .Ended { why: why.clone() }) { .Runs { child } => (move child).abort(), .Waits | .Ended { .. } => {} }
+    h.settle()
+}
+
+@derive(Copy, Show) priv struct Unreadable {}
+
+/// Takes the next answer, or nothing if not all of it is there yet.
+priv fn Helper.take(mut h: Helper) -> Option<Answer> fails { Unreadable } {
+    let written = h.room.view_range(h.at, h.room.len())
+    let end = std.bytes.find_byte(written, 0, written.len, '\n')
+    if end == written.len { return .None }
+    let (length, status, address) = try { read_head(written[0..end])? } catch { std.Malformed { .. } | std.Overflow { .. } | NotFound { .. } => { fail Unreadable {} } }
+    if !h.open.contains(address) { fail Unreadable {} }
+    let rest = written[end + 1..written.len]
+    if rest.len < length { return .None }
+    let bytes = rest[0..length]
+    let body: Result<std.bytes.Bytes, str> = if status / 100 == 2 { .Ok(std.bytes.Bytes.from_vec(bytes.to_vec())) } else { .Err(std.text.from_utf8_lossy(bytes)) }
+    h.at += end + 1 + length
+    h.open.remove(address)
+    .Some(Answer { address: move address, body: move body })
+}
+
+priv fn read_head(line: [u8]) -> (u64, u64, str) fails { std.Malformed, std.Overflow, NotFound } {
+    let head = std.text.from_utf8_slice(line)?
+    let first = head.find(" ")?
+    let second = head.find_from(" ", first + 1)?
+    (std.num.parse_u64(head[0..first])?, std.num.parse_u64(head[first + 1..second])?, head[second + 1..head.len()].clone())
+}
+
+priv fn send(move program: Program, command: Vec<str>, lines: str) -> Program needs { std.sys.Process } {
+    match move program {
+        .Waits => {
+            let c = std.sys.command(command[0])
+            c.args = command.slice(1, command.len())
+            try { send(.Runs { child: std.sys.spawn_io(c, std.sys.SpawnOptions { stderr: .Inherit, ..std.sys.SpawnOptions.piped() })? }, command, lines) }
+            catch { e => .Ended { why: "the program that downloads did not start: $e" } }
+        },
+        .Runs { child } => {
+            let c = move child
+            // The end of its output will say that it has ended, after the answers that it gave before
+            c.write_all(lines) catch { std.sys.IoError { .. } => c.close_stdin() }
+            .Runs { child: move c }
+        },
+        .Ended { why } => .Ended { why: move why },
+    }
+}
+
+priv fn receive(move program: Program, mut room: std.bytes.Bytes, wait: u64) -> Program needs { std.sys.Process } {
+    match move program {
+        .Runs { child } => {
+            let c = move child
+            let goes_on = try { c.read_stdout_within(mut room, wait)? > 0 } catch { std.sys.IoError { kind, .. } => kind is .TimedOut }
+            if goes_on { return .Runs { child: move c } }
+            (move c).abort()
+            .Ended { why: "the program that downloads ended too early" }
+        },
+        .Waits => .Waits,
+        .Ended { why } => .Ended { why: move why },
+    }
+}

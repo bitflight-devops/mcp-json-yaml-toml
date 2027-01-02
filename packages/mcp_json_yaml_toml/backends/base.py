@@ -51,9 +51,6 @@ class YQResult(BaseModel):
     stderr: str = Field(default="", description="Standard error from yq command")
     returncode: int = Field(default=0, description="Exit code from yq process")
     data: Any = Field(default=None, description="Parsed output data (if JSON output)")
-    rounded: str | None = Field(
-        default=None, description="An integer of the input that yq rounded"
-    )
 
 
 class FormatType(StrEnum):

@@ -17,13 +17,13 @@
   "homepage": "https://github.com/bitflight-devops/mcp-json-yaml-toml",
   "documentation": "https://github.com/bitflight-devops/mcp-json-yaml-toml#readme",
   "support": "https://github.com/bitflight-devops/mcp-json-yaml-toml/issues",
-  "icon": ".github/icon.png",
+  "icon": "icon.png",
   "server": {
     "type": "uv",
-    "entry_point": "packages/mcp_json_yaml_toml/server.py",
+    "entry_point": "server.py",
     "mcp_config": {
       "command": "uv",
-      "args": ["run", "mcp-json-yaml-toml"]
+      "args": ["run", "--project", "${__dirname}", "${__dirname}/server.py"]
     }
   },
   "compatibility": {

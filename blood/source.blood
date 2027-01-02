@@ -1,0 +1,224 @@
+/// A data file: which format it has, its values piece by piece, what is odd about it, and why it cannot
+/// be read. No other module opens a file.
+namespace jyt.source
+
+@derive(Copy)
+pub enum Format { Lines, Document, Yaml, Toml }
+
+/// JSON is read in pieces of this size
+priv const PIECE: u64 = 1_048_576
+/// YAML and TOML are read as a whole. YAML took nine times the size of the file.
+priv const MOST_WHOLE: u64 = 268_435_456
+
+pub struct File {
+    pub path: str
+    /// One document of a YAML file, from 0
+    pub document: Option<u64> = .None
+    /// A schema can have any extension, and is JSON if that says nothing. It is never
+    /// JSON Lines, and never empty
+    pub schema: bool = false
+}
+
+/// Why a file cannot be read, as a sentence. It names the line if that is known.
+pub struct Fault { pub text: str }
+
+/// A key that is twice in one object. Its line is 0 if the reader does not know it: see `Tape.line_of`
+pub struct Repeated { pub path: str, pub line: u64 }
+
+/// A file that is open. `read` lends it.
+pub linear struct Source {
+    priv fd: std.os.Fd
+    priv file: File
+    pub format: Format
+    pub size: u64
+    /// The last piece
+    pub tape: jyt.tape.Tape
+    /// The schema that the file names itself, as it stands there, such as `./a.json` or `none`. A YAML or
+    /// TOML file names it in a comment at its top, or else any file with a key at its top level. JSON Lines
+    /// has no place for it. In JSON it is known at the end, because the key can come last
+    pub names: Option<str>
+    priv reader: jyt.json.Reader
+    /// The line of a second value in JSON that should have only one, or 0
+    priv second: u64
+    /// Whether a format that is read as a whole was read
+    priv loaded: bool
+    /// The pieces of such a format. The one that is in use is in `tape`.
+    priv whole: Vec<jyt.tape.Tape>
+    priv at: u64
+    /// The line of a key that is twice in one object of a YAML file, or 0
+    priv twice: u64
+    /// Lines of a YAML file that are not indented enough
+    priv outside: Vec<u64>
+    /// Whether a mapping or a list is a key in a YAML file
+    priv odd_keys: bool
+}
+
+priv fn format_of(file: File) -> Format fails { Fault } {
+    let name = std.text.ascii_lower_str(file.path)
+    for (ends, format) in [(".jsonl", Format.Lines), (".ndjson", .Lines), (".json", .Document), (".jsonc", .Document), (".yaml", .Yaml), (".yml", .Yaml), (".toml", .Toml)] {
+        if name.ends_with(ends) { return if file.schema && format is .Lines { .Document } else { format } }
+    }
+    if !file.schema { fail Fault { text: "${file.path} has no extension that this program reads: json, jsonc, jsonl, ndjson, yaml, yml, toml." } }
+    .Document
+}
+
+/// Open a file and lend it to `use`, which hands back a `Fault` as a value. That a `.json` file has a
+/// value on each line can show after pieces of it were used. Then `use` is called once more, to read it
+/// as JSON Lines.
+pub fn read<T>(move file: File, use: (mut Source) -> Result<T, Fault> fails E) -> T needs { std.sys.Fs } fails { Fault, E } {
+    let s = open(move file)?
+    defer close(move s)
+    let answer = use(mut s)?
+    if answer is .Err(_) && s.turn_to_lines() { answer = use(mut s)? }
+    match move answer { .Ok(v) => v, .Err(f) => { fail f } }
+}
+
+priv fn open(move file: File) -> Source needs { std.sys.Fs } fails { Fault } {
+    let format = format_of(file)?
+    if file.document is .Some(_) && !(format is .Yaml) { fail Fault { text: "Only a YAML file has documents." } }
+    try {
+        let fd = std.sys.Fs.open(file.path, std.sys.OpenHow.Read)?
+        errdefer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.size(fd)?
+        Source { fd: move fd, file, format, size, tape: jyt.tape.Tape.new(), names: .None, reader: jyt.json.Reader.new(format is .Lines), second: 0, loaded: false, whole: [], at: 0, twice: 0, outside: [], odd_keys: false }
+    } catch { std.sys.IoError { .. } => { fail unreadable(file) } }
+}
+
+priv fn close(move s: Source) needs { std.sys.Fs } {
+    let Source { fd, .. } = move s
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn unreadable(file: File) -> Fault { Fault { text: "${file.path} cannot be opened or read." } }
+
+/// What the sentences call the file
+pub fn Source.about(s: Source) -> str { if s.file.schema { "The schema" } else { "The file" } }
+
+/// Some faults have no line.
+priv fn Source.fault(s: Source, line: u64, what: str) -> Fault { Fault { text: if line == 0 { "${s.about()} cannot be read: $what." } else { "Line $line cannot be read: $what." } } }
+
+/// Begin again with the file as JSON Lines, if it has a second value and a value on each line. The
+/// answer says whether it has.
+priv fn Source.turn_to_lines(mut s: Source) -> bool needs { std.sys.Fs } {
+    if s.second == 0 || s.file.schema { return false }
+    s.format = .Lines
+    s.restart()
+    let _ = s.next() catch { Fault { .. } => { return false } }
+    if !s.reader.broken.is_empty() && s.reader.broken[0].line <= s.second { return false }
+    s.restart()
+    true
+}
+
+/// Read a format that is read as a whole.
+priv fn Source.load(mut s: Source) needs { std.sys.Fs } fails { std.sys.IoError, jyt.json.Broken } {
+    if s.size > MOST_WHOLE { fail jyt.json.Broken { line: 0, what: "it has more than $MOST_WHOLE bytes, and a file of this format is read as a whole" } }
+    let text = std.bytes.Bytes.new()
+    while text.len() < s.size { let have = text.len(); if std.sys.Fs.read_at(s.fd, have, s.size - have, mut text)? == 0 { break } }
+    s.names = jyt.header.schema_in(text, s.format is .Toml)
+    let first: Option<u64> = .Some(0)
+    if s.format is .Toml { s.whole.push(jyt.toml.read(text)?) } else {
+        let read = jyt.yaml.read(text)?
+        first = read.first
+        s.twice = read.twice
+        s.outside = std.mem.take(mut read.outside)
+        s.odd_keys = read.odd_keys
+        s.whole = std.mem.take(mut read.tapes)
+    }
+    if s.names is .None && first is .Some(n) { s.names = schema_key(s.whole[n]) }
+    if s.file.document is .Some(n) {
+        if n >= s.whole.len() { fail jyt.json.Broken { line: 0, what: "it has ${s.whole.len()} documents, and they count from 0" } }
+        let only = std.mem.replace(mut s.whole[n], jyt.tape.Tape.new())
+        only.base = 0
+        s.whole = []
+        s.whole.push(move only)
+    }
+    s.loaded = true
+}
+
+/// The text behind a key `$schema` at the top level. The last of several counts, as in `yq`.
+priv fn schema_key(t: jyt.tape.Tape) -> Option<str> {
+    let found: Option<str> = .None
+    if !(t.rows[0].type is .Object) { return found }
+    let at: u64 = 1
+    while at < t.after(0) {
+        if std.bytes.eq(t.key(at), jyt.header.KEY) {
+            let text = t.rows[at].type is .String && !t.dates.contains(at)
+            found = if text && t.value(at).len <= jyt.header.MOST_NAME { .Some(std.json.key_str(t.value(at)) ?? "") } else { .None }
+        }
+        at = t.after(at)
+    }
+    found
+}
+
+/// Begin again at the start of the file.
+pub fn Source.restart(mut s: Source) {
+    if s.at > 0 && s.at <= s.whole.len() { s.whole[s.at - 1] = std.mem.replace(mut s.tape, jyt.tape.Tape.new()) }
+    s.at = 0
+    s.tape = jyt.tape.Tape.new()
+    s.reader = jyt.json.Reader.new(s.format is .Lines)
+}
+
+/// Go to a part of a file with one value on each line.
+pub fn Source.go(mut s: Source, from: u64, until: u64) { s.reader.go(from, until, mut s.tape) }
+
+/// Put the next piece into `tape`. The answer is false when there is none. JSON with less than `piece`
+/// bytes comes in one.
+pub fn Source.next(mut s: Source, piece: u64 = PIECE) -> bool needs { std.sys.Fs } fails { Fault } {
+    try {
+        if s.format is .Lines | .Document {
+            let more = s.size > 0 && s.reader.next(s.fd, std.num.min(s.size + 1, piece), mut s.tape)?
+            s.names = s.reader.names.clone()
+            return more
+        }
+        if !s.loaded { s.load()? }
+    } catch {
+        std.sys.IoError { .. } => { fail unreadable(s.file) }
+        jyt.json.Broken { line, what, second } => { if second { s.second = line }; fail s.fault(line, what) }
+    }
+    if s.at > 0 { s.whole[s.at - 1] = std.mem.replace(mut s.tape, jyt.tape.Tape.new()) }
+    if s.at == s.whole.len() { s.at += 1; return false }
+    s.tape = std.mem.replace(mut s.whole[s.at], jyt.tape.Tape.new())
+    s.at += 1
+    true
+}
+
+/// Whether nothing comes behind the piece in `tape`
+pub fn Source.at_end(s: Source) -> bool { if s.format is .Lines | .Document { s.reader.at_end(s.tape) } else { s.at == s.whole.len() } }
+
+/// For a caller that found no value in the file. It fails if that is a fault of the file.
+pub fn Source.found_nothing(s: Source) fails { Fault } {
+    if !s.reader.broken.is_empty() { fail s.fault(s.reader.broken[0].line, s.reader.broken[0].what) }
+    if s.format is .Document || s.file.schema { fail Fault { text: "${s.about()} is empty." } }
+}
+
+/// How many lines could not be read, as a sentence, or nothing if all could
+pub fn Source.unread(s: Source) -> Option<str> {
+    if s.reader.broken.is_empty() { return .None }
+    .Some("${s.reader.broken_count} lines cannot be read, the first is line ${s.reader.broken[0].line}: ${s.reader.broken[0].what}.")
+}
+
+/// What is odd about the file, with the caller's `own` notes. The caller found `count` keys that are
+/// twice in one object, and `repeated` are the first of them. `whole` says that it looked at every value.
+pub fn Source.notes(s: Source, move own: Vec<str>, repeated: Vec<Repeated>, count: u64, whole: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    // A YAML file only has the line of one such key, which may stand in another part
+    let twice = if whole && s.file.document is .None { s.twice } else { 0 }
+    for b in s.reader.broken { out.push("Line ${b.line} is left out, because it cannot be read: ${b.what}.") }
+    if s.reader.broken_count > s.reader.broken.len() { out.push("${s.reader.broken_count - s.reader.broken.len()} further lines are left out for such reasons.") }
+    for i in 0..std.num.min(repeated.len(), 5) {
+        // Of several, a YAML file does not say which one its line belongs to
+        let line = if repeated[i].line == 0 && count == 1 { twice } else { repeated[i].line }
+        out.push("${repeated[i].path} is there twice in one object${if line > 0 { ": see line $line" } else { "" }}.")
+    }
+    if !s.outside.is_empty() {
+        let lines = std.text.join(["$n" for n in s.outside[0..std.num.min(s.outside.len(), 10)]], ", ")
+        out.push("Not indented enough for YAML 1.2, so some programs refuse the file: line $lines${if s.outside.len() > 10 { " and ${s.outside.len() - 10} more" } else { "" }}. It is read here as yq reads it.")
+    }
+    if count == 0 && twice > 0 { out.push("Line $twice has a key, or a second <<, that its object has already.") }
+    if count > 1 && twice > 0 { out.push("One of these keys is there again in line $twice.") }
+    if count > 5 { out.push("${count - 5} further keys are twice in one object.") }
+    if s.odd_keys { out.push("A key {...} or [...] is itself an object or a list, such as an unquoted {{ name }}. No path of jq or yq names it.") }
+    out.append_move(move own)
+    if s.format is .Lines && s.second > 0 { out.push("The file has one JSON value on each line, and is read as JSON Lines. jq reads such a file, but a program that wants one JSON document, as its name says, does not.") }
+    out
+}

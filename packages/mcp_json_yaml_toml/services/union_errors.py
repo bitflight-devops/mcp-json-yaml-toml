@@ -20,6 +20,7 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
+from mcp_json_yaml_toml.schemas.messages import cut_middle
 from mcp_json_yaml_toml.services.exact_multiples import FORBIDDEN
 from mcp_json_yaml_toml.uncertain_values import can_be_equal
 
@@ -91,12 +92,6 @@ class Cause(NamedTuple):
     def said(self) -> tuple[Path, str]:
         """Where the error is and its message."""
         return tuple(self.error.absolute_path), self.error.message
-
-
-def cut_middle(text: str, limit: int) -> str:
-    """Cut the middle out of a long text."""
-    half = limit // 2
-    return text if len(text) <= limit else f"{text[:half]} [...] {text[-half:]}"
 
 
 def short_message(error: ValidationError, value_chars: int) -> str:
