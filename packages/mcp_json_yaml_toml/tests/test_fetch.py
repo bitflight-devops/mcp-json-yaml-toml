@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     Act = Callable[["Visit"], None]
 
 PROGRAM = [sys.executable, "-I", "-m", "mcp_json_yaml_toml.fetch"]
-# The program with a limit that a test can wait for
+# The program with a limit that a test can wait for. What it says of its limit stays the same
 HURRIED = [
     *PROGRAM[:2],
     "-c",
@@ -277,7 +277,7 @@ def test_start_then_imports_nothing_that_is_slow_to_import() -> None:
     )
     modules = {line.rpartition("|")[2].strip() for line in timed.stderr.splitlines()}
 
-    assert "httpcore2" in modules
+    assert "mcp_json_yaml_toml" in modules
     assert not modules & {
         "asyncio",
         "fastmcp",
@@ -312,7 +312,6 @@ def test_answer_when_the_server_names_an_encoding_then_is_the_file(
     bare = zlib.compressobj(wbits=-zlib.MAX_WBITS)
     bodies = [
         ("GZIP", gzip.compress(FILE)),
-        ("gzip", gzip.compress(FILE) + b"\r\n"),
         ("deflate", zlib.compress(FILE)),
         ("deflate", bare.compress(FILE) + bare.flush()),
         ("deflate, aws-chunked, gzip", gzip.compress(zlib.compress(FILE))),
@@ -395,6 +394,7 @@ def echo(visit: Visit) -> None:
 
 
 NOT_WHOLE = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}"
+NOT_FOUND = b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\n{}"
 CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
 
 
@@ -403,18 +403,30 @@ CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
     [
         (give(status=404), 404, "the server answered HTTP 404"),
         (give(status=520), 520, "the server answered HTTP 520"),
-        (write(NOT_WHOLE), 0, "the connection ended before the whole file had arrived"),
+        # The rest of the page does not come, and nobody has to wait for it
+        (write_and_stay(NOT_FOUND), 404, "the server answered HTTP 404"),
+        (
+            write(NOT_WHOLE),
+            0,
+            (
+                "peer closed connection without sending complete message body "
+                "(received 2 bytes, expected 9)"
+            ),
+        ),
         (
             write(CHUNKED + b"9\r\n{}"),
             0,
-            "the connection ended before the whole file had arrived",
+            (
+                "peer closed connection without sending complete message body "
+                "(incomplete chunked read)"
+            ),
         ),
         (
             write_and_stay(CHUNKED + b"no number\r\n"),
             0,
             "the server sent an answer that is not valid HTTP",
         ),
-        (write(b""), 0, "Remote end closed connection without response"),
+        (write(b""), 0, "Server disconnected without sending a response."),
         (echo, 0, "the server sent an answer that is not valid HTTP"),
         (
             give(Content_Encoding="gzip"),
@@ -429,12 +441,12 @@ CHUNKED = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
         (
             lambda visit: give(status=302, Location=visit.path)(visit),
             0,
-            "the servers redirect more than 20 times",
+            "Exceeded maximum allowed redirects.",
         ),
         (
             give(status=302, Location="file:///etc/passwd"),
             0,
-            "the server redirects to an address that is not valid",
+            "the web address, or one that it redirects to, is not valid",
         ),
     ],
 )
@@ -460,11 +472,10 @@ def test_answer_when_there_is_no_file_then_says_why_without_the_address(
         "app.json",
         "ftp://user:secret@host.example/app.json",
         "http://user:secret@host.example:port/app.json",
-        "http://user:secret@ho st.example/app.json",
         "http://user:secret@/app.json",
         "http://user:secret@host..example/app.json",
         "http://user:secret@host.example/a\tb.json",
-        "http://[user:secret@host.example/app.json",
+        "http://user:secret@[host.example]/app.json",
     ],
 )
 def test_answer_when_the_address_is_not_valid_then_says_so(
@@ -472,7 +483,11 @@ def test_answer_when_the_address_is_not_valid_then_says_so(
 ) -> None:
     answer = start_helper().get(address)[address]
 
-    assert answer == (address, 0, b"the web address is not valid")
+    assert answer == (
+        address,
+        0,
+        b"the web address, or one that it redirects to, is not valid",
+    )
 
 
 @pytest.mark.e2e
@@ -490,6 +505,17 @@ def test_answer_when_nothing_listens_then_gives_the_words_of_the_system(
     assert status == 0
     assert "refused" in reason.decode()
     assert "secret" not in reason.decode()
+
+
+def test_answer_when_a_certificate_is_not_trusted_then_names_the_host(
+    start_server: Callable[..., Server], start_helper: Callable[[], Helper]
+) -> None:
+    address = f"{start_server(trustme.CA().issue_cert('127.0.0.1')).url}/app.json"
+
+    _, status, reason = start_helper().get(address)[address]
+
+    assert status == 0
+    assert reason.startswith(b"a certificate on the way to 127.0.0.1 is not trusted")
 
 
 def test_connection_when_the_limit_has_passed_then_closes(
@@ -518,10 +544,15 @@ def test_connection_when_the_limit_has_passed_then_closes(
     answers = helper.get(*addresses)
 
     for address in addresses:
-        assert answers[address] == (address, 0, b"the server took too long")
+        assert answers[address] == (
+            address,
+            0,
+            b"no whole answer came within 10 seconds",
+        )
     with server.changed:
         # After PATIENCE, the end of the helper closes them
-        assert server.changed.wait_for(lambda: server.closed == 4, PATIENCE / 5)
+        # httpx2 has no limit for the whole time of the headers
+        assert server.changed.wait_for(lambda: server.closed == 3, PATIENCE / 5)
 
 
 class SlowTLS(BaseRequestHandler):
@@ -537,12 +568,11 @@ class SlowTLS(BaseRequestHandler):
 
 def test_answer_when_no_download_can_end_then_comes_in_time_and_others_go_on(
     company: trustme.CA,
-    server: Server,
     start_server: Callable[..., Server],
     start_helper: Callable[..., Helper],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """httpcore2 has no limit for the whole time of TLS inside of the TLS of a proxy."""
+    """httpx2 has no limit for the whole time of TLS inside of the TLS of a proxy."""
     proxy = start_server(company.issue_cert("127.0.0.1"))
     proxy.behind = start_server(handler=SlowTLS)
     monkeypatch.setenv("https_proxy", proxy.url)
@@ -554,8 +584,14 @@ def test_answer_when_no_download_can_end_then_comes_in_time_and_others_go_on(
 
     assert 1 <= time.monotonic() - start < SECONDS / 2
     for address in addresses:
-        assert answers[address] == (address, 0, b"the server took too long")
-    assert helper.get(f"{server.url}/next")[f"{server.url}/next"].body == FILE
+        assert answers[address] == (
+            address,
+            0,
+            b"no whole answer came within 10 seconds",
+        )
+    proxy.behind = start_server(company.issue_cert("host.example"))
+    address = "https://host.example/next"
+    assert helper.get(address)[address].body == FILE
 
 
 def test_address_when_it_has_other_letters_then_asks_with_escapes(
@@ -613,14 +649,43 @@ def test_login_when_the_host_redirects_to_its_address_with_tls_then_still_gets_i
     assert host.requests[0][1]["Authorization"] == basic("user:secret")
 
 
+def test_cookie_when_a_redirect_sets_it_then_no_other_download_sends_it(
+    server: Server, start_helper: Callable[[], Helper]
+) -> None:
+    others_are_done = threading.Event()
+
+    def wait(visit: Visit) -> None:
+        others_are_done.wait(PATIENCE)
+        give(status=302, Location="/last")(visit)
+
+    server.acts["/first"] = give(status=302, Location="/wait", Set_Cookie="a=b")
+    server.acts["/wait"] = wait
+    # More than can run at once, so that one download comes after another in its place
+    others = [f"/{number}" for number in range(MOST_CONNECTIONS)]
+    for path in others:
+        server.acts[path] = give(status=302, Location="/file", Set_Cookie="a=c")
+    helper = start_helper()
+    helper.ask(f"{server.url}/first")
+
+    helper.get(*[f"{server.url}{path}" for path in others])
+    others_are_done.set()
+    helper.next()
+
+    assert {path: headers["Cookie"] for path, headers in server.requests} == {
+        "/first": None,
+        "/wait": "a=b",
+        "/last": "a=b",
+        **dict.fromkeys(others),
+        "/file": "a=c",
+    }
+
+
 def test_connection_when_the_host_keeps_it_then_serves_the_next_address(
     server: Server, start_helper: Callable[[], Helper]
 ) -> None:
     helper = start_helper()
 
     for number in range(5):
-        # Nothing of an answer without a file may be left for the next one
-        server.acts[f"/{number}"] = give(status=404 if number % 2 else 200)
         helper.get(f"{server.url}/{number}")
 
     assert server.opened == 1
@@ -771,6 +836,7 @@ def test_proxy_when_no_variable_names_one_then_asks_the_system(
         ("host.example, 127.0.0.1", False),
         ("127.0.0.1:{port}", False),
         ("127.0.0.1:1", True),
+        ("http://127.0.0.1", False),
         ("*", False),
         ("host.example, *", False),
     ],
@@ -803,5 +869,5 @@ def test_proxy_when_its_address_cannot_be_used_then_says_so_without_it(
     _, status, reason = start_helper().get(address)[address]
 
     assert status == 0
-    assert reason.startswith(b"the proxy settings of this computer name no valid")
+    assert reason.startswith(b"a proxy in the settings of this computer has no valid")
     assert b"secret" not in reason

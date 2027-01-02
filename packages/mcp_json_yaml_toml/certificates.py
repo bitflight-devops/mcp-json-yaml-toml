@@ -9,6 +9,7 @@ import ssl
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
+from urllib.request import getproxies
 
 import certifi
 
@@ -16,6 +17,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 Opened = TypeVar("Opened")
+# What checks certificates: a context, or a client that has one
+Checking = TypeVar("Checking")
 
 # Where OpenSSL looks if no variable names another folder
 SYSTEM_FOLDER = ssl.get_default_verify_paths().openssl_capath
@@ -66,14 +69,14 @@ class UntrustedError(Exception):
 
 
 def open_with_trust(
-    open_with: Callable[[ssl.SSLContext], Opened],
-    context_for: Callable[[type[ssl.SSLContext]], ssl.SSLContext],
+    open_with: Callable[[Checking], Opened],
+    checking: Callable[[type[ssl.SSLContext]], Checking],
 ) -> Opened:
     """Open a connection with the first way to check certificates that refuses none.
 
     Args:
         open_with: Opens the connection, or raises RefusedError.
-        context_for: Gives the trusting_context for one of WAYS.
+        checking: Gives what checks certificates in one of WAYS, with its trusting_context.
 
     Raises:
         UntrustedError: If every way refuses a certificate.
@@ -81,7 +84,7 @@ def open_with_trust(
     outside_its_dates = False
     for way in WAYS:
         try:
-            return open_with(context_for(way))
+            return open_with(checking(way))
         except RefusedError as refused:
             refusal = refused.refusal
             problem = (
@@ -110,6 +113,32 @@ def open_with_trust(
             untrusted = UntrustedError(f"{problem}. {problem_of_file()}{options}")
             untrusted.__cause__ = refusal
     raise untrusted
+
+
+def find_refusal(error: BaseException) -> ssl.SSLCertVerificationError | None:
+    """Find out whether a connection failed because of a certificate."""
+    cause: BaseException | None = error
+    # Not __cause__, which httpcore clears with "from None"
+    while cause is not None and not isinstance(cause, ssl.SSLCertVerificationError):
+        cause = cause.__context__
+    return cause
+
+
+def proxies_with_tls() -> dict[str, str]:
+    """List the proxies with an https address, by the addresses that they are for.
+
+    HTTPX and HTTPX2 check the certificate of such a proxy with a context of their own,
+    unless they get a transport for it.
+    """
+    proxies = getproxies()
+    # HTTPX then asks no proxy at all, but it does ask those that are given to it
+    if "*" in [host.strip() for host in proxies.get("no", "").split(",")]:
+        return {}
+    return {
+        f"{scheme}://": url
+        for scheme, url in proxies.items()
+        if scheme in {"http", "https", "all"} and url.lower().startswith("https://")
+    }
 
 
 def trusting_context(way: type[ssl.SSLContext]) -> ssl.SSLContext:
