@@ -98,7 +98,7 @@ test "schemas of several versions keep their own rules" {
     // A schema without an address has the version around it, and a file without a version that of the first one
     assert says(in(NAMES[4], r#""items": {"$schema": "http://json-schema.org/draft-04/schema#", "type": "integer"}"#), "[1.0]") == "valid"
     // One of a version that is not known is found by the address that the version around it knows
-    assert says(in(NAMES[0], r#""items": {"$schema": "b.json", "id": "http://x.org/3", "type": "integer"}"#), "[1]") == "not checked\n? Line 1: .[0] was not fully checked: the schema is written in the version b.json, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."
+    assert says(in(NAMES[0], r#""items": {"$schema": "b.json", "id": "http://x.org/3", "type": "integer"}"#), "[1]") == "not checked\n? Line 1: .[0] was not fully checked: the schema is written in the version b.json, which is none of draft 4, 6, 7, 2019-09, and 2020-12, and could not be used: no such file."
     assert says_all([given("file:///a.json", in(NAMES[0], r#""items": {"$ref": "b.json"}"#)), given("file:///b.json", r#"{"type": "integer"}"#)], "[1.0]") == "invalid\nLine 1: .[0] is 1.0, and the schema takes a whole number."
 }
 

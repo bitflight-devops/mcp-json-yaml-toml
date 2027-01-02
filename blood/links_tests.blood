@@ -103,8 +103,8 @@ test "in draft 7, a name at `$$id` and an address beside a link are no address o
 test "a version that is not known leaves everything open" {
     let schema = r#"{"$schema": "http://x.org/own#", "type": "string"}"#
     assert says(schema, "1") == "needs http://x.org/own"
-    for document in [given("http://x.org/own", GONE), given("http://x.org/own", r#"{"type": "object"}"#)] {
-        assert says_all([given("file:///a.json", schema), document.clone()], r#"1 | "a""#) == "not checked\nOf 2 lines, 2 were not fully checked.\n? Line 1 was not fully checked: the schema is written in the version http://x.org/own, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here. This is so for other values too."
+    for (document, why) in [(GONE, "which is none of draft 4, 6, 7, 2019-09, and 2020-12, and could not be used: no such file"), (r#"{"type": "object"}"#, "and only draft 4, 6, 7, 2019-09, and 2020-12 are known here")] {
+        assert says_all([given("file:///a.json", schema), given("http://x.org/own", document)], r#"1 | "a""#) == "not checked\nOf 2 lines, 2 were not fully checked.\n? Line 1 was not fully checked: the schema is written in the version http://x.org/own, $why. This is so for other values too."
     }
     // No version means the newest one
     assert says(r#"{"prefixItems": [{"type": "string"}]}"#, "[1]") == "invalid\nLine 1: .[0] is 1, and the schema takes a string."

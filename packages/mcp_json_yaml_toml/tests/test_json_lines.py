@@ -101,8 +101,8 @@ def test_validate_when_lines_are_wrong_then_names_their_line_and_value(
     assert result["schema_check"] == "invalid"
     assert result["schema_message"] == (
         "Of 4 lines, 2 do not fit the schema.\n"
-        'Line 3: .ms is "x", and the schema takes a whole number.\n'
-        'Line 4 does not have "text", which the schema requires.'
+        'Line 3: .ms is "x", and the closest of 2 forms in the schema takes a whole number.\n'
+        'Line 4 does not have "text", which the closest of 2 forms in the schema requires.'
     )
 
 
@@ -178,4 +178,4 @@ def test_hook_when_a_line_breaks_the_schema_then_names_the_line(log: Path) -> No
     result = check_changed_files(str(log.parents[1]), str(log))
 
     found = json.loads(result)["hookSpecificOutput"]["additionalContext"]
-    assert 'Line 4: .ms is "x", and the schema takes a whole number.' in found
+    assert 'Line 4: .ms is "x", and the closest of 2 forms in the schema takes' in found

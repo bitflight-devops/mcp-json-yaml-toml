@@ -93,9 +93,15 @@ pub fn Run.allowed_by(mut r: Run, s: jyt.rules.Schema, h: Held, at: u64, name: b
 
 /// What may stand at `at`, which is the value that `a` is about or one in it. `forms` are as in `Fault`
 pub fn Run.allowed_at(mut r: Run, c: Case, a: Allowed, at: u64, forms: [(u64, Held)]) -> Allowed {
-    let stops = r.way(c.tape, a.at, at).numbers()
-    let nodes = a.nodes.clone()
+    let nodes = way_to(mut r, c, a.nodes.clone(), a.at, at, forms)
+    if at == a.at { fits(mut r, c.schema, move nodes, at, a.types, a.around.clone()) } else { fits(mut r, c.schema, move nodes, at, ALL_TYPES) }
+}
+
+/// The schemas for the value at `at`, which is the one at `from` or in it, if these hold for the one at `from`
+priv fn way_to(mut r: Run, c: Case, move nodes: Vec<Held>, from: u64, at: u64, forms: [(u64, Held)]) -> Vec<Held> {
+    let stops = r.way(c.tape, from, at).numbers()
     for i in 0..stops.len() {
+        work(mut r, 1)
         let (row, number) = stops[i]
         if i > 0 {
             let around = stops[i - 1].0
@@ -103,7 +109,7 @@ pub fn Run.allowed_at(mut r: Run, c: Case, a: Allowed, at: u64, forms: [(u64, He
         }
         for (of, h) in forms { if of == row { work(mut r, 1 + (nodes.len() + h.scope.len()) / 8); if !nodes.contains(h) { nodes.push(h.clone()) } } }
     }
-    if at == a.at { fits(mut r, c.schema, move nodes, at, a.types, a.around.clone()) } else { fits(mut r, c.schema, move nodes, at, ALL_TYPES) }
+    nodes
 }
 
 /// What may be a name of the object that `a` is about

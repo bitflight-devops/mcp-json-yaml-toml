@@ -28,7 +28,8 @@ pub struct Answer {
     /// `valid`, `invalid`, or `not checked`, as without a schema. Nothing if there is no value to check, because
     /// JSON or the document that was asked for has none, or nothing of the file can be read
     pub verdict: Option<str> = .None
-    /// How many lines or documents do not fit, and what is not listed because the older version had it
+    /// How many lines or documents do not fit or were not checked, and what is not listed because the older version had
+    /// it. A valid file can have empty documents
     pub summary: str = ""
     pub faults: Vec<str> = []
     /// What could not be checked, and why
@@ -76,6 +77,8 @@ priv struct Seen {
     /// How many of them do not fit, and how many were not decided
     broken_parts: u64
     open_parts: u64
+    /// Documents that were not put to the schema, because they hold nothing
+    empty_parts: u64
     holds: bool
     empty: bool
     /// Why a file without a value is broken, or nothing if it is not
@@ -105,7 +108,7 @@ priv struct Seen {
 priv struct Open { said: jyt.words.Said, values: bool, links: bool }
 
 priv fn Seen.new() -> Seen {
-    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, holds: false, empty: false, nothing: "", large: false, skipped: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, odd: jyt.remark.Odd.new(), twice_sum: 0, twice_known: 0, too_many: "", others: 0, faults: [], open: [] }
+    Seen { schema_named: .None, fault: .None, lines: false, yaml: false, parts: 0, broken_parts: 0, open_parts: 0, empty_parts: 0, holds: false, empty: false, nothing: "", large: false, skipped: false, comment: 0, comma: 0, unread: [], unread_count: 0, unread_sum: 0, odd: jyt.remark.Odd.new(), twice_sum: 0, twice_known: 0, too_many: "", others: 0, faults: [], open: [] }
 }
 
 /// A schema that is ready, and what it found. Without one that can be used, `given` is false, and nothing is checked
@@ -170,7 +173,7 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
         if !more { break }
         let part: jyt.words.Part = if seen.lines { .Line } else if s.documents() > 1 { .Document(number) } else if document is .Some(n) { .Only(n) } else { .File }
         number += 1
-        if !s.holds() { continue }
+        if !s.holds() { if c.given { seen.empty_parts += 1 }; continue }
         seen.holds = seen.holds || !s.tape.rows.is_empty()
         if seen.large { seen.parts = 1; continue }
         if seen.lines || s.format is .Document { seen.look(s.tape, seen.parts, mut remarks) }
@@ -185,6 +188,7 @@ priv fn walk(mut s: jyt.source.Source, mut c: Check, mut remarks: jyt.since.Sinc
     if !seen.holds && !seen.lines && !(s.format is .Document) && s.others == 0 {
         // To a program that reads YAML, such a file is null, and to one that reads TOML, it is a table
         seen.parts = 1
+        seen.empty_parts = 0
         if c.given { one(mut c, mut seen, jyt.json.read(if seen.yaml { "null" } else { "{}" }) ?? jyt.tape.Tape.new(), 0, .Without(s.instead()), tells) }
     }
     if !seen.holds && s.format is .Document { s.found_nothing() catch { jyt.source.Fault { text } => { seen.nothing = move text } } }
@@ -263,7 +267,7 @@ priv fn open_of(seen: Seen, found: jyt.check.Found, room: u64) -> Vec<str> {
     out
 }
 
-/// How many lines or documents have a fault, and what is not listed because the older version has it
+/// How many lines or documents have a fault or were not checked, and what is not listed because the older version has it
 priv fn summary_of(seen: Seen, found: jyt.check.Found, old: Old) -> str {
     let one = if seen.lines { "line" } else { "document" }
     let out: Vec<str> = []
@@ -272,7 +276,9 @@ priv fn summary_of(seen: Seen, found: jyt.check.Found, old: Old) -> str {
     if seen.broken_parts > 0 { bad.push("${jyt.words.counted(seen.broken_parts, "does", "do")} not fit the schema") }
     if seen.open_parts > 0 { bad.push("${jyt.words.counted(seen.open_parts, "was", "were")} not fully checked") }
     if unread > 0 { bad.push("$unread cannot be read") }
-    if !bad.is_empty() && seen.parts + unread > 1 { out.push("Of ${seen.parts + unread} ${one}s, ${jyt.words.listed(bad, "and")}.") }
+    if seen.empty_parts > 0 { bad.push(jyt.words.counted(seen.empty_parts, "is empty and was not checked", "are empty and were not checked")) }
+    let all = seen.parts + unread + seen.empty_parts
+    if !bad.is_empty() && all > 1 { out.push("Of $all ${one}s, ${jyt.words.listed(bad, "and")}.") }
     let known: Vec<str> = []
     if found.since.known > 0 { known.push(jyt.words.counted(found.since.known, "fault")) }
     if old.lines.known > 0 { known.push("${jyt.words.counted(old.lines.known, one)} that cannot be read") }

@@ -43,11 +43,12 @@ pub enum Broken {
 /// counted in one that is
 pub struct Form { pub index: u32, pub faults: Vec<Fault>, pub more: u64 }
 
-/// The form that a fault belongs to was chosen from `of` forms. `only` says that the value cannot be meant
-/// as any other one. Else it is only the closest one. `typed` is the row of the value if a form takes another type:
-/// a fault of the value itself is then no more than one of the closest form.
+/// The `near` forms that a fault belongs to were chosen from `of` forms. `only` says that the value cannot be meant as
+/// any other one. Else they are only the closest ones. `typed` is the row of the value if a form takes another type: a
+/// fault of the value itself is then no more than one of the closest form. `level` says how many forms were chosen
+/// around these
 @derive(Copy)
-pub struct Chosen { pub of: u32, pub only: bool, typed: Option<u64> = .None }
+pub struct Chosen { pub of: u32, pub near: u32 = 1, pub only: bool, typed: Option<u64> = .None, level: u64 = 0 }
 
 pub struct Fault {
     /// The row of the value
@@ -67,8 +68,8 @@ pub struct Fault {
     pub id: u64 = 0
 }
 
-/// How many forms the one was chosen from that the fault belongs to, if another one could be right too
-pub fn Fault.guessed(f: Fault) -> Option<u32> { if f.chosen is .Some(c) && (!c.only || c.typed == .Some(f.at)) { .Some(c.of) } else { .None } }
+/// How the form that the fault belongs to was chosen, if another one could be right too
+pub fn Fault.guessed(f: Fault) -> Option<Chosen> { if f.chosen is .Some(c) && (!c.only || c.typed == .Some(f.at)) { .Some(c) } else { .None } }
 
 /// A rule that cannot be decided for a value
 pub struct Doubt { pub at: u64, pub place: jyt.rules.Place, pub why: jyt.rules.Why }

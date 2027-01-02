@@ -582,7 +582,7 @@ priv fn Who.does_not(w: Who, what: str) -> str { "${w.name} ${if w.many { "do" }
 
 priv fn who_of(s: jyt.rules.Schema, f: jyt.check.Fault, part: Part) -> Who {
     let name = if part is .Schema { "JSON Schema" } else { "the schema" }
-    if f.guessed() is .Some(of) { return Who { name: "the closest of $of forms in $name", sure: name, many: false } }
+    if f.guessed() is .Some(c) { return Who { name: "the ${if c.near > 1 { "${c.near} " } else { "" }}closest of ${c.of} forms in $name", sure: name, many: c.near > 1 } }
     if f.broken is .NoForm { forms, more, only: false, of, .. } { return Who { name: "the ${forms.len() + more.to_u64()} closest of $of forms in $name", sure: name, many: true } }
     Who { name: name.clone(), sure: name, many: false }
 }
@@ -713,7 +713,7 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, c: jyt.check.Case, ro
             let _ = names.insert(name_at(c.schema, f.place, name))
             for j in i + 1..faults.len {
                 let g = faults[j]
-                if g.at == f.at && g.place == f.place && g.broken is .Missing(name) { let _ = names.insert(name_at(c.schema, g.place, name)); of.push(first + j); let _ = done.insert(j) }
+                if g.at == f.at && g.place == f.place && g.guessed().is_some() == f.guessed().is_some() && g.broken is .Missing(name) { let _ = names.insert(name_at(c.schema, g.place, name)); of.push(first + j); let _ = done.insert(j) }
             }
         }
         let at = place_of(f)
@@ -894,7 +894,8 @@ pub fn of_doubt(mut r: jyt.check.Run, c: jyt.check.Case, root: u64, part: Part, 
     let own = c.schema.tape_of(d.place)
     let schema = if d.place.file == 0 { "the schema" } else { "the schema at ${c.schema.files[d.place.file.to_u64()].address}" }
     let why = match d.why {
-        .Version(name) => "$schema is written in the version $name, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here",
+        .Version { name, why: .None } => "$schema is written in the version $name, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here",
+        .Version { name, why: .Some(why) } => "$schema is written in the version $name, which is none of draft 4, 6, 7, 2019-09, and 2020-12, and could not be used: $why",
         .Vocabulary(name) => "the schema needs the vocabulary $name, which is not known here",
         .Wants(w) => "${path_in(own, d.place.row.to_u64())} in $schema is ${literal(own, d.place.row.to_u64())}, and JSON Schema takes ${match w { .Schema => "a schema", .Schemas => "a list with at least one schema", .Object => "an object", .Type => "the name of a type", .List => "a list", .Number => "a number", .Count => "a whole number that is not negative", .Text => "a string", .Boolean => "true or false", .Itself => "\"#\"" }} there",
         .Missing { address, why } => "the schema links to $address, which could not be used: $why",

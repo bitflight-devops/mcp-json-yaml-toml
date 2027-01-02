@@ -233,7 +233,7 @@ test "a name that no form takes is said before what else is wrong" {
         "Line 3: .jobs.t[\"run-on\"] is not allowed by the schema, which takes only \"runs-on\", \"name\", and \"uses\".",
         "Line 2: .jobs.t has none of \"runs-on\" and \"uses\", and the schema requires one of them.",
     ]
-    assert said(schema, "{\"jobs\": {\"t\": {\"uses\": 1, \"run-on\": 1}}}")? == ["Line 1: .jobs.t[\"run-on\"] is not allowed by the schema, which takes only \"uses\" and \"name\"."]
+    assert said(schema, "{\"jobs\": {\"t\": {\"uses\": 1, \"run-on\": 1}}}")? == ["Line 1: .jobs.t[\"run-on\"] is not allowed by the closest of 2 forms in the schema, which takes only \"uses\" and \"name\"."]
 }
 
 test "the names of one object that it may not have come in one sentence, if the reason is the same" {
@@ -243,7 +243,7 @@ test "the names of one object that it may not have come in one sentence, if the 
         ("{\"properties\": {\"d\": false, \"e\": false}}", "{\"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow."),
         ("{\"unevaluatedProperties\": false}", "{\"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow, because no rule is about these names."),
         ("{\"propertyNames\": {\"enum\": [\"b\", \"c\"]}}", "{\"d\": 1, \"e\": 2, \"f\": 3, \"g\": 4}", ".a has \"d\", \"e\", \"f\", and \"g\", which the schema does not allow: it takes only the name \"b\" or \"c\"."),
-        ("{\"oneOf\": [${job("x")}, ${job("y")}]}", "{\"x\": 1, \"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the schema does not allow: it takes only \"x\" and \"name\"."),
+        ("{\"oneOf\": [${job("x")}, ${job("y")}]}", "{\"x\": 1, \"d\": 1, \"e\": 2}", ".a has \"d\" and \"e\", which the closest of 2 forms in the schema does not allow: it takes only \"x\" and \"name\"."),
         // The same name twice is one name
         (only.clone(), "{\"d\": 1, \"d\": 2}", ".a.d is not allowed by the schema, which takes only \"b\" and \"c\"."),
     ] { assert of(rule, value)? == want }
@@ -294,20 +294,20 @@ test "what is sure is not said again for the closest form" {
 
 test "a name that a part of the schema takes is not blamed for another fault in that part" {
     let part = "{\"allOf\": [{\"properties\": {\"b\": {}}, \"required\": [\"c\"]}]}"
-    for rule in ["\"if\": {}, \"then\": $part", "\"if\": false, \"else\": $part", "\"dependentSchemas\": {\"b\": $part}", "\"$$ref\": \"#/$$defs/p\"", "\"$$dynamicRef\": \"#p\"", "\"anyOf\": [$part, {\"required\": [\"d\", \"e\"]}]"] {
+    for rule in ["\"if\": {}, \"then\": $part", "\"if\": false, \"else\": $part", "\"dependentSchemas\": {\"b\": $part}", "\"$$ref\": \"#/$$defs/p\"", "\"$$dynamicRef\": \"#p\"", "\"anyOf\": [$part, false]"] {
         assert said("{$rule, \"unevaluatedProperties\": false, \"$$defs\": {\"p\": {\"$$dynamicAnchor\": \"p\", \"$$ref\": \"#/$$defs/q\"}, \"q\": $part}}", "{\"b\": 1}")? == ["The file does not have \"c\", which the schema requires."]
     }
     assert said("{\"additionalProperties\": {\"type\": \"string\"}, \"unevaluatedProperties\": false}", "{\"b\": 1, \"c\": \"x\"}")? == ["Line 1: .b is 1, and the schema takes a string."]
 }
 
-test "what a value holds says which form is meant" {
+test "what a value holds says which form is the closest" {
     for (rule, value, want) in [
         // what fits inside of a value
         ("{\"oneOf\": [{\"properties\": {\"at\": {\"properties\": {\"host\": {}}}}, \"required\": [\"user\"]}, {\"properties\": {\"at\": {\"required\": [\"path\"]}}, \"required\": [\"token\"]}]}", "{\"at\": {\"host\": 1}}", ".a does not have \"user\", which the closest of 2 forms in the schema requires."),
         // true is not 1
         ("{\"oneOf\": [{\"properties\": {\"b\": {\"enum\": [1]}}, \"required\": [\"c\"]}, {\"properties\": {\"b\": {\"type\": \"boolean\"}}, \"required\": [\"d\"]}]}", "{\"b\": true}", ".a does not have \"d\", which the closest of 2 forms in the schema requires."),
-        // a condition without which the form takes nothing
-        ("{\"oneOf\": [${std.text.join(["{\"if\": {\"properties\": {\"type\": {\"const\": \"$k\"}}}, \"then\": {\"required\": [\"$k\"]}, \"else\": false}" for k in ["b", "c"]], ", ")}]}", "{\"type\": \"c\"}", ".a does not have \"c\", which the schema requires."),
+        // a condition without which the form takes nothing, and which another value can meet
+        ("{\"oneOf\": [${std.text.join(["{\"if\": {\"properties\": {\"type\": {\"const\": \"$k\"}}}, \"then\": {\"required\": [\"$k\"]}, \"else\": false}" for k in ["b", "c"]], ", ")}]}", "{\"type\": \"c\"}", ".a does not have \"c\", which the closest of 2 forms in the schema requires."),
         // the form that forbids fewer of the names
         ("{\"oneOf\": [{\"required\": [\"uses\"], \"properties\": {\"run\": false, \"shell\": false}}, {\"required\": [\"run\"], \"properties\": {\"run\": {}, \"shell\": {}, \"uses\": false}}]}", "{\"run\": 1, \"shell\": 2, \"uses\": 3}", ".a.uses is not allowed by the closest of 2 forms in the schema."),
         ("{\"anyOf\": [false, false]}", "1", ".a is not allowed by the schema."),
@@ -413,7 +413,9 @@ test "a value of the schema that cannot be compared is named, and not the value 
 
 test "what is undecided is named with the reason" {
     for (schema, data, name, want) in [
-        ("{\"$$schema\": \"z.json\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version z.json, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
+        ("{\"$$schema\": \"z.json\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version z.json, which is none of draft 4, 6, 7, 2019-09, and 2020-12, and could not be used: no answer."),
+        // One that is there, and has no vocabularies
+        ("{\"$$schema\": \"l.json\"}", "1", "/a.json", "The file was not fully checked: the schema is written in the version l.json, and only draft 4, 6, 7, 2019-09, and 2020-12 are known here."),
         ("{\"$$schema\": \"https://json-schema.org/draft/2019-09/schema\", \"$$recursiveRef\": \"#a\"}", "1", "/a.json", "The file was not fully checked: .[\"$$recursiveRef\"] in the schema is \"#a\", and JSON Schema takes \"#\" there."),
         (old_rule("{\"$$ref\": \"z.json\"}"), "{\n\"a\": 1}", "/a.json", "Line 2: .a was not fully checked: the schema links to http://x.y/z.json, which could not be used: no answer."),
         (old_rule("{\"$$ref\": \"#/definitions/z\"}"), "{\"a\": 1}", "/a.json", "Line 1: .a was not fully checked: the schema links to http://x.y/s.json#/definitions/z, and nothing is there."),

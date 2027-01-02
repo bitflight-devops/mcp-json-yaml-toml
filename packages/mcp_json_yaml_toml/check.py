@@ -151,7 +151,9 @@ def judge_schema(checked: FileCheck, name: str, told: dict[str, str]) -> Outcome
         return Outcome(result, (message,))
     counted_as = f"{result} for an implied schema" if schema.implied else result
     if result == "valid":
-        return Outcome(counted_as)
+        # What the program left out, such as an empty document
+        left_out = checked.report.summary if checked.report else ""
+        return Outcome(counted_as, (left_out,) if left_out else ())
     return Outcome(
         counted_as, (f"{checked.breach}: {message}",), fails=not schema.implied
     )

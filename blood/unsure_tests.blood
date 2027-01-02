@@ -120,3 +120,13 @@ test "a name or an item is left over only if each rule that could look at it was
         }
     }
 }
+
+test "documents that hold nothing are counted beside the others, also in a valid file" {
+    for (text, want) in [
+        ("1\n---\n---\n2\n", "valid\nOf 3 documents, 1 is empty and was not checked."),
+        ("1\n---\n---\n# why\n", "valid\nOf 3 documents, 2 are empty and were not checked."),
+        ("1\n---\n---\n!t x\n---\na\n", "invalid\nOf 4 documents, 1 does not fit the schema, 1 was not fully checked, and 1 is empty and was not checked.\nDocument 3, line 6 is \"a\", and the schema takes a whole number.\n? Document 2, line 4 was not fully checked: it has the tag !t, and only the program that reads the file knows what that makes of it."),
+        // This is about the file, and not about one of its documents
+        ("---\n---\n", "invalid\nThe file has no value, and the schema takes a whole number."),
+    ] { assert says_of("/a.yaml", alone(r#"{"type": "integer"}"#), text) == want }
+}

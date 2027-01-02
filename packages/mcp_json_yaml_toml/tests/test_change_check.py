@@ -133,6 +133,15 @@ def test_check_when_the_file_is_fine_then_says_nothing(
     assert check_changed_files(str(config.parent), file_path=str(config)) == "{}"
 
 
+def test_check_when_a_valid_file_has_an_empty_document_then_says_nothing(
+    tmp_path: Path, schema_url: str
+) -> None:
+    file = tmp_path / "app.yaml"
+    file.write_text(f'"$schema": "{schema_url}"\nmode: fast\n---\n', "utf-8")
+
+    assert check_changed_files(str(tmp_path), file_path=str(file)) == "{}"
+
+
 NEW = None
 FINE = "a:\n  b: 1\n"
 BROKEN = 'a:\n  b: "1\n'

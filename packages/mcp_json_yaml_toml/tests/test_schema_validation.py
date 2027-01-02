@@ -1520,6 +1520,21 @@ def test_validate_when_one_document_is_asked_for_then_the_file_is_not_called_val
 
 
 @pytest.mark.integration
+def test_validate_when_a_document_is_empty_then_a_valid_file_says_so(
+    tmp_path: Path,
+) -> None:
+    schema = tmp_path / "s.json"
+    schema.write_text('{"type": "object"}', encoding="utf-8")
+    config = tmp_path / "docker-compose.yml"
+    config.write_text("a: 1\n---\n---\na: 2\n", encoding="utf-8")
+
+    result = data_schema("validate", str(config), schema_path=str(schema))
+
+    assert result["schema_check"] == "valid"
+    assert result["schema_message"] == "Of 3 documents, 1 is empty and was not checked."
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("name", ["app.toml", "app.json", "app.yaml"])
 def test_validate_when_a_file_is_not_utf_8_then_it_does_not_parse(
     tmp_path: Path, name: str

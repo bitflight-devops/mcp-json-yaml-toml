@@ -62,6 +62,7 @@ FILES = {
     "chosen/wrong.json": '{"port": 1}',
     "chosen/broken_and_wrong.jsonl": '{"port": 1}\n{\n',
     "chosen/part.toml": "port = 2024-01-02\n",
+    "chosen/gaps.yaml": 'port: "1"\n---\n---\nport: "2"\n',
     "several/a.json": "{}",
     "gone/a.json": "{}",
     "empty/a.json": "{}",
@@ -145,6 +146,7 @@ def manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SchemaManager:
         ("nothing.jsonl", 0, "", "without a value"),
         ("off.json", 0, "", "turned off in .gitattributes"),
         ("chosen/right.json", 0, "", "valid"),
+        ("chosen/gaps.yaml", 0, "Of 3 documents, 1 is empty", "valid"),
         ("implied.yaml", 0, "", "valid for an implied schema"),
     ],
 )

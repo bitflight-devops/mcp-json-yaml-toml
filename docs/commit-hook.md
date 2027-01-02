@@ -51,7 +51,7 @@ This line checks the files on the disk. If you add only a part of a file to a co
 uvx mcp-json-yaml-toml@latest check config.yaml package.json
 ```
 
-The output has a line for each problem, and a last line that counts the files:
+The output has a line for each problem, one for each `valid` YAML file that has an [empty document](tools.md#several-yaml-documents), and a last line that counts the files:
 
 ```text
 config.yaml: breaks its schema (file:///home/me/shop/.schemas/app.schema.json): Line 1: .port is "eighty", and the schema takes a whole number.

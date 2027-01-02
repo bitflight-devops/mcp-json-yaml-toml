@@ -161,7 +161,7 @@ priv fn worse(mut worst: Answer, a: Answer) { if a is .Breaks || (a is .Unsure &
 priv fn fault(mut r: Run, c: Case, at: u64, place: jyt.rules.Place, move broken: Broken) -> Answer {
     match r.mode {
         .Ask | .Doubt => {},
-        .Weigh => { if broken is .Type(_) { r.look.refuses = true } else if broken is .Never { r.look.never = true } },
+        .Weigh => { if broken is .Type(_) | .Never { shut(mut r.look, broken is .Never) } },
         .Tell => {
             work(mut r, FAULT + if broken is .Const | .Enum | .Twice(_) | .Values { .. } { weight(c.tape, at) } else { 0 })
             add_fault(mut r.found, c, Fault { at, place, broken: move broken, chosen: r.chosen, forms: r.forms.clone(), scope: r.scope.clone(), times: 1 })
@@ -370,7 +370,7 @@ priv fn one_step(mut r: Run, c: Case, rule: jyt.rules.Rule, place: jyt.rules.Pla
     match rule {
         .Members(m) => if type is .Object { members(mut r, c, place, c.schema.members[m.to_u64()], at) } else { .Fits },
         .Names(n) => if type is .Object { names(mut r, c, place, n, at) } else { .Fits },
-        .When(n) => if type is .Object && find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { node(mut r, c, n, at) } else { .Fits },
+        .When(n) => if type is .Object && find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { behind(mut r, c, n, true, at) } else { .Fits },
         .Items { from, until, rest } => if type is .List { items(mut r, c, from, until, rest, at) } else { .Fits },
         .Contains { node, least, most, marks } => if type is .List { contains(mut r, c, place, node, least, most, marks, at) } else { .Fits },
         .Link(n) => node(mut r, c, n, at),
@@ -636,6 +636,15 @@ priv fn not(mut r: Run, c: Case, place: jyt.rules.Place, n: u32, at: u64) -> Ans
     }
 }
 
+/// Put a schema to a value that meets a condition. `turns` says that it may not after a change inside it.
+@inline(never)
+priv fn behind(mut r: Run, c: Case, n: u32, turns: bool, at: u64) -> Answer {
+    let depends = std.mem.replace(mut r.look.depends, r.look.depends || turns)
+    let answer = node(mut r, c, n, at)
+    r.look.depends = depends
+    answer
+}
+
 /// `if` with `then` and `else`
 @inline(never)
 priv fn branch(mut r: Run, c: Case, place: jyt.rules.Place, condition: u32, then: u32, other: u32, at: u64) -> Answer {
@@ -643,7 +652,7 @@ priv fn branch(mut r: Run, c: Case, place: jyt.rules.Place, condition: u32, then
     let answer = strict(mut r, c, condition, at)
     if !(answer is .Unsure) {
         let n = if answer is .Fits { then } else { other }
-        return if n == NONE { .Fits } else { node(mut r, c, n, at) }
+        return if n == NONE { .Fits } else { behind(mut r, c, n, only_types(c.schema, condition) is .None, at) }
     }
     let one: Answer = if then == NONE { .Fits } else { walk(mut r, c, .Ask, then, at) }
     let two: Answer = if other == NONE { .Fits } else { walk(mut r, c, .Ask, other, at) }
@@ -651,7 +660,7 @@ priv fn branch(mut r: Run, c: Case, place: jyt.rules.Place, condition: u32, then
     if one is .Fits && two is .Fits { return .Fits }
     if one is .Breaks && two is .Breaks {
         // Nobody knows which of the two is meant
-        let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: 2, only: false }))
+        let chosen = std.mem.replace(mut r.chosen, .Some(.{ of: 2, only: false, level: r.forms.len() }))
         r.forms.push((at, Held { node: then, scope: r.scope.clone() }))
         let answer = node(mut r, c, then, at)
         r.forms.truncate(r.forms.len() - 1)
