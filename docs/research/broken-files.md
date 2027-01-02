@@ -109,7 +109,7 @@ The trial is small, and it covers one project and one client. The rules, the pro
 
 The JSON standard allows neither. The check still reads a `.json` file that has them and compares it with its schema, because some programs read such files too. In a test, the server's parser objected to 0 of 108 files with an added trailing comma, and a strict parser objected to all 108.
 
-We report them in a note in place of an error, unless the schema of the file allows them. The note names the line of the first comment or trailing comma, and three ways to make the choice explicit. A line in `.gitattributes` turns the note off. The other two are the name `.jsonc` and a file without them. It does not say which way is right, because only the project knows which program reads the file.
+We chose a note in place of an error, and no note if the schema of the file allows them. The note names the line of the first comment or trailing comma, and three ways to make the choice explicit. A line in `.gitattributes` turns the note off. The other two are the name `.jsonc` and a file without them. It does not say which way is right, because only the project knows which program reads the file.
 
 ## The limits
 
