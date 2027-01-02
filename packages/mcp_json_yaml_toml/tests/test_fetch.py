@@ -552,6 +552,17 @@ def test_connection_when_the_limit_has_passed_then_closes(
         )
 
 
+def test_answer_when_its_time_ends_later_then_does_not_come_again(
+    server: Server, start_helper: Callable[..., Helper]
+) -> None:
+    server.acts["/silent"] = write_and_stay(b"")
+    helper = start_helper(PROGRAM_WITH_ONE_SECOND)
+    helper.get(f"{server.url}/first")
+
+    # Its time ends after that of the first
+    helper.get(f"{server.url}/silent")
+
+
 class SlowTLS(BaseRequestHandler):
     """Announces 16 KB of TLS, and sends a byte of it now and then."""
 
