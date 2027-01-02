@@ -90,4 +90,4 @@ The issue tracker has `needs-triage`, `ready-for-agent`, and `wontfix`. The skil
 
 ### Domain docs
 
-Single-context: the terms are in `CONTEXT.md` at the repo root, and the reasons for design choices are in `docs/research/`. The repo has no `docs/adr/`. See `docs/agents/domain.md`.
+Single-context: the terms are in `CONTEXT.md` at the repo root, and the reasons for design choices are in `docs/research/`. The repo has no `docs/adr/`. When you name a thing that `CONTEXT.md` defines, use its term and none of the synonyms that it avoids.
