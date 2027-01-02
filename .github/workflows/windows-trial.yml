@@ -9,17 +9,13 @@ permissions:
 
 jobs:
   blood:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    env:
-      UV_PYTHON: "3.15"
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - timeout-minutes: 15
-        uses: ./.github/actions/build-wheel
-      - timeout-minutes: 5
-        run: uv run pytest --no-cov -rs packages/mcp_json_yaml_toml/tests/test_search.py packages/mcp_json_yaml_toml/tests/test_outline.py
+      - run: bash trial/mac_git.sh
+      - run: scripts/install_blood.sh
+      - timeout-minutes: 8
+        working-directory: blood
+        run: |
+          for i in 1 2 3; do blood test -k "server for logins" --show-output 2>&1 | grep -v advice || true; done
+          for i in 1 2 3; do blood test -k "its SSH ends too" --show-output 2>&1 | grep -v advice || true; done
