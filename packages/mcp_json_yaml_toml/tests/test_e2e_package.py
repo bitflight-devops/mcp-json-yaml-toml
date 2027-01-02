@@ -19,6 +19,7 @@ IN_WHEEL = "mcp_json_yaml_toml/binaries/jyt-core"
 # How a program for Linux on x86_64 starts. Each system can build a wheel for it
 LINUX_PROGRAM = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00"
 PUBLISHED = LINUX_PROGRAM + b"published"
+OWN = LINUX_PROGRAM + b"own"
 
 
 def git(folder: Path, *arguments: str) -> None:
@@ -118,3 +119,87 @@ def test_package_when_a_commit_builds_its_hook_from_a_release_then_has_the_progr
     program = built_program(index, source, GIT_DIR=str(origin / ".git"))
 
     assert program == PUBLISHED
+
+
+def test_package_when_the_source_has_a_program_then_asks_for_no_other(
+    origin: Path, index: Path
+) -> None:
+    source = clone(origin, "v7.9.0")
+    own = source / "packages" / IN_WHEEL
+    own.parent.mkdir()
+    own.write_bytes(OWN)
+    origin.rename(origin.with_name("moved"))
+
+    assert built_program(index, source) == OWN
+
+
+def test_package_when_the_commit_is_no_release_then_has_no_program(
+    origin: Path, index: Path
+) -> None:
+    publish(index, PUBLISHED)
+
+    assert built_program(index, clone(origin, "main")) is None
+
+
+def test_package_when_the_release_has_no_program_for_the_system_then_has_none(
+    origin: Path, index: Path
+) -> None:
+    publish(index, None)
+
+    assert built_program(index, clone(origin, "v7.9.0")) is None
+
+
+def test_package_when_only_a_folder_around_it_has_git_then_has_no_program(
+    origin: Path, index: Path
+) -> None:
+    publish(index, PUBLISHED)
+    project = clone(origin, "v7.9.0")
+    source = project / "copy"
+    shutil.copytree(project, source, ignore=shutil.ignore_patterns(".git", "copy"))
+
+    version = {"SETUPTOOLS_SCM_PRETEND_VERSION": "7.9.0"}
+    assert built_program(index, source, **version) is None
+
+
+def test_package_when_another_release_is_installed_then_does_not_take_its_program(
+    origin: Path, index: Path, tmp_path: Path
+) -> None:
+    publish(index, PUBLISHED)
+    source = clone(origin, "main")
+    installed = tmp_path / "installed"
+    packages = ("hatchling", "hatch-vcs", "mcp-json-yaml-toml==7.9.0")
+    uv(index, "pip", "install", "--target", installed, *packages)
+    assert (installed / IN_WHEEL).read_bytes() == PUBLISHED
+
+    program = built_program(
+        index, source, "--no-build-isolation", PYTHONPATH=str(installed)
+    )
+
+    assert program is None
+
+
+def test_package_when_it_cannot_get_the_program_of_a_release_then_the_build_says_why(
+    origin: Path, index: Path
+) -> None:
+    source = clone(origin, "v7.9.0")
+
+    unpublished = uv(index, "build", "--wheel", source)
+    origin.rename(origin.with_name("moved"))
+    unreachable = uv(index, "build", "--wheel", source)
+
+    assert unpublished.returncode != 0
+    assert "mcp-json-yaml-toml==7.9.0" in unpublished.stderr
+    assert unreachable.returncode != 0
+    assert origin.as_posix() in unreachable.stderr
+
+
+def test_package_when_a_release_is_installed_as_editable_then_asks_for_no_program(
+    origin: Path, index: Path, tmp_path: Path
+) -> None:
+    source = clone(origin, "v7.9.0")
+    origin.rename(origin.with_name("moved"))
+
+    target = ("--no-deps", "--target", tmp_path / "installed")
+    result = uv(index, "pip", "install", *target, "--editable", source)
+
+    assert result.returncode == 0, result.stderr
