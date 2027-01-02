@@ -9,11 +9,10 @@ import httpx
 
 from mcp_json_yaml_toml.certificates import (
     RefusedError,
+    Trust,
     UntrustedError,
     find_refusal,
-    open_with_trust,
     proxies_with_tls,
-    trusting_context,
 )
 
 if TYPE_CHECKING:
@@ -62,7 +61,7 @@ def open_download(
                 raise RefusedError(error.request.url.host, refusal) from error
 
         try:
-            answer = open_with_trust(open_with, trusting_context)
+            answer = Trust().open(open_with)
         except UntrustedError as error:
             raise UntrustedCertificateError(str(error)) from error
         yield answer
