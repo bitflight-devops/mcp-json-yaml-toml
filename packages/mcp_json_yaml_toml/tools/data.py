@@ -68,9 +68,9 @@ def data(
     has one line for each path: its type, how often it occurs, and its values, or how many
     different ones it has. If objects differ, such as the records of a log, it describes
     each kind of them. It does not return the data: read values with your own tools. Use
-    jq 1.7 or Python for JSON, Python's tomllib for TOML, and
-    yq --yaml-fix-merge-anchor-to-spec for YAML. yq gives wrong values for some TOML files,
-    for long integers in JSON, and without that flag for some merge keys. Each path
+    jq 1.7 or Python for JSON, Python's tomllib for TOML, and yq for YAML, with
+    --yaml-fix-merge-anchor-to-spec if it is mikefarah/yq. That yq gives wrong values for
+    some TOML files, for long integers in JSON, and without that flag for some merge keys. Each path
     is also a key_path, and nearly all work in jq and yq as they stand. yq reads * and ? in
     a key as wildcards, even in quotes, and needs "!!map" or "!!seq" where a path compares
     a type, as in select(.a | type == "object"). Check the file with data_schema.

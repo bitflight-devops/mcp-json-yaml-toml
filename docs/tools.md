@@ -2,7 +2,7 @@
 
 The server has two tools for JSON, JSON Lines, YAML, and TOML files. They say what a file holds and whether it is right. Neither returns the data itself or changes a data file. Agents read and edit with their own tools, and then check the file with `data_schema`.
 
-To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python for TOML, and `yq --yaml-fix-merge-anchor-to-spec` for YAML. Without that flag, yq 4.55.1 lets a merge key replace a key that stands before it in the same mapping. It rounds an integer above 2^53 in JSON. It also [loses values of some TOML files](module-usage.md#why-yq-does-not-read-the-values-of-toml) without an error.
+To read values, use `jq` 1.7 or newer or Python for JSON, `tomllib` of Python for TOML, and yq for YAML. Two programs have that name. [mikefarah/yq](https://github.com/mikefarah/yq) needs `--yaml-fix-merge-anchor-to-spec`. [kislyuk/yq](https://github.com/kislyuk/yq), which `apt install yq` gives on Debian and Ubuntu, refuses that flag and needs none. The rest of this page means the first one. Without the flag, version 4.55.1 of it lets a merge key replace a key that stands before it in the same mapping. It rounds an integer above 2^53 in JSON. It also [loses values of some TOML files](module-usage.md#why-yq-does-not-read-the-values-of-toml) without an error.
 
 | Tool                          | What it does                                                          |
 | ----------------------------- | --------------------------------------------------------------------- |

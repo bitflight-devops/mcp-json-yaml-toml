@@ -36,7 +36,7 @@ mcp = FastMCP(
         "from a large or unknown file, call data for an outline: it shows the paths in the file, "
         "with type and count, so you know what to ask for. Then read the values "
         "with your own tools: jq 1.7 or Python for JSON, Python's tomllib for TOML, and "
-        "yq --yaml-fix-merge-anchor-to-spec for YAML. Check a file with data_schema before "
+        "yq for YAML, with --yaml-fix-merge-anchor-to-spec if it is mikefarah/yq. Check a file with data_schema before "
         "you rely on it, and after you edit it with your own tools: it finds keys and values that the file's "
         "schema does not allow, which are easy to miss. Do the same when you are asked "
         "whether a file is right."
