@@ -11,14 +11,17 @@ pub const SIDE: u32 = 0x8000_0000
 @derive(Copy, std.Eq)
 pub enum Type { Object, List, String, Number, Boolean, Null, Leave }
 
-/// What the type of a value leaves open, because JSON has no type for it. Only the program that the file
-/// is for knows what such a value is.
+/// What a value leaves open, because JSON has no type or no name for it. Only the program that the file is for
+/// knows what it is.
 pub enum Odd {
     /// A date or time without quotes in TOML. Its row is a text
     Date,
     /// A tag in YAML that YAML does not define, such as `!Ref`. Its row is what stands behind the tag, and
     /// what is in that has rows of its own
     Tag(str),
+    /// An object in YAML with keys that are lists or objects themselves, and the rows that they belong to. The key that
+    /// such a row has here only stands for its name, which each program makes in its own way
+    Keys(Set<u64>),
 }
 
 @derive(Copy)
@@ -148,6 +151,12 @@ pub fn mix(a: u64, b: u64) -> u64 {
 priv fn code(k: Type) -> u64 {
     match k { .Object => 1, .List => 2, .String => 3, .Number => 4, .Boolean => 5, .Null => 6, .Leave => 7 }
 }
+
+/// Whether an object has keys without a known name
+pub fn Tape.has_unnamed(t: Tape, object: u64) -> bool { !t.odd.is_empty() && t.odd.get_view(object) is .Some(.Keys(_)) }
+
+/// Whether the key of a row in an object only stands for a name that is not known
+pub fn Tape.is_unnamed(t: Tape, object: u64, row: u64) -> bool { !t.odd.is_empty() && t.odd.get_view(object) is .Some(.Keys(rows)) && rows.contains(row) }
 
 /// A number that two values share only if they are written the same, apart from spaces.
 @overflow(wrap)

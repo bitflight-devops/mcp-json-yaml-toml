@@ -46,6 +46,8 @@ pub enum Why {
     Date,
     /// The value has this tag in YAML, and only the program that the file is for knows what it becomes
     Tag(str),
+    /// The value has a key in YAML that is a list or an object, and only the program that the file is for knows its name
+    Key,
     /// The number cannot be worked with, such as `.nan`
     Number,
     /// The value has to be equal to the one at this row of the schema, which is such a date, tag, or number itself

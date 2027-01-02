@@ -15,7 +15,7 @@ priv fn odd_in(name: str, text: str) -> str fails { Fault, std.sys.IoError } {
         let found: Vec<str> = []
         for i in 0..s.tape.rows.len() {
             let key = std.text.from_utf8_lossy(s.tape.key(i))
-            if s.tape.odd.get_view(i) is .Some(odd) { found.push(match odd { .Date => "$key date", .Tag(tag) => "$key $tag" }) }
+            if s.tape.odd.get_view(i) is .Some(odd) { found.push(match odd { .Date => "$key date", .Tag(tag) => "$key $tag", .Keys(rows) => "$key ${rows.len()} keys" }) }
         }
         std.text.join(found, ", ")
     }?

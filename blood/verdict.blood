@@ -447,7 +447,7 @@ priv fn answer(ask: Ask, c: Check, mut seen: Seen, old: Old, extras: Extras, mov
     if seen.large && ask.schema is .Some(_) { undecided.push("The file was not checked: it has more than ${jyt.source.MOST_WHOLE} bytes.") }
     if seen.others > 0 && seen.parts > 0 && ask.schema is .Some(_) { undecided.push("Only document ${ask.document ?? 0} of ${seen.others + 1} was checked${if c.given && seen.broken_parts + seen.open_parts == 0 { ", and it fits the schema" } else { "" }}.") }
     for text in undecided { fingerprint += std.hash.xxh64(std.bytes.of_str(text), 3) }
-    let gap = !undecided.is_empty() || found.doubts.any({ (d: jyt.check.Doubt) -> bool => !(d.why is .Date | .Tag(_) | .Number | .Unseen) })
+    let gap = !undecided.is_empty() || found.doubts.any({ (d: jyt.check.Doubt) -> bool => !(d.why is .Date | .Tag(_) | .Key | .Number | .Unseen) })
     let room = room_beside(broken, MOST_TEXT)
     let faults = faults_of(seen, found, room)
     undecided.append_move(open_of(seen, found, room_beside(faults, room)))

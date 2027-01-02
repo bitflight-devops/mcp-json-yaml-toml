@@ -412,14 +412,6 @@ priv fn negated(mut r: jyt.check.Run, s: jyt.rules.Schema, held: jyt.check.Held,
     .Some("${if what == "name" { "any name but" } else { "anything but" }} ${h.text()}")
 }
 
-/// The value that all forms are about. It can be a part of the one that fits none of them.
-priv fn place_of(f: jyt.check.Fault) -> u64 {
-    let .NoForm { forms, .. } = f.broken else { return f.at }
-    let place: Option<u64> = .None
-    for form in forms { if form.more > 0 { return f.at }; for g in form.faults { let at = place_of(g); if (place ?? at) != at { return f.at }; place = .Some(at) } }
-    place ?? f.at
-}
-
 /// The names in the value that none of the forms takes
 priv fn refused_by_all(f: jyt.check.Fault) -> Vec<u64> {
     let .NoForm { forms, .. } = f.broken else { return [] }
@@ -495,7 +487,7 @@ priv fn instead(mut r: jyt.check.Run, c: jyt.check.Case, a: jyt.check.Allowed, a
         if plain { continue }
         let own = c.schema.tape_of(f.place)
         let row = f.place.row.to_u64()
-        if f.broken is .NoForm { .. } && (f.at == at || place_of(f) == at) {
+        if f.broken is .NoForm { .. } && (f.at == at || f.row() == at) {
             let around = r.allowed_at(c, a, f.at, f.forms[0..])
             if faults.len() + more > 1 { choices.push(choice(mut r, c, around, at, f, what)) } else { each(mut r, c, around, at, f, mut k, what) }
             continue
@@ -526,6 +518,7 @@ priv fn instead(mut r: jyt.check.Run, c: jyt.check.Case, a: jyt.check.Allowed, a
                 else { let _ = others.insert(negated(mut r, c.schema, f.held(n), 0, what) ?? "another ${if what == "name" { "name" } else { "form" }}") }
             },
             .Never | .Unknown { .. } => { let _ = others.insert("nothing here") },
+            .Behind(_) => { let _ = others.insert("another ${if what == "name" { "name" } else { "form" }}") },
             .Several { .. } => { let _ = others.insert("a value that fits only one of its forms") },
             .Contains { node, found, least, .. } => { let _ = others.insert(if found == 0 && least == 1 { "a list with an item that is ${shape(mut r, c.schema, f.held(node), 0).full()}" } else { "a list with other items" }) },
             .Twice(_) => { let _ = others.insert("another item") },
@@ -566,13 +559,6 @@ priv fn add_needs(mut k: Takes, move out: str, named: bool, move needs: Vec<str>
     if out.is_empty() { if rest > 0 { k.more += 1 }; return }
     if rest > 0 { out.push(" and ${counted(rest, "other change")}") }
     k.add(move out)
-}
-
-/// Whether the schema at a place is for objects that have the name which is its key
-priv fn beside(mut r: jyt.check.Run, s: jyt.rules.Schema, p: jyt.rules.Place) -> bool {
-    if !r.spend(s.steps.len() / 16) { return false }
-    for step in s.steps { if step.rule is .When(n) && s.nodes[n.to_u64()].place == p { return true } }
-    false
 }
 
 /// Who asks for something, and how many they are. `sure` is who asks for it if it is not only about the closest form
@@ -652,10 +638,10 @@ priv fn same(a: Reason, b: Reason) -> bool {
 priv struct Draft { who: Who, of: Vec<u64>, rule: jyt.rules.Place, text: str, object: u64, names: Vec<u64>, reason: Reason, around: jyt.check.Allowed }
 
 /// The reason, if all that is wrong is the name of the value at `at`
-priv fn unwanted(mut r: jyt.check.Run, c: jyt.check.Case, at: u64, f: jyt.check.Fault) -> Option<Reason> {
+priv fn unwanted(c: jyt.check.Case, at: u64, f: jyt.check.Fault) -> Option<Reason> {
     if f.broken is .Name(faults) { return .Some(.Name(faults.clone())) }
     let (rows, more) = (Vec<(jyt.rules.Place, bool)>.new(), false)
-    if (f.broken is .Never && beside(mut r, c.schema, f.place)) || (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut rows, mut more) { return .None }
+    if (f.broken is .NoForm { .. } && f.at == at) || !refuse(f, mut rows, mut more) { return .None }
     if !rows.is_empty() { return .Some(.Only { rows: move rows, more }) }
     if !(f.broken is .Unknown { .. }) { return .Some(.Never) }
     .Some(if std.bytes.eq(c.schema.tape_of(f.place).key(f.place.row.to_u64()), "unevaluatedProperties") { .Unseen } else { .Only { rows: [], more } })
@@ -716,7 +702,7 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, c: jyt.check.Case, ro
                 if g.at == f.at && g.place == f.place && g.guessed().is_some() == f.guessed().is_some() && g.broken is .Missing(name) { let _ = names.insert(name_at(c.schema, g.place, name)); of.push(first + j); let _ = done.insert(j) }
             }
         }
-        let at = place_of(f)
+        let at = f.row()
         let here = r.allowed_at(c, whole, f.at, f.forms[0..])
         let who = who_of(c.schema, f, part)
         let rows = if at == f.at { refused_by_all(f) } else { [] }
@@ -727,10 +713,10 @@ pub fn of_faults(mut out: Vec<Told>, mut r: jyt.check.Run, c: jyt.check.Case, ro
         }
         let rest = if rows.is_empty() { f.clone() } else { without(f, rows) }
         if !rows.is_empty() && rest.broken is .NoForm { forms, .. } && forms.is_empty() { continue }
-        let place = place_of(rest)
+        let place = rest.row()
         let object = r.way(c.tape, root, place).around()
         let around = r.allowed_at(c, whole, object, f.forms[0..])
-        if !misplaced(c.tape, here, place, rest) && place != root && c.tape.rows[object].type is .Object && unwanted(mut r, c, place, rest) is .Some(reason) { refuse_name(mut drafts, who, around, place, move reason, move of, f.place) }
+        if !misplaced(c.tape, here, place, rest) && place != root && c.tape.rows[object].type is .Object && unwanted(c, place, rest) is .Some(reason) { refuse_name(mut drafts, who, around, place, move reason, move of, f.place) }
         else { drafts.push(Draft { text: "${subject(mut r, c.tape, root, place, part)} ${says(mut r, c, here, root, place, rest, who, names, if part is .Without(has) { has.clone() } else { "is ${literal(c.tape, place)}" })}.", who: move who, of, rule: f.place, object, names: [], reason: .Never, around }) }
     }
     for d in drafts {
@@ -782,11 +768,12 @@ priv fn lacks_name(s: jyt.rules.Schema, f: jyt.check.Fault, who: Who, names: Set
 priv fn explains(mut r: jyt.check.Run, c: jyt.check.Case, a: jyt.check.Allowed, root: u64, at: u64, f: jyt.check.Fault, who: Who, names: Set<str>, is: str) -> str {
     let own = c.schema.tape_of(f.place)
     if misplaced(c.tape, a, at, f) { let k = Takes.new(); k.add_allowed(mut r, c.schema, a); return k.instead_of(c.tape, at, is, who) }
-    if f.broken is .Never && beside(mut r, c.schema, f.place) { return "has ${key_at(own, f.place.row.to_u64())}, which ${who.does_not("take")} here" }
     if refused(f, at) { return "is not allowed by ${who.name}" }
     if lacks_name(c.schema, f, who, names) is .Some(text) { return text }
     match f.broken {
         .Values { rules, missing: .Some(name) } => "does not have ${key_at(c.schema.tape_of(name), name.row.to_u64())}, which ${who.does("require")} to be ${fixed(mut r, c, a, rules, name)}",
+        .Behind(.Some(name)) => "has ${key_at(c.schema.tape_of(name), name.row.to_u64())}, which ${who.does_not("take")} here",
+        .Behind(.None) => "$is of a form that ${who.does_not("take")}",
         .Hidden { long } => unsaid(who, long),
         .Twice(first) => "$is, the same as ${r.way(c.tape, root, first).path(c.tape)}, and ${who.does("take")} each item once",
         .Contains { node, found, least, most } => {
@@ -906,6 +893,7 @@ pub fn of_doubt(mut r: jyt.check.Run, c: jyt.check.Case, root: u64, part: Part, 
             .TooLong => "which takes too long to look for" }}",
         .Date => "it is a date or time without quotes, and JSON has no type for that",
         .Tag(name) => "it has the tag $name, and only the program that reads the file knows what that makes of it",
+        .Key => "one of its keys is an object or a list, and only the program that reads the file knows its name",
         .Number => "${literal(c.tape, d.at)} is a number that cannot be compared exactly here",
         .Unlike(row) => "${path_in(own, row.to_u64())} in $schema is ${literal(own, row.to_u64())}, which cannot be compared with it",
         .Divisor => "the schema asks for a multiple of ${literal(own, d.place.row.to_u64())}, which cannot be worked out here",

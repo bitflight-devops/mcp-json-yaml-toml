@@ -89,7 +89,7 @@ priv fn is_one_of(mut r: Run, own: jyt.tape.Tape, rule: jyt.rules.Place, list: b
 /// The first value from `at` on that is equal to no other for certain, and why
 priv fn unclear(t: jyt.tape.Tape, at: u64) -> Option<(u64, jyt.rules.Why)> {
     for i in at..t.after(at) {
-        if t.odd.get_view(i) is .Some(odd) { return .Some((i, if odd is .Tag(name) { .Tag(name.clone()) } else { .Date })) }
+        if t.odd.get_view(i) is .Some(odd) { return .Some((i, match odd { .Date => .Date, .Tag(name) => .Tag(name.clone()), .Keys(_) => .Key })) }
         if t.rows[i].type is .Number && jyt.number.read(t.value(i)) is .None { return .Some((i, .Number)) }
     }
     .None
@@ -182,7 +182,7 @@ priv fn simple(mut r: Run, c: Case, rule: jyt.rules.Rule, place: jyt.rules.Place
             }
         },
         .Needs => {
-            if !(type is .Object) || !find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some() { return .Fits }
+            if !(type is .Object) || !(c.tape.has_unnamed(at) || find(mut r, c.tape, at, c.schema.tape_of(place).key(place.row.to_u64())).is_some()) { return .Fits }
             return missing(mut r, c, place, NONE, at)
         },
         _ => { return .Fits },

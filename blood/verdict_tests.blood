@@ -396,7 +396,7 @@ test "a linked schema that is no correct schema is a part that was not checked" 
 
 test "a part of the schema that cannot be used is a gap, and a value that JSON has no type for is none" {
     let schema = "{\"properties\": {\"a\": {\"$$ref\": \"#/nowhere\"}, \"b\": {\"type\": \"string\"}, \"c\": {\"minimum\": 0}}, \"unevaluatedProperties\": false}"
-    for (text, gap) in [("b: x\n", false), ("b: !t x\n", false), ("b: !t x\nc: .nan\n", false), ("a: 1\n", true), ("a: 1\nb: !t x\n", true), ("b: 1\n", false)] {
+    for (text, gap) in [("b: x\n", false), ("b: !t x\n", false), ("b: !t x\nc: .nan\n", false), ("a: 1\n", true), ("a: 1\nb: !t x\n", true), ("b: 1\n", false), ("b: x\n{{ key }}: 1\n", false)] {
         assert checked("/a.yaml", text, schema)?.gap == gap
     }
     assert !checked("/a.toml", "b = 2020-01-01\n", schema)?.gap
@@ -426,6 +426,13 @@ test "what the older version had too is not told again, wherever it stands now" 
         ("{\"age\": -1, \"tags\": [\"c\", \"a\"], \"y\": 1}", "Line 1: .y is not allowed by the schema, which takes only \"name\", \"age\", and \"tags\"."),
         ("{\"age\": -1, \"tags\": [\"c\",\n\"c\"], \"x\": 1}", "Line 2: .tags[1] is \"c\", and the schema takes \"a\" or \"b\"."),
     ] { assert since("/a.json", old, text)?.faults == [want.clone()] }
+}
+
+test "a value that is refused for what it holds is a new fault if it holds something else" {
+    for (rule, want) in [("{\"if\": {\"minimum\": 5}, \"then\": false}", "Line 1: .y is 6 of a form that the schema does not take."), ("false", "")] {
+        let a = checked("/a.json", "{\"y\": 6}", "{\"properties\": {\"y\": $rule}}", Ask { file: "", before: .Some("{\"y\": 5}") })?
+        assert std.text.join(a.faults, "\n") == want
+    }
 }
 
 priv fn record(i: u64) -> str { "{\"name\": \"n$i\", \"tags\": [\"c\"]}" }

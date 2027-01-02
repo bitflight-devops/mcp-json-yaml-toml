@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from mcp_json_yaml_toml import runtime
-from mcp_json_yaml_toml.backends.core import CORE_PATH
+from mcp_json_yaml_toml.backends.core import CORE_PATH, check
 from mcp_json_yaml_toml.schemas.models import SchemaInfo
 from mcp_json_yaml_toml.server import data_schema
 from mcp_json_yaml_toml.tests.mcp_protocol_client import MCPClient, server_command
@@ -828,6 +828,32 @@ def test_check_when_one_file_has_many_errors_then_its_report_counts_the_rest(
     assert len(result) < 3000 + len(f"{path}{schema}") + 200
 
 
+@pytest.mark.parametrize(
+    ("rule", "end"),
+    [
+        ({"enum": ["NAME", "NAME2"]}, " more faults are not listed."),
+        ({"pattern": r"NAME\Z"}, 'action="find", file_path="PATH"'),
+    ],
+)
+def test_check_when_the_program_says_much_about_a_file_then_cuts_none_of_it(
+    tmp_path: Path, edit: Callable[..., str], rule: dict[str, Any], end: str
+) -> None:
+    names = [letter * 70 for letter in "abcdefghijklmnopqrst"]
+    rules = {name: json.loads(json.dumps(rule).replace("NAME", name)) for name in names}
+    schema = tmp_path / f"{'s' * 100}.json"
+    schema.write_text(json.dumps({"properties": rules}), "utf-8")
+    path = tmp_path / "a.yaml"
+    head = f"# yaml-language-server: $schema={schema.as_uri()}\n"
+
+    result = edit("a.yaml", head + "".join(f"{name}: {'x' * 70}\n" for name in names))
+
+    said = check(path, seconds=30, schema=schema)
+    assert "\n  ".join([*said.faults, *said.undecided]) in result
+    assert result.endswith(end.replace("PATH", str(path)))
+    # Behind so many characters, a message of the server itself is cut
+    assert len(result) > 3000
+
+
 def test_check_when_one_document_cannot_be_checked_then_reports_the_others(
     tmp_path: Path,
 ) -> None:
@@ -984,21 +1010,22 @@ def test_check_when_a_log_has_two_kinds_of_errors_then_one_reminder_is_for_both(
     assert again.startswith(f"{tmp_path / 'app.jsonl'}: still broken")
 
 
-def test_check_when_the_path_and_the_error_are_long_then_the_reminder_cuts_the_error(
-    tmp_path: Path, schema_url: str, edit: Callable[..., str]
+def test_check_when_the_first_fault_is_long_then_the_reminder_has_all_of_its_sentence(
+    tmp_path: Path, edit: Callable[..., str]
 ) -> None:
-    name = f"{'a' * 100}/{'b' * 100}/app.yaml"
-    head = f"# yaml-language-server: $schema={schema_url}\n"
-    text = f"{head}mode: {'x' * 5000}\nports: [{', '.join('abcdefgh')}]\n"
+    schema = tmp_path / "s.json"
+    names = [f"the name of region number {number}" for number in range(20)]
+    schema.write_text(json.dumps({"additionalProperties": {"enum": names}}), "utf-8")
+    path = tmp_path / "app.yaml"
+    head = f"# yaml-language-server: $schema={schema.as_uri()}\n"
+    text = f"{head}region: {'x' * 5000}\n"
 
-    edit(name, text)
-    again = edit(name, f"{text}more: 1\n")
+    first = edit("app.yaml", text)
+    again = edit("app.yaml", f"{text}other: {names[0]}\n")
 
-    path = str(tmp_path / name)
-    assert again.startswith(
-        f"{path}: still breaks its schema. The first fault: Line 2: "
-    )
-    assert len(again) <= len(path) + 300
+    fault = first.removeprefix(f"{path}: breaks its schema ({schema.as_uri()}): ")
+    assert fault.startswith("Line 2: .region is ")
+    assert again == f"{path}: still breaks its schema. The first fault: {fault}"
 
 
 @pytest.mark.parametrize(
